@@ -263,7 +263,7 @@ Submissions are licensed under the project's [GPL-3.0-or-later](LICENSE) license
 ## Architecture & Credits
 
 - MKTrainerVI invokes game script natives and script-thread hooks rather than patching gameplay state blindly; inline hooks verify expected bytes before attaching and deactivate individually on mismatch.
-- Built on several trainers and mod menus, including [WorldSmith](https://github.com/worldsmithh/WorldSmithTrainerVI) by worldsmithh, [Kerosene](https://github.com/ACDevkit/Kerosene) by ACDevkit, and [openrage](https://github.com/ragetools/openrage) for its merged native table.
+- Built on several trainers and mod menus, including [WorldSmith](https://github.com/worldsmithh/WorldSmithTrainerVI) by worldsmithh, [Kerosene](https://github.com/ACDevkit/Kerosene) by ACDevkit, gtadb.org, and [openrage](https://github.com/ragetools/openrage) for its merged native table.
 - Source: <https://github.com/mikakod/MKTrainerVI-Public>.
 - Licensed under [GPL-3.0-or-later](LICENSE). Third-party notices and license texts are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - Copyright (C) 2026 mikakod and contributors.
