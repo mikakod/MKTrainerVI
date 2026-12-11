@@ -74,7 +74,7 @@
 
 ## Installation
 
-Supports **Darner**, **Larp**, and **VIctory** (including forks that keep VIctory's mods folder) on game build **`1.0.2.1`**. Back up your saves first. Close the game before copying; a running game locks the DLL.
+Supports **Darner**, **Larp**, and **VIctory** (including forks that keep VIctory's mods folder). Always back up your saves first, no matter what mod you're loading. Close the game before copying; a running game locks the DLL.
 
 The packaged download is one file, `mktrainervi.dll`. The core is inside it. A `cargo build --release` build is two files; see [Development builds](#development-builds) below. `MKTrainer-Setup.cmd` only copies the loader.
 
