@@ -271,3 +271,23 @@ Submissions are licensed under the project's [GPL-3.0-or-later](LICENSE) license
 > **Using this code?** MKTrainerVI is created by **mikakod** and contributors and licensed under **GPL-3.0-or-later**. If you use or adapt it, keep the credits and notices — including **worldsmith by worldsmithh**, **Kerosene**, **openrage**, and **gtadb.org** — release your changes under the same license, and see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for details.
 
 <p align="center"><sub>Single-player use only. Not affiliated with the game's publisher or any launcher project.</sub></p>
+
+
+## Preview Images
+
+<img width="444" height="601" alt="menu-player" src="https://github.com/user-attachments/assets/6f00bc70-195d-4c25-9aea-25549c71ccc8" />
+<img width="444" height="639" alt="menu-people" src="https://github.com/user-attachments/assets/0dcbb616-e841-40ce-9469-3d197151d8f2" />
+<img width="444" height="639" alt="menu-hotkeys" src="https://github.com/user-attachments/assets/674cc2bd-da4b-4a3e-bddf-29075b2a44f0" />
+<img width="444" height="373" alt="menu-garage" src="https://github.com/user-attachments/assets/992c9eca-16d4-4243-8803-633fad299e46" />
+<img width="444" height="449" alt="menu-esp" src="https://github.com/user-attachments/assets/c4f17076-e7f5-43a2-9b50-a1dea9954c59" />
+<img width="444" height="525" alt="menu-character" src="https://github.com/user-attachments/assets/f1695632-3190-4884-a067-f0097204d071" />
+<img width="444" height="601" alt="menu-atmosphere" src="https://github.com/user-attachments/assets/aa9d1805-bf04-475f-ab97-0a015aa86b45" />
+<img width="444" height="449" alt="menu-world" src="https://github.com/user-attachments/assets/d88be466-b2f6-4c9c-aa66-8f2ea1cd449a" />
+<img width="444" height="411" alt="menu-weapons" src="https://github.com/user-attachments/assets/38ef7438-aa59-4dd8-a96e-9b044c980602" />
+<img width="444" height="525" alt="menu-vehicles" src="https://github.com/user-attachments/assets/9530a880-e88f-4844-aca8-786eeed18b47" />
+<img width="444" height="373" alt="menu-teleport" src="https://github.com/user-attachments/assets/daefa5f2-d30b-4947-af74-017fdf4b10ca" />
+<img width="444" height="601" alt="menu-settings" src="https://github.com/user-attachments/assets/829c7da3-660d-4fd4-bc90-386eba6fa5d3" />
+<img width="444" height="335" alt="menu-search" src="https://github.com/user-attachments/assets/b412a20d-ef7e-4897-8910-610d81880300" />
+<img width="444" height="639" alt="menu-root" src="https://github.com/user-attachments/assets/852d5ae2-199a-4533-990e-c04a2939dd16" />
+<img width="444" height="563" alt="menu-radio" src="https://github.com/user-attachments/assets/e957afdf-ce68-4c1d-a61c-d5a1fae78a52" />
+<img width="444" height="639" alt="menu-police" src="https://github.com/user-attachments/assets/b37c3b7c-1541-4cb4-bbb6-2924ef38568b" />
