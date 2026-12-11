@@ -12,7 +12,7 @@
 
 </p>
 
-<h3 align="center">An unobtrusive in-game trainer/mod menu built for various VIctory forks, but primarily Larpcity</h3>
+<h3 align="center">An unobtrusive in-game trainer/mod menu built for various VIctory forks.</h3>
 <p align="center">Glassmorphic UI, live search, custom modifier hotkeys, Alt + mouse menu control, and direct script-thread integration.</p>
 
 <p align="center">
