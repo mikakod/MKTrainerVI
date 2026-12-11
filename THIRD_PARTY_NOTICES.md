@@ -8,6 +8,13 @@ MKTrainerVI is built on several trainers and mod menus. This file collects the
 notices and license texts for the projects whose code, research, or data is
 used by MKTrainerVI or shipped with it.
 
+Using this code? MKTrainerVI is created by mikakod and contributors and
+licensed under GPL-3.0-or-later. If you use or adapt it, keep the author
+credits and these notices, including worldsmith by worldsmithh, Kerosene,
+openrage, and gtadb.org. Release your changes under the same license and see
+[LICENSE](LICENSE) for the full terms. The WorldSmith attribution term below
+applies to any fork or adaptation that keeps its code or art.
+
 ## WorldSmithTrainer
 
 MKTrainerVI builds on WorldSmithTrainer by **worldsmithh and the worldsmith
@@ -15,14 +22,13 @@ contributors**.
 
 - Source: <https://github.com/worldsmithh/WorldSmithTrainerVI>
 - License: GPL-3.0-or-later (see [LICENSE](LICENSE))
-- Banner, logo, and menu theme art by **Cavs**
 
 Additional term (GPL-3.0 section 7(b), preservation of author attributions):
 every copy, fork, port, translation, adaptation, or other work that takes code,
 addresses, signatures, methods, or texts from WorldSmithTrainer must keep this
-notice and must visibly credit **"worldsmith by worldsmithh"** (and **Cavs**
-where the art is used) in its documentation and in its about / credits text,
-including any in-game credits screen.
+notice and must visibly credit **"worldsmith by worldsmithh"** in its
+documentation and in its about / credits text, including any in-game credits
+screen.
 
 ## Kerosene
 
@@ -38,6 +44,39 @@ shipped scenario and clothes catalogs are generated from Kerosene data.
 MIT License
 
 Copyright (c) 2026 ACDevkit and the Kerosene contributors (https://github.com/ACDevkit/Kerosene, https://kerosene.gg)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## openrage
+
+Native names, hashes, and the semantics behind the law, character-condition,
+and world-clock calls in `core/` come from openrage's merged script table for
+game build 1.0.2.1. No openrage code is included.
+
+- Source: <https://github.com/ragetools/openrage>
+- License: MIT
+
+```text
+MIT License
+
+Copyright (c) 2026 OpenRage contributors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
