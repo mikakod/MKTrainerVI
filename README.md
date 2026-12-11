@@ -261,11 +261,10 @@ Guidelines:
 - Keep labels concise so text fits inside the `420 px` command card without truncation.
 - Preserve keybind names, units, and symbols (`F11`, `F6`, `F5`, `Tab`, `Enter`, `Bksp`, `Left / Right`, `WASD`, `m`, `km/h`, `$20,000`).
 - Ensure valid TOML syntax (escape inner quotes as `\"`). `cargo test --release` validates every translation file during build.
-- Only submit original translations (do not copy strings from game files).
 
 ### Building & Environment Variables
 
-- `MK_DATA`: directory of local data lists when packaging a single-DLL build (`python tools/package.py --data <dir>`). Do not put vehicle model names or ids in that directory, and do not commit the directory.
+- `MK_DATA`: directory of local data lists when packaging a single-DLL build (`python tools/package.py --data <dir>`).
 - `MK_TRANSLATIONS`: optional override directory for `en.toml` generation in `menu::tests::en_toml`.
 
 Submissions are licensed under the project's [GPL-3.0-or-later](LICENSE) license.
