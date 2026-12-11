@@ -67,8 +67,7 @@ SOFTWARE.
 ## openrage
 
 Native names, hashes, and the semantics behind the law, character-condition,
-and world-clock calls in `core/` come from openrage's merged script table for
-game build 1.0.2.1. No openrage code is included.
+and world-clock calls in `core/` come from openrage's merged script table. No openrage code is included.
 
 - Source: <https://github.com/ragetools/openrage>
 - License: MIT
