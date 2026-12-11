@@ -93,14 +93,14 @@ dependencies = [
 
 [[package]]
 name = "mktrainervi"
-version = "0.0.20"
+version = "0.0.21"
 dependencies = [
  "windows-sys",
 ]
 
 [[package]]
 name = "mktrainervi-core"
-version = "0.0.20"
+version = "0.0.21"
 dependencies = [
  "png",
  "toml",

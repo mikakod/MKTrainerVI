@@ -477,7 +477,7 @@ const SECTIONS: [(&str, &str, &[usize]); 37] = [
     // 11+ submenus (indices stable through 27; 28–30 appended)
     ("Protections", "Bulletproof, Fireproof, Explosion-Proof, No Knockdown, No Fall Damage", &[TOGGLE + 19, TOGGLE + 20, TOGGLE + 4, TOGGLE + 18, TOGGLE + 2]),
     ("Movement", "Noclip, Fly Speed, Return to Noclip Start, Fly (Jetpack)", &[TOGGLE + 23, 43, 100, TOGGLE + 39]),
-    ("Camera & HUD", "First Person, Free Camera, Hide HUD, Ghost Mode, Ghost Observer, Remove Letterbox, Vignette", &[TOGGLE + 29, TOGGLE + 35, TOGGLE + 36, TOGGLE + 33, 162, TOGGLE + 42, TOGGLE + 43]),
+    ("Camera & HUD", "First Person, First Person in Vehicles, Free Camera, Hide HUD, Ghost Mode, Ghost Observer, Remove Letterbox, Vignette", &[TOGGLE + 29, TOGGLE + 44, TOGGLE + 35, TOGGLE + 36, TOGGLE + 33, 162, TOGGLE + 42, TOGGLE + 43]),
     ("Special Ammo", "Incendiary Ammo, Explosive Ammo", &[TOGGLE + 37, TOGGLE + 10]),
     ("Garage", "Summon Personal Vehicle, Claim, Call from Garage, Copy, Remove Owned Car, Remove Tracker, Autopilot to Waypoint", &[71, 22, 34, 20, 21, 32, 72]),
     ("Tuning & Repair", "Max Out Upgrades, Boost Forward, Refuel, Infinite Fuel, Invincible, Auto-Repair, Unlimited Nitrous", &[33, 37, 38, TOGGLE + 21, TOGGLE + 11, TOGGLE + 12, TOGGLE + 7]),
@@ -2899,6 +2899,7 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
         Row::Section(k) => SECTIONS[*k].1,
         Row::Action(i) => match *i {
             t if t == TOGGLE + 43 => "Left / Right: the game's own, off, or a black, red, pink, cyan or orange edge (saved)",
+            t if t == TOGGLE + crate::toggles::AUTO_FPP => "First person when you get in a vehicle, back to normal when you get out (saved)",
             t @ TOGGLE.. => ["The clip never runs dry", "Never fall over", "Falls do not hurt", "Focus meter always full", "Explosions do not hurt you", "People walking around: Left / Right", "Moving cars: Left / Right; parked cars stay", "Nitrous never runs out", "Retired", "The police leave you alone", "Bullets explode", "The car you drive takes no damage", "Repairs the car you drive every second", "Keeps the car you drive spotless", "Everything moves in slow motion", "The clock stops", "Health comes back quickly", "Nobody reacts to you", "Hits, bumps and blasts do not knock you over", "Bullets do not hurt you", "Fire does not hurt you", "The tank of the car you drive stays full", "Clear sky, held", "Fly through anything: WASD, Space up, Ctrl down, Shift faster", "Weapons out where the game holsters them", "Retired: Character > Relationship Status", "Keeps the suspect stars you have now", "Holds skip while a cutscene plays", "Presses Skip on the mission failed screen (offered from the third fail)", "First-person camera, on foot and in cars", "Cash on hand has no $20,000 cap", "Your speed in km/h and mph while you drive (menu closed)", "Sprint up to half again as fast", "You turn half see-through", "Drivers around you drive fast and hard", "Fly the camera: mouse turns, WASD, Space up, Ctrl down, Shift faster", "No HUD on screen", "Bullets set people on fire (the game's own cheat)", "Your punches and kicks send people flying", "Real flight: WASD along the camera, Space up, Ctrl down, Shift faster; no key hovers", "People within 40 m arm up and fight each other; off calms them", "Story characters around you can be killed (missions may break); off protects them again", "Removes cinematic black letterbox bars"].get(t - TOGGLE).copied().unwrap_or(""),
             0 => "Browse and spawn props",
             1 => "Browse and spawn buildings",
@@ -4710,6 +4711,15 @@ mod tests {
         assert!([50, 65, 79].iter().all(|i| !SECTIONS[MONEY].2.contains(i)));
         assert_eq!((step1(0, 4, true), step1(0, 4, false), step1(4, 4, true), step1(1, 4, false), step1(3, 4, false)), (1, 4, 1, 4, 2));
         assert!(slider(29).is_none() && slider(31) == Some((None, 4)));
+    }
+
+    #[test]
+    fn every_toggle_row_has_help() {
+        let m = MENU.lock().unwrap_or_else(|p| p.into_inner());
+        for k in 0..crate::toggles::NAMES.len() {
+            let text = help_en(&m, &Row::Action(TOGGLE + k));
+            assert!(!text.is_empty(), "{} has no help text", crate::toggles::NAMES[k]);
+        }
     }
 
     #[test]

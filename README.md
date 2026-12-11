@@ -32,6 +32,7 @@
 - **Global Search & Named Slots:** Press **`Tab`** on any menu page to search every section, or press **`Tab`** on an occupied **Saved Positions** slot to assign a custom label.
 - **Flexible Hotkeys (`Settings > Hotkeys`):** Rebind Menu Toggle (`F11`), Prompt Action (`F6`), First Person (`F5`), plus optional Off-by-default binds for Noclip, Heal, Repair Car, Teleport to Waypoint, Clear Wanted, Autopilot, God Mode, Never Wanted, Instant Escape, Give Weapons, Summon Personal Vehicle, ESP, Next Song, and Previous Song. Press **`Enter`** to capture any key or modifier combo (`Ctrl+Y`, `Shift+1`, `Alt+F1`, etc.), or **`Left` / `Right`** to cycle `F1`–`F12`.
 - **Noclip & Flight:** Fly with `WASD` + `Space`/`Ctrl` (`Shift` 3× boost), change speeds mid-flight with **`PgUp` / `PgDn`** (or **`LB` / `RB`** on controller), and return anytime with **Return to Noclip Start**.
+- **First Person in Vehicles (`Player > Camera & HUD`):** Off by default. Enable it and stepping into a vehicle switches to first person; stepping out restores your previous camera. It only takes over when First Person is off, so a camera you enabled by hand is left alone — and turning First Person off while driving quietly cancels the automatic hold. Turning it on while already in a vehicle switches immediately.
 - **Radio control:** Root page: **Station**, **Now Playing**, **Duration**, **Find Song**, **Playback**, **Stations**, **Library**, **Radio On / Off**, **Mission Score**, **Stop Score**. **Playback** holds next / previous song, restart, back / forward 15s, and repeat; **Stations** holds next / previous station, skip 30s, freeze station, and nearest car radio; **Library** holds Saved Tracks and Capture Current Track. Packaged builds already embed a playable song cache (`songs.cache.txt`) plus a title list (`radio_songs.txt`), so Find Song opens cold with station+track paths. Listening still grows that library further; optional `radio_names.txt` beside the log adds extra hash→label rows.
 - **Clean Unload:** If you're using **Play as** or **Play as Nearest Person**, confirming **Unload MKTrainerVI** first switches you back to your original character. If the game won't switch (for example during a mission or in a car), the menu explains why and stays available. Confirm Unload again when you're ready. The trainer then restores active toggles and removes its hooks.
 
@@ -56,7 +57,7 @@
 
 | Section | Features |
 |---|---|
-| **Player** | God Mode · Heal · Armor · Infinite Stamina & Infinite Focus · Fast Health Regen · Run Speed (up to 5×, ground-only) · Super Strength · No Ragdoll · Protections (bullets, fire, blasts, staggers, falls) · Movement (Noclip, `Fly Speed`, `Return to Noclip Start`, Fly / Jetpack) · Camera & HUD (first person, free camera, hide HUD, ghost mode, Ghost Observer, letterbox, vignette) |
+| **Player** | God Mode · Heal · Armor · Infinite Stamina & Infinite Focus · Fast Health Regen · Run Speed (up to 5×, ground-only) · Super Strength · No Ragdoll · Protections (bullets, fire, blasts, staggers, falls) · Movement (Noclip, `Fly Speed`, `Return to Noclip Start`, Fly / Jetpack) · Camera & HUD (first person, first person in vehicles, free camera, hide HUD, ghost mode, Ghost Observer, letterbox, vignette) |
 | **Vehicles** | Fix Vehicle · Flip Upright · Spawn Vehicle + Recents · Bring Nearest Vehicle · Warp Into Last Spawn · Lock · Delete Last / Spawned Vehicles · Garage (summon personal vehicle, claim, call from garage, copy, remove, remove tracker, autopilot) · Tuning & Repair (max upgrades, boost, refuel, infinite fuel, invincible, auto-repair, nitrous) · Customization (auto-clean, max dirt, randomize, paint, finish, unique looks, variants, dirt colour) · Controls (engine, lights, doors, hazards, speedometer) |
 | **Police** | Clear Wanted Level & Heat · Wanted Level +1 · Max Wanted Level · Never Wanted · Instant Escape · Heat · Wanted Difficulty · Random Cops · Frame Nearest · Police Ignore · Ignored by Everyone · Suspect Stars · Lock Suspect Stars |
 | **Teleport** | Teleport to Waypoint · Teleport to Objective · Named Locations (by region; PgUp/PgDn jumps 10 places) · Nuke Waypoint · Forward 50m · Up 20m · 10 Named Saved Positions |
@@ -69,6 +70,17 @@
 | **Radio** | Station · Now Playing · Duration · Find Song · Playback (next / previous song, restart, back / forward 15s, repeat) · Stations (next / previous station, skip 30s, freeze station, nearest car radio) · Library (Saved Tracks, Capture Current Track) · Radio On / Off · Mission Score · Stop Score |
 
 </details>
+
+## 🌍 Localizations
+
+MKTrainerVI ships with built-in translations, selectable in-game under **Settings > Language**. Missing or empty strings fall back to English, so partial translations are always welcome.
+
+| | | | |
+| :---: | :---: | :---: | :---: |
+| 🇬🇧<br>**English**<br>`en` | 🇩🇪<br>**Deutsch**<br>`de` | 🇪🇸<br>**Español**<br>`es` | 🇫🇷<br>**Français**<br>`fr` |
+| 🇵🇱<br>**Polski**<br>`pl` | 🇧🇷<br>**Português**<br>`pt-BR` | 🇸🇪<br>**Svenska**<br>`sv` | 🇨🇳<br>**简体中文**<br>`zh-CN` |
+
+Want to add your language? See [Menu Translations](#menu-translations) under Contributing.
 
 ---
 
@@ -126,7 +138,7 @@ Rebind these under **Settings > Hotkeys**. **Enter** starts capture: press a key
 |---|---|---|
 | **Menu Toggle** | **F11** | Opens or closes the menu. If a prompt is on screen, opening the menu lands on that action. |
 | **Prompt Action** | **F6** | Does what the closed-menu prompt offers (flipped car, locked car, tracker, wanted level). |
-| **First Person** | **F5** | Toggles the first-person camera. |
+| **First Person** | **F5** | Toggles the first-person camera. The **First Person in Vehicles** toggle can engage it automatically in cars. |
 | **Noclip** | **Off** | Toggles noclip. No key until you bind one. |
 | **Heal** | **Off** | Full health. No key until you bind one. |
 | **Repair Car** | **Off** | Repairs the car you are in or next to. No key until you bind one. |
