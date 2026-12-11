@@ -24,7 +24,7 @@
 
 ## Highlights
 
-- **Obsidian & Electric Mint UI:** Two-zone floating command card rendered with anti-aliased rounded borders, soft drop shadows, capsule switches, inline slider tracks, and a custom `140×46` header logo (`resources/MenuLogo280x92.png`).
+- **Obsidian & Mint UI:** Two-zone floating command card rendered with anti-aliased rounded borders, soft drop shadows, capsule switches, inline slider tracks, and a custom `140×46` header logo (`resources/MenuLogo280x92.png`).
 - **Shipped catalogs:** Release builds embed vehicle/ped names, weapon/loadout paths, named locations, scenario animations, a clothes catalog, and a radio song cache on purpose — Spawn / People / Find Song open cold with lists ready. Player-side caches beside the log still override or extend them. Runtime validation hides models the game rejects.
 - **Loadouts · NPC Inspector · Scenarios · Locations · Looks:** Clear-then-give weapon presets (no Give All), director tools on a selected ped (Play As refuses mission/story cast), scenario anims, gtadb named teleports, and Character Look / clothes-catalog on NPCs.
 - **Customizable ESP (`World > ESP`):** Configurable range (`50 m`–`400 m`), box styles (`Corners`, `Glow corners`, `Full box`, `Minimal`), loot styles (`Gold emission` through walls, `Category glow`, `Beacon`, `Minimal`), colour themes (`Tactical`, `Soft pastel`, `High contrast`), box proportions (`Tall`, `Slim`, `Natural`), and labels (`Full`, `Compact`, `Off`).
