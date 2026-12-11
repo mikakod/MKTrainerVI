@@ -1,0 +1,45 @@
+Shipped display catalogs for MKTrainerVI (feature `shipped`).
+
+These files ship with the DLL and with the source release. Cold start should
+already offer spawn/find paths for vehicles, people, places, clothes,
+scenarios, and radio songs — players should not have to discover everything
+before the lists fill.
+
+## Sources
+
+Most static lists come from Kerosene (MIT, ACDevkit) and are solid as-is:
+
+- vehicles.cache.txt — named vehicle catalog (runtime-validated)
+- vehicles.names.txt — model TAB display (joaat overlay for scan caches)
+- peds.cache.txt / ped-models.tsv — ped display names (MurmurHash3_x64_128 lo64)
+- locations.txt — named places (CC BY 4.0: GTA VI Landmarks Data by gtadb.org;
+  reformatted from Kerosene's copy). Teleport > Locations.
+- scenarios.txt — scenario animation hashes (from Kerosene animations_data, MIT)
+- clothes.catalog.txt — wardrobe item catalog (from Kerosene wardrobe_catalog, MIT)
+
+Kerosene: <https://github.com/ACDevkit/Kerosene> (MIT).
+GTA VI Landmarks Data: <https://map.gtadb.org> (CC BY 4.0,
+<https://creativecommons.org/licenses/by/4.0/>). Full notices are in
+`THIRD_PARTY_NOTICES.md` at the repository root.
+
+Kerosene has **no** radio song library. Songs are harvested from local
+playtesting runs and folded here with `tools/gen_shipped_catalogs.py`
+(`copy_radio`):
+
+- songs.cache.txt — **playable** cold paths: `liveHex stationHex Artist - Song`.
+  This is what Find Song can Enter-start without a prior listen. Keep this
+  current; it is the song equivalent of the vehicle/ped caches.
+- radio_songs.txt — broader **title catalog** (`trackHex stationHex name`).
+  Catalog hashes are a different space than live ids. Rows that are not also
+  in songs.cache are often real songs not yet heard as a playable
+  (station, live) pair — including tracks that only unlock later in the
+  story — or non-songs (ads / talk / bumpers) that still carry labels.
+  Separately: live airtime you have already heard that never gets a proper
+  Artist - Song title is almost always ads/talk, not an untitled song.
+
+Optional beside the log only (not shipped): `radio_names.txt` (extra
+hash→label). Player-side caches beside the log still override or extend
+these files.
+
+When a local run grows a better `songs.cache.txt` (or vehicle/ped cache),
+copy it back here and rebuild the release. Do not add raw RPF extracts.

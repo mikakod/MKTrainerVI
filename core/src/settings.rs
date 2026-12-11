@@ -1,0 +1,380 @@
+
+use crate::locate::Game;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static LOADED: AtomicBool = AtomicBool::new(false);
+static LAST: Mutex<String> = Mutex::new(String::new());
+
+fn current() -> String {
+    let b = |f: &AtomicBool| u8::from(f.load(Ordering::Relaxed));
+    format!(
+        "toggles={:x}\npeople={}\ntraffic={}\nweather={}\nesp_mode={}\nesp_range={}\nesp_box={}\nesp_loot={}\nesp_theme={}\nesp_shape={}\nesp_labels={}\ncrime_lock={}\ngod={}\nammo={}\nstamina={}\nnever_wanted={}\nmenu_corner={}\nfly_speed={}\nguards={}\nbody_physics={}\nbody_physics2={}\nkey_open={:x}\nkey_act={:x}\nvignette={}\nlang={}\nlang_chosen=1\nwelcome_seen={}\nkey_fp={:x}\nkey_noclip={:x}\nkey_heal={:x}\nkey_repair={:x}\nkey_waypoint={:x}\nkey_wanted={:x}\nkey_autopilot={:x}\nkey_god={:x}\nkey_never_wanted={:x}\nkey_escape={:x}\nkey_weapons={:x}\nkey_summon={:x}\nkey_esp={:x}\nkey_next_song={:x}\nkey_prev_song={:x}\npad_on={}\nprompts={}\nalt_mouse={}\nstreamer={}\nlaw_diff={}\nlaw_cops={}\nworld_flow={}\nworld_season={}\nworld_rain={}\nworld_wind={}\nworld_sea={}\ncondition_sweat={}\ncondition_soak={}\ncondition_mood={}\ncondition_breath={}\nrun_speed={}\nclean_rec={}\n",
+        crate::toggles::bits() & !(1 << crate::toggles::NOCLIP | 1 << crate::toggles::FREECAM | 1 << crate::toggles::JETPACK),
+        crate::toggles::LEVEL[0].load(Ordering::Relaxed),
+        crate::toggles::LEVEL[1].load(Ordering::Relaxed),
+        crate::toggles::WEATHER.load(Ordering::Relaxed),
+        crate::esp::MODE.load(Ordering::Relaxed),
+        crate::esp::RANGE.load(Ordering::Relaxed),
+        crate::esp::BOX_STYLE.load(Ordering::Relaxed),
+        crate::esp::LOOT_STYLE.load(Ordering::Relaxed),
+        crate::esp::THEME.load(Ordering::Relaxed),
+        crate::esp::SHAPE.load(Ordering::Relaxed),
+        crate::esp::LABELS.load(Ordering::Relaxed),
+        crate::wanted::CRIME_LOCK.load(Ordering::Relaxed),
+        b(&crate::player::GOD),
+        b(&crate::player::AMMO),
+        b(&crate::player::STAMINA),
+        b(&crate::wanted::NEVER),
+        crate::menu::CORNER.load(Ordering::Relaxed),
+        crate::toggles::FLY_SPEED.load(Ordering::Relaxed),
+        crate::people::GUARD_COUNT.load(Ordering::Relaxed),
+        crate::jiggle::LEVEL[0].load(Ordering::Relaxed),
+        crate::jiggle::LEVEL[1].load(Ordering::Relaxed),
+        crate::menu::KEY_OPEN.load(Ordering::Relaxed),
+        crate::menu::KEY_ACT.load(Ordering::Relaxed),
+        crate::toggles::VIGNETTE.load(Ordering::Relaxed),
+        crate::lang::code(),
+        u8::from(crate::menu::welcome_seen()),
+        crate::hotkey::KEY_FP.load(Ordering::Relaxed),
+        crate::hotkey::KEY_NOCLIP.load(Ordering::Relaxed),
+        crate::hotkey::KEY_HEAL.load(Ordering::Relaxed),
+        crate::hotkey::KEY_REPAIR.load(Ordering::Relaxed),
+        crate::hotkey::KEY_WAYPOINT.load(Ordering::Relaxed),
+        crate::hotkey::KEY_WANTED.load(Ordering::Relaxed),
+        crate::hotkey::KEY_AUTOPILOT.load(Ordering::Relaxed),
+        crate::hotkey::KEY_GOD.load(Ordering::Relaxed),
+        crate::hotkey::KEY_NEVER_WANTED.load(Ordering::Relaxed),
+        crate::hotkey::KEY_ESCAPE.load(Ordering::Relaxed),
+        crate::hotkey::KEY_WEAPONS.load(Ordering::Relaxed),
+        crate::hotkey::KEY_SUMMON.load(Ordering::Relaxed),
+        crate::hotkey::KEY_ESP.load(Ordering::Relaxed),
+        crate::hotkey::KEY_NEXT_SONG.load(Ordering::Relaxed),
+        crate::hotkey::KEY_PREV_SONG.load(Ordering::Relaxed),
+        u8::from(crate::padmenu::enabled()),
+        u8::from(crate::menu::prompts_on()),
+        u8::from(crate::menu::alt_mouse_on()),
+        u8::from(crate::menu::streamer_on()),
+        crate::law::DIFFICULTY.load(Ordering::Relaxed),
+        u8::from(crate::law::COPS.load(Ordering::Relaxed)),
+        crate::worldtime::FLOW.load(Ordering::Relaxed),
+        crate::worldtime::SEASON.load(Ordering::Relaxed),
+        crate::worldtime::rain_index(),
+        crate::worldtime::WIND.load(Ordering::Relaxed),
+        crate::worldtime::SEA.load(Ordering::Relaxed),
+        crate::condition::SWEAT.load(Ordering::Relaxed),
+        crate::condition::SOAK.load(Ordering::Relaxed),
+        crate::condition::MOOD.load(Ordering::Relaxed),
+        u8::from(crate::condition::BREATH.load(Ordering::Relaxed)),
+        crate::runspeed::STEP.load(Ordering::Relaxed),
+        u8::from(crate::director::clean_on()),
+    ) + &reputation()
+        + &crate::positions::to_settings()
+        + &crate::people::saved_to_settings()
+        + &crate::radio::saved_to_settings()
+}
+
+fn reputation() -> String {
+    use crate::character::{BOND, ORIG, TEMPER};
+    let orig = ORIG.lock().unwrap_or_else(|p| p.into_inner()).map(|o| o.map_or("-".to_string(), |(v, c)| format!("{v},{c}")));
+    format!(
+        "bond={}
+bond_orig={}
+temper={},{}
+temper_orig={};{}
+",
+        BOND.load(Ordering::Relaxed),
+        crate::character::BOND_ORIG.lock().unwrap_or_else(|p| p.into_inner()).map_or("-".to_string(), |v| v.to_string()),
+        TEMPER[0].load(Ordering::Relaxed),
+        TEMPER[1].load(Ordering::Relaxed),
+        orig[0],
+        orig[1]
+    )
+}
+
+pub fn pause_saving() {
+    LOADED.store(false, Ordering::Relaxed);
+}
+
+pub fn save() {
+    if !LOADED.load(Ordering::Relaxed) {
+        return;
+    }
+    let now = current();
+    let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
+    if *last != now && let Some(p) = crate::log::beside("settings.txt") {
+        if std::fs::write(&p, &now).is_err() {
+            crate::log!("settings: could not write {}", p.display());
+        } else {
+            *last = now;
+        }
+    }
+}
+
+pub fn load(g: &Game) {
+    let text = crate::log::beside("settings.txt").and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+    let get = |k: &str| text.lines().find_map(|l| l.strip_prefix(k)?.strip_prefix('=')).map(str::trim);
+    let on = |k: &str| get(k) == Some("1");
+    let bits = get("toggles").and_then(|v| u64::from_str_radix(v, 16).ok()).unwrap_or(0);
+    let old_bond = bits >> crate::toggles::BOND & 1 == 1;
+    crate::toggles::set_bits(bits & !(1 << crate::toggles::BOND));
+    crate::toggles::set_vignette(get("vignette").and_then(|v| v.parse().ok()).unwrap_or(usize::from(bits >> crate::toggles::VIGNETTE_BIT & 1 == 1)));
+    if let Some(k) = get("guards").and_then(|v| v.parse::<usize>().ok()) {
+        crate::people::GUARD_COUNT.store(k % crate::people::GUARD_SIZES.len(), Ordering::Relaxed);
+    }
+    {
+        use crate::character::{BOND, ORIG, TEMPER};
+        let n = |v: &str| v.parse::<usize>().ok().filter(|&k| k <= 4).unwrap_or(0);
+        BOND.store(if old_bond { 4 } else { get("bond").map_or(0, n) }, Ordering::Relaxed);
+        *crate::character::BOND_ORIG.lock().unwrap_or_else(|p| p.into_inner()) = get("bond_orig").and_then(|v| v.parse().ok());
+        for (c, v) in get("temper").unwrap_or("").split(',').take(2).enumerate() {
+            TEMPER[c].store(n(v), Ordering::Relaxed);
+        }
+        for (c, v) in get("temper_orig").unwrap_or("").split(';').take(2).enumerate() {
+            ORIG.lock().unwrap_or_else(|p| p.into_inner())[c] = v.split_once(',').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)));
+        }
+    }
+    for (k, key) in ["people", "traffic"].iter().enumerate() {
+        crate::toggles::set_level(k, get(key).and_then(|v| v.parse().ok()).unwrap_or(0));
+    }
+    crate::toggles::FLY_SPEED.store(get("fly_speed").and_then(|v| v.parse::<u32>().ok()).unwrap_or(1) % crate::toggles::FLY.len() as u32, Ordering::Relaxed);
+    if let Some(w) = get("weather").and_then(|v| v.parse::<usize>().ok()) {
+        let w = w % crate::toggles::WEATHERS.len();
+        crate::toggles::WEATHER.store(w as u32, Ordering::Relaxed);
+        if w != 0 {
+            crate::toggles::set_weather(w);
+        }
+    }
+    if let Some(m) = get("esp_mode").and_then(|v| v.parse::<usize>().ok()) {
+        crate::esp::MODE.store(m % crate::esp::MODES.len(), Ordering::Relaxed);
+    }
+    if let Some(r) = get("esp_range").and_then(|v| v.parse::<usize>().ok()) {
+        crate::esp::RANGE.store(r % 4, Ordering::Relaxed);
+    }
+    if let Some(v) = get("esp_box").and_then(|v| v.parse::<usize>().ok()) {
+        crate::esp::BOX_STYLE.store(v % crate::esp::BOX_STYLES.len(), Ordering::Relaxed);
+    }
+    if let Some(v) = get("esp_loot").and_then(|v| v.parse::<usize>().ok()) {
+        crate::esp::LOOT_STYLE.store(v % crate::esp::LOOT_STYLES.len(), Ordering::Relaxed);
+    }
+    if let Some(v) = get("esp_theme").and_then(|v| v.parse::<usize>().ok()) {
+        crate::esp::THEME.store(v % crate::esp::THEMES.len(), Ordering::Relaxed);
+    }
+    if let Some(v) = get("esp_shape").and_then(|v| v.parse::<usize>().ok()) {
+        crate::esp::SHAPE.store(v % crate::esp::SHAPES.len(), Ordering::Relaxed);
+    }
+    if let Some(v) = get("esp_labels").and_then(|v| v.parse::<usize>().ok()) {
+        crate::esp::LABELS.store(v % crate::esp::LABEL_MODES.len(), Ordering::Relaxed);
+    }
+    if let Some(c) = get("crime_lock").and_then(|v| v.parse::<usize>().ok()).filter(|&c| c <= 6) {
+        crate::wanted::CRIME_LOCK.store(c, Ordering::Relaxed);
+    }
+    if let Some(k) = get("law_diff").and_then(|v| v.parse::<usize>().ok()) {
+        crate::law::restore_difficulty(k);
+    }
+    if get("law_cops") == Some("0") {
+        crate::law::set_cops(false);
+    }
+    crate::worldtime::restore(
+        get("world_flow").and_then(|v| v.parse::<usize>().ok()),
+        get("world_season").and_then(|v| v.parse::<usize>().ok()),
+        get("world_rain").and_then(|v| v.parse::<usize>().ok()),
+        get("world_wind").and_then(|v| v.parse::<usize>().ok()),
+        get("world_sea").and_then(|v| v.parse::<usize>().ok()),
+    );
+    crate::condition::restore(
+        get("condition_sweat").and_then(|v| v.parse::<usize>().ok()),
+        get("condition_soak").and_then(|v| v.parse::<usize>().ok()),
+        get("condition_mood").and_then(|v| v.parse::<usize>().ok()),
+    );
+    if on("condition_breath") {
+        crate::condition::BREATH.store(true, Ordering::Relaxed);
+    }
+    for (p, key) in ["body_physics", "body_physics2"].into_iter().enumerate() {
+        crate::jiggle::set(g, p, get(key).and_then(|v| v.parse::<usize>().ok()).filter(|&k| k < crate::jiggle::NAMES.len()).unwrap_or(2));
+    }
+    crate::positions::from_settings(&|k| get(k).map(str::to_string));
+    crate::people::saved_from_settings(&|k| get(k).map(str::to_string));
+    crate::radio::saved_from_settings(&|k| get(k).map(str::to_string));
+    let parse_bind = |k: &str, optional: bool| -> Option<u32> {
+        let v = u32::from_str_radix(get(k)?, 16).ok()?;
+        if v == 0 {
+            return optional.then_some(0);
+        }
+        let vk = (v & 0xffff) as u16;
+        let mods = v & !0xffff;
+        ((1..=0xfe).contains(&vk) && !crate::hotkey::is_modifier(vk) && (mods & !crate::hotkey::MOD_MASK) == 0).then_some(v)
+    };
+    let cur_open = crate::menu::KEY_OPEN.load(Ordering::Relaxed);
+    let cur_act = crate::menu::KEY_ACT.load(Ordering::Relaxed);
+    let o = parse_bind("key_open", false).unwrap_or(cur_open);
+    let a = parse_bind("key_act", false).unwrap_or(cur_act);
+    if o != a {
+        crate::menu::KEY_OPEN.store(o, Ordering::Relaxed);
+        crate::menu::KEY_ACT.store(a, Ordering::Relaxed);
+    }
+    let saved = get("lang").filter(|c| get("lang_chosen") == Some("1") || !c.eq_ignore_ascii_case("en"));
+    let detected = saved.is_none();
+    crate::lang::set_code(saved.unwrap_or_else(|| crate::lang::detect()));
+    crate::padmenu::set_enabled(get("pad_on").map(|v| v == "1").unwrap_or(true));
+    crate::menu::set_prompts(get("prompts").map(|v| v == "1").unwrap_or(true));
+    crate::menu::set_alt_mouse(get("alt_mouse").map(|v| v == "1").unwrap_or(true));
+    crate::menu::set_streamer(get("streamer") == Some("1"));
+    // Brand-new installs (no settings yet) see First-Time Help once. Existing
+    // settings files without the key are treated as already seen so upgrades
+    // do not surprise long-time players.
+    crate::menu::set_welcome_seen(on("welcome_seen") || (!text.is_empty() && get("welcome_seen").is_none()));
+    if let Some(v) = get("run_speed").and_then(|v| v.parse::<u32>().ok()) {
+        crate::runspeed::STEP.store(v % crate::runspeed::STEPS.len() as u32, Ordering::Relaxed);
+    }
+    if on("clean_rec") {
+        let _ = crate::director::set_clean(true);
+    }
+    let mut used = vec![
+        crate::menu::KEY_OPEN.load(Ordering::Relaxed),
+        crate::menu::KEY_ACT.load(Ordering::Relaxed),
+    ];
+    let explicit_fp = get("key_fp").is_some();
+    let mut need_fp_fallback = false;
+    if explicit_fp {
+        if let Some(k) = parse_bind("key_fp", true) {
+            if k == 0 {
+                crate::hotkey::KEY_FP.store(0, Ordering::Relaxed);
+            } else if !used.contains(&k) {
+                crate::hotkey::KEY_FP.store(k, Ordering::Relaxed);
+                used.push(k);
+            } else {
+                need_fp_fallback = true;
+            }
+        }
+    }
+    for (name, atom) in [
+        ("key_noclip", &crate::hotkey::KEY_NOCLIP),
+        ("key_heal", &crate::hotkey::KEY_HEAL),
+        ("key_repair", &crate::hotkey::KEY_REPAIR),
+        ("key_waypoint", &crate::hotkey::KEY_WAYPOINT),
+        ("key_wanted", &crate::hotkey::KEY_WANTED),
+        ("key_autopilot", &crate::hotkey::KEY_AUTOPILOT),
+        ("key_god", &crate::hotkey::KEY_GOD),
+        ("key_never_wanted", &crate::hotkey::KEY_NEVER_WANTED),
+        ("key_escape", &crate::hotkey::KEY_ESCAPE),
+        ("key_weapons", &crate::hotkey::KEY_WEAPONS),
+        ("key_summon", &crate::hotkey::KEY_SUMMON),
+        ("key_esp", &crate::hotkey::KEY_ESP),
+        ("key_next_song", &crate::hotkey::KEY_NEXT_SONG),
+        ("key_prev_song", &crate::hotkey::KEY_PREV_SONG),
+    ] {
+        if let Some(k) = parse_bind(name, true)
+            && (k == 0 || !used.contains(&k))
+        {
+            atom.store(k, Ordering::Relaxed);
+            if k != 0 {
+                used.push(k);
+            }
+        }
+    }
+    if !explicit_fp {
+        let def_fp = crate::hotkey::KEY_FP.load(Ordering::Relaxed);
+        if def_fp != 0 && used.contains(&def_fp) {
+            need_fp_fallback = true;
+        }
+    }
+    if need_fp_fallback {
+        let free = (0x70..=0x7bu32).find(|k| !used.contains(k)).unwrap_or(0);
+        crate::hotkey::KEY_FP.store(free, Ordering::Relaxed);
+    }
+    crate::menu::CORNER.store(get("menu_corner").and_then(|v| v.parse::<usize>().ok()).unwrap_or(2) % 4, Ordering::Relaxed);
+    if let Ok(ped) = crate::game::player_ped(g) {
+        for (k, f, set) in [("god", &crate::player::GOD, crate::player::set_god as fn(&Game, u64, bool)), ("ammo", &crate::player::AMMO, crate::player::set_ammo), ("stamina", &crate::player::STAMINA, crate::player::set_stamina)] {
+            if on(k) {
+                f.store(true, Ordering::Relaxed);
+                set(g, ped, true);
+            }
+        }
+        if on("never_wanted") {
+            crate::wanted::set_never(g, ped, true);
+        }
+    }
+    *LAST.lock().unwrap_or_else(|p| p.into_inner()) = if detected { String::new() } else { current() };
+    LOADED.store(true, Ordering::Relaxed);
+    crate::log!("settings: restored ({} toggles on)", crate::toggles::bits().count_ones());
+}
+
+pub fn reset_all(g: &Game) -> String {
+    use crate::{car, character, esp, outfit, people, player, toggles, wanted};
+    toggles::set_bits(0);
+    for k in 0..2 {
+        toggles::set_level(k, 0);
+    }
+    toggles::set_vignette(0);
+    toggles::FLY_SPEED.store(1, Ordering::Relaxed);
+    if toggles::WEATHER.swap(0, Ordering::Relaxed) != 0 {
+        toggles::set_weather(0);
+    }
+    if let Ok(ped) = crate::game::player_ped(g) {
+        for (f, set) in [(&player::GOD, player::set_god as fn(&Game, u64, bool)), (&player::AMMO, player::set_ammo), (&player::STAMINA, player::set_stamina)] {
+            if f.swap(false, Ordering::Relaxed) {
+                set(g, ped, false);
+            }
+        }
+        if wanted::NEVER.load(Ordering::Relaxed) {
+            wanted::set_never(g, ped, false);
+        }
+    }
+    character::pick_bond(0);
+    character::pick_temper_for(0, 0);
+    character::pick_temper_for(1, 0);
+    if people::has_guards() {
+        people::dismiss(g);
+    }
+    let people_note = if people::spawned_count() > 0 { people::remove_spawned(g) } else { String::new() };
+    if outfit::guards_bare() {
+        outfit::toggle_guards(g);
+    }
+    if outfit::active() {
+        outfit::toggle(g);
+    }
+    if car::AUTOPILOT.load(Ordering::Relaxed) {
+        car::autopilot(g);
+    }
+    if car::HAZARDS.load(Ordering::Relaxed) {
+        car::hazards();
+    }
+    people::reset_picks();
+    crate::jiggle::set(g, 0, 2);
+    crate::jiggle::set(g, 1, 2);
+    crate::body::reset();
+    esp::MODE.store(0, Ordering::Relaxed);
+    esp::RANGE.store(1, Ordering::Relaxed);
+    esp::BOX_STYLE.store(0, Ordering::Relaxed);
+    esp::LOOT_STYLE.store(0, Ordering::Relaxed);
+    esp::THEME.store(0, Ordering::Relaxed);
+    esp::SHAPE.store(0, Ordering::Relaxed);
+    esp::LABELS.store(0, Ordering::Relaxed);
+    wanted::CRIME_LOCK.store(0, Ordering::Relaxed);
+    if crate::law::DIFFICULTY.load(Ordering::Relaxed) != 0 {
+        crate::law::reset_difficulty();
+    }
+    if !crate::law::COPS.load(Ordering::Relaxed) {
+        crate::law::set_cops(true);
+    }
+    crate::worldtime::shutdown();
+    crate::condition::shutdown();
+    crate::worldtime::SEASON.store(0, Ordering::Relaxed);
+    crate::worldtime::RAIN.store(0, Ordering::Relaxed);
+    crate::worldtime::WIND.store(0, Ordering::Relaxed);
+    crate::condition::BREATH.store(false, Ordering::Relaxed);
+    crate::condition::SWEAT.store(0, Ordering::Relaxed);
+    crate::condition::SOAK.store(0, Ordering::Relaxed);
+    crate::padmenu::set_enabled(true);
+    crate::menu::set_prompts(true);
+    crate::menu::set_alt_mouse(true);
+    crate::menu::set_streamer(false);
+    save();
+    crate::log!("settings: everything reset");
+    if people_note.is_empty() {
+        "Everything reset to the game's defaults".into()
+    } else {
+        format!("Everything reset to the game's defaults. {people_note}")
+    }
+}

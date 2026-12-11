@@ -1,0 +1,73 @@
+MKTrainerVI
+
+0.0.20
+- Removed the right-stick first-person shortcut. First person still works with R1/RB + D-pad down or the First Person hotkey.
+
+0.0.19
+- Radio: reorganized the section and added Find Song to the root, plus Playback and Stations menus.
+- Settings: added Alt + Mouse menu control.
+- Added a loading toast and a first-time help card.
+- Refreshed the shipped song catalog.
+
+0.0.18
+- Added weapon loadouts, NPC Inspector, scenarios, named locations, character looks, and a clothes catalog.
+- Shipped more catalogs so the lists open without a first in-game scan.
+- Fixed a few character, cleanup, and description issues.
+
+0.0.17
+- Added shipped ped and named-location catalogs, so People and Teleport > Locations open without a first scan.
+
+0.0.16
+- Improved radio playback, song discovery, and title handling.
+- Added broader controller support with automatic gamepad detection.
+- Fixed several radio and menu issues.
+
+0.0.15
+- Removed Music Only in favor of the existing skip controls.
+- Reorganized the Radio section.
+- Improved song title discovery and reduced log noise.
+
+0.0.14
+- Improved radio playback, skipping, and saved-track behavior.
+- Improved Find Song and saved-track title matching.
+- Fixed menu hangs and several police, wallet, and unload issues.
+
+0.0.13
+- Added No Rain.
+- Improved search and catalog results.
+- Fixed tracker and translation issues.
+
+0.0.12
+- Improved Music Only and song playback.
+- Added a station jump and Nearest Car Radio.
+
+0.0.11
+- Improved Sony controller support.
+- Added L1/LB + D-pad row jumps.
+
+0.0.10
+- Fixed song playback and saved-track name matching.
+
+0.0.9
+- Freeze Station now pauses playback properly.
+
+0.0.8
+- Song playback now tunes to the correct station and reports failures.
+
+0.0.7
+- Freeze Station now holds the current song.
+- Added support for external radio name and song lists.
+
+0.0.6
+- Added the Radio section with playback, seeking, station skipping, and Saved Tracks.
+
+0.0.5
+- Remove All Clothes now restores the previous outfit correctly.
+
+0.0.4
+- Fixed a Remove All Clothes hang.
+- Added Prompts and Streamer Mode settings.
+
+0.0.3
+- Improved Remove All Clothes on borrowed bodies.
+- Spawn Person now caches its list after the first open.

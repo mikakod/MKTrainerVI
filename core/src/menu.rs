@@ -1,0 +1,4848 @@
+
+use crate::game::{player_ped, world_position};
+use crate::lang::tr;
+use crate::locate::Game;
+use crate::log;
+use crate::mem::read;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread::JoinHandle;
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
+use windows_sys::Win32::Graphics::Gdi::*;
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+pub(crate) static KEY_OPEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x7a);
+pub(crate) static KEY_ACT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x75);
+
+const F_LO: u32 = 0x70;
+const F_HI: u32 = 0x7b;
+
+fn key_name(bind: u32) -> String {
+    crate::hotkey::bind_name(bind)
+}
+
+fn all_keys() -> [&'static std::sync::atomic::AtomicU32; 17] {
+    [
+        &KEY_OPEN,
+        &KEY_ACT,
+        &crate::hotkey::KEY_FP,
+        &crate::hotkey::KEY_NOCLIP,
+        &crate::hotkey::KEY_HEAL,
+        &crate::hotkey::KEY_REPAIR,
+        &crate::hotkey::KEY_WAYPOINT,
+        &crate::hotkey::KEY_WANTED,
+        &crate::hotkey::KEY_AUTOPILOT,
+        &crate::hotkey::KEY_GOD,
+        &crate::hotkey::KEY_NEVER_WANTED,
+        &crate::hotkey::KEY_ESCAPE,
+        &crate::hotkey::KEY_WEAPONS,
+        &crate::hotkey::KEY_SUMMON,
+        &crate::hotkey::KEY_ESP,
+        &crate::hotkey::KEY_NEXT_SONG,
+        &crate::hotkey::KEY_PREV_SONG,
+    ]
+}
+
+fn advance_fkey(k: u32, optional: bool, fwd: bool) -> u32 {
+    match (optional, fwd) {
+        (true, true) => if k == 0 { F_LO } else if (F_LO..F_HI).contains(&k) { k + 1 } else { 0 },
+        (true, false) => if k == 0 { F_HI } else if (F_LO + 1..=F_HI).contains(&k) { k - 1 } else { 0 },
+        (false, true) => if (F_LO..F_HI).contains(&k) { k + 1 } else { F_LO },
+        (false, false) => if (F_LO + 1..=F_HI).contains(&k) { k - 1 } else { F_HI },
+    }
+}
+
+fn step_key(key: &std::sync::atomic::AtomicU32, others: &[&std::sync::atomic::AtomicU32], optional: bool, fwd: bool) -> u32 {
+    let start = key.load(Ordering::Relaxed);
+    let mut k = start;
+    for _ in 0..32 {
+        k = advance_fkey(k, optional, fwd);
+        if k == 0 || others.iter().all(|o| std::ptr::eq(*o, key) || o.load(Ordering::Relaxed) != k) {
+            key.store(k, Ordering::Relaxed);
+            return k;
+        }
+        if k == start {
+            break;
+        }
+    }
+    start
+}
+
+fn key_bind(i: usize) -> Option<(&'static std::sync::atomic::AtomicU32, bool)> {
+    Some(match i {
+        92 => (&KEY_OPEN, false),
+        93 => (&KEY_ACT, false),
+        112 => (&crate::hotkey::KEY_FP, true),
+        101 => (&crate::hotkey::KEY_NOCLIP, true),
+        102 => (&crate::hotkey::KEY_HEAL, true),
+        113 => (&crate::hotkey::KEY_REPAIR, true),
+        103 => (&crate::hotkey::KEY_WAYPOINT, true),
+        104 => (&crate::hotkey::KEY_WANTED, true),
+        111 => (&crate::hotkey::KEY_AUTOPILOT, true),
+        155 => (&crate::hotkey::KEY_GOD, true),
+        156 => (&crate::hotkey::KEY_NEVER_WANTED, true),
+        157 => (&crate::hotkey::KEY_ESCAPE, true),
+        158 => (&crate::hotkey::KEY_WEAPONS, true),
+        159 => (&crate::hotkey::KEY_SUMMON, true),
+        160 => (&crate::hotkey::KEY_ESP, true),
+        153 => (&crate::hotkey::KEY_NEXT_SONG, true),
+        154 => (&crate::hotkey::KEY_PREV_SONG, true),
+        _ => return None,
+    })
+}
+
+fn retarget(i: usize, fwd: bool) -> String {
+    let Some((key, optional)) = key_bind(i) else { return String::new() };
+    let name = ROOT.get(i).copied().unwrap_or("");
+    format!("{}: {}", tr(name), key_name(step_key(key, &all_keys(), optional, fwd)))
+}
+
+fn request_unload() -> String {
+    let Some(p) = crate::log::beside("unload.request") else { return "no folder to write the request".into() };
+    if let Err(why) = crate::swap::prepare_unload() {
+        return format!("{}: {}", tr("Unload cancelled"), crate::swap::return_reason(why));
+    }
+    if std::fs::write(&p, b"").is_err() {
+        crate::swap::cancel_unload();
+        return "could not write the request".into();
+    }
+    log!("menu: unload requested");
+    if crate::nap(std::time::Duration::from_secs(4)) {
+        let _ = std::fs::remove_file(&p);
+        crate::swap::cancel_unload();
+        return "this loader cannot unload: restart the game once with this build's loader".into();
+    }
+    tr("unloading").into()
+}
+
+fn next_key(key: &std::sync::atomic::AtomicU32, other: &std::sync::atomic::AtomicU32) -> u32 {
+    step_key(key, &[other], false, true)
+}
+const NUM: [u16; 6] = [0x68, 0x62, 0x64, 0x66, 0x65, 0];
+const ARROWS: [&[u16]; 6] = [&[0x26], &[0x28], &[0x25], &[0x27], &[0x0d], &[0x08]];
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Key {
+    Move(usize),
+    Tab,
+    Esc,
+    Bksp,
+    Char(char),
+    Jump(i32),
+}
+
+static KEYS: Mutex<std::collections::VecDeque<Key>> = Mutex::new(std::collections::VecDeque::new());
+
+#[derive(Clone)]
+struct Spot {
+    l: i32,
+    t: i32,
+    r: i32,
+    b: i32,
+    at: usize,
+    search: bool,
+    back: bool,
+}
+
+static SPOTS: Mutex<Vec<Spot>> = Mutex::new(Vec::new());
+static POINTER: Mutex<Option<(i32, i32)>> = Mutex::new(None);
+static CLICK: Mutex<Option<(i32, i32)>> = Mutex::new(None);
+static OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static TYPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static CAPTURING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static CAPTURED: Mutex<Option<u32>> = Mutex::new(None);
+
+pub(crate) fn is_open() -> bool {
+    OPEN.load(Ordering::Relaxed)
+}
+
+fn nav(vk: u16) -> Option<usize> {
+    (0..6).find(|&k| (NUM[k] == vk && vk != 0) || ARROWS[k].contains(&vk)).map(|k| k + 1)
+}
+
+fn key_of(vk: u16, typing: bool) -> Option<Key> {
+    if typing {
+        match vk {
+            0x08 => return Some(Key::Bksp),
+            0x1b => return Some(Key::Esc),
+            0x20 => return Some(Key::Char(' ')),
+            0x30..=0x39 | 0x41..=0x5a => return Some(Key::Char((vk as u8).to_ascii_lowercase() as char)),
+            _ => {}
+        }
+    }
+    match vk {
+        0x09 => Some(Key::Tab),
+        0x21 => Some(Key::Jump(-10)),
+        0x22 => Some(Key::Jump(10)),
+        0x24 => Some(Key::Jump(i32::MIN)),
+        0x23 => Some(Key::Jump(i32::MAX)),
+        _ => nav(vk).map(Key::Move),
+    }
+}
+
+unsafe extern "system" fn keyboard(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match std::panic::catch_unwind(|| unsafe { keyboard_inner(code, wp, lp) }) {
+        Ok(r) => r,
+        Err(_) => unsafe { CallNextHookEx(std::ptr::null_mut(), code, wp, lp) },
+    }
+}
+
+unsafe fn keyboard_inner(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let welcome = WELCOME.load(Ordering::Relaxed);
+    let menu_open = OPEN.load(Ordering::Relaxed);
+    if code == HC_ACTION as i32 && lp != 0 && (menu_open || welcome) && crate::game_focused() {
+        let k = unsafe { &*(lp as *const KBDLLHOOKSTRUCT) };
+        let (vk, down, typing) = (k.vkCode as u16, wp == WM_KEYDOWN as usize || wp == WM_SYSKEYDOWN as usize, TYPING.load(Ordering::Relaxed));
+        if welcome && !menu_open {
+            if let Some(m) = key_of(vk, false).filter(|m| matches!(m, Key::Move(4) | Key::Move(5) | Key::Esc)) {
+                if down && let Ok(mut q) = KEYS.try_lock() && q.len() < 32 {
+                    q.push_back(m);
+                }
+                if down {
+                    return 1;
+                }
+            }
+            return unsafe { CallNextHookEx(std::ptr::null_mut(), code, wp, lp) };
+        }
+        if CAPTURING.load(Ordering::Relaxed) {
+            if !crate::hotkey::is_modifier(vk) {
+                if down {
+                    let mods = crate::hotkey::current_mods();
+                    let ctrl = mods & crate::hotkey::MOD_CTRL != 0;
+                    let shift = mods & crate::hotkey::MOD_SHIFT != 0;
+                    let alt = (k.flags & LLKHF_ALTDOWN != 0) || (mods & crate::hotkey::MOD_ALT != 0);
+                    let bind = crate::hotkey::pack(vk, ctrl, shift, alt);
+                    if let Ok(mut slot) = CAPTURED.try_lock()
+                        && slot.is_none()
+                    {
+                        *slot = Some(bind);
+                    }
+                }
+                return 1;
+            }
+            return unsafe { CallNextHookEx(std::ptr::null_mut(), code, wp, lp) };
+        }
+        let alt = k.flags & LLKHF_ALTDOWN != 0;
+        if let Some(m) = key_of(vk, typing).filter(|_| !alt) {
+            if down && let Ok(mut q) = KEYS.try_lock() && q.len() < 32 {
+                q.push_back(m);
+            }
+            if down || typing || matches!(m, Key::Move(_)) {
+                return 1;
+            }
+        } else if typing && down && !alt && !(0x70..=0x87).contains(&vk) && !matches!(vk, 0x10..=0x12 | 0x5b | 0x5c | 0xa0..=0xa5) {
+            return 1;
+        }
+    }
+    unsafe { CallNextHookEx(std::ptr::null_mut(), code, wp, lp) }
+}
+const ROWS: usize = 12;
+const CLASS: &str = "mktrainervi_menu";
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Kind {
+    Prop,
+    Building,
+    Vehicle,
+    Person,
+    Song,
+}
+
+struct Entry {
+    name: String,
+    hash: u64,
+    size: f32,
+    path: Vec<String>,
+}
+
+#[derive(Clone)]
+enum Row {
+    Group(String, usize),
+    RecentGroup(usize),
+    Leaf(usize),
+    Action(usize),
+    Var(usize),
+    VarGroup(&'static str, usize),
+    Car(usize),
+    Section(usize),
+    Pick(usize, usize),
+    Search,
+    Slot(usize),
+    Saved(usize),
+    Track(usize),
+    /// Saved Tracks page stepper (Left / Right); slots below are that page's ten.
+    TrackPage,
+}
+
+const SYNONYMS: [(&str, &[&str]); 53] = [
+    ("defaults", &["reset"]),
+    ("criminal", &["jason:", "lucia:"]),
+    ("profile", &["jason:", "lucia:", "relationship"]),
+    ("police", &["wanted", "suspect"]),
+    ("cop", &["wanted", "suspect", "police"]),
+    ("cops", &["wanted", "suspect", "police"]),
+    ("stars", &["wanted", "suspect"]),
+    ("car", &["vehicle"]),
+    ("cars", &["vehicle"]),
+    ("tp", &["teleport", "waypoint", "objective"]),
+    ("teleport", &["waypoint", "objective", "forward", "position"]),
+    ("money", &["cash", "bank", "wallet"]),
+    ("health", &["heal", "god"]),
+    ("invincible", &["god", "proof", "protections"]),
+    ("noclip", &["fly"]),
+    ("jiggle", &["physics"]),
+    ("upgrades", &["tuning", "max out"]),
+    ("tune", &["tuning", "max out"]),
+    ("skin", &["outfit", "person"]),
+    ("color", &["colour", "vignette"]),
+    ("colour", &["vignette"]),
+    ("fire", &["incendiary", "fireproof"]),
+    ("bars", &["letterbox"]),
+    ("filthy", &["dirt"]),
+    ("dirty", &["dirt"]),
+    ("stagger", &["knockdown"]),
+    ("keys", &["hotkeys"]),
+    ("run", &["sprint"]),
+    ("transparent", &["ghost"]),
+    ("die", &["killable"]),
+    ("controller", &["r1"]),
+    ("gamepad", &["r1"]),
+    ("trigger", &["r1"]),
+    ("music", &["radio", "song", "score"]),
+    ("score", &["music", "mission"]),
+    ("song", &["track", "skip"]),
+    ("seek", &["restart", "back 15s", "forward 15s"]),
+    ("escape", &["wanted", "police"]),
+    ("getaway", &["escape", "wanted"]),
+    ("frame", &["report", "police"]),
+    ("dj", &["radio", "skip station 30s"]),
+    ("calendar", &["date", "clock"]),
+    ("winter", &["season", "weather"]),
+    ("summer", &["season", "weather"]),
+    ("spring", &["season", "weather"]),
+    ("atmosphere", &["weather", "season", "rain", "wind"]),
+    ("playback", &["next song", "restart", "station"]),
+    ("library", &["find song", "saved tracks", "capture"]),
+    ("smite", &["lightning"]),
+    ("storm", &["weather", "sea state", "wind"]),
+    ("wet", &["soak", "rain"]),
+    ("diving", &["breath", "soak"]),
+    ("face", &["mood", "facial"]),
+];
+
+fn rank(label: &str, section: &str, query: &str) -> Option<u8> {
+    let hit = |hay: &str, w: &str| hay.contains(w) || SYNONYMS.iter().any(|(k, alts)| *k == w && alts.iter().any(|a| hay.contains(a)));
+    let words: Vec<&str> = query.split_whitespace().collect();
+    if words.is_empty() {
+        None
+    } else if words.iter().all(|w| hit(label, w)) {
+        Some(0)
+    } else if words.iter().all(|w| hit(label, w) || hit(section, w)) {
+        Some(1)
+    } else {
+        None
+    }
+}
+
+fn search_hits<'a>(index: impl Iterator<Item = (&'a str, &'a str)>, query: &str) -> Vec<usize> {
+    let q = query.to_lowercase();
+    let mut v: Vec<(u8, usize)> = index.enumerate().filter_map(|(i, (l, s))| rank(l, s, &q).map(|r| (r, i))).collect();
+    v.sort_by_key(|x| x.0);
+    v.into_iter().map(|x| x.1).collect()
+}
+
+struct Found {
+    section: Option<usize>,
+    row: Row,
+    hay: String,
+    sec: String,
+}
+
+struct Search {
+    text: String,
+    hits: Vec<usize>,
+    sel: usize,
+    cat: Option<Kind>,
+}
+
+fn section_name(s: Option<usize>) -> &'static str {
+    s.map_or(tr("Main menu"), |k| tr(SECTIONS[k].0))
+}
+
+fn build_index(m: &Menu) -> Vec<Found> {
+    let mk = |section: Option<usize>, row: Row| {
+        let words = || {
+            let mut label = row_view(row_label(m, &row)).0.to_lowercase();
+            if matches!(row, Row::Action(141)) {
+                label.push(' ');
+                label.push_str(&tr("No Rain").to_lowercase());
+            }
+            (label, section_name(section).to_lowercase())
+        };
+        let (mut hay, mut sec) = words();
+        if crate::lang::active() {
+            let (h, s) = crate::lang::english(words);
+            hay = format!("{hay} {h}");
+            sec = format!("{sec} {s}");
+        }
+        Found { section, row, hay, sec }
+    };
+    let mut v: Vec<Found> = (0..TOP).map(|k| mk(None, Row::Section(k))).collect();
+    let in_sub = |i: usize| SECTIONS[TOP..].iter().any(|x| x.2.contains(&i));
+    let mut seen = std::collections::HashSet::new();
+    for (k, (_, _, rows)) in SECTIONS.iter().enumerate() {
+        v.extend(rows.iter().filter(|&&i| (k >= TOP || !in_sub(i)) && seen.insert(i)).map(|&i| mk(Some(k), item_row(i))));
+    }
+    v
+}
+
+fn jump(sel: usize, n: usize, d: i32) -> usize {
+    (sel as i64 + d as i64).clamp(0, n.saturating_sub(1) as i64) as usize
+}
+
+const TOGGLE: usize = 200;
+
+const SUB: usize = 900;
+const TOP: usize = 11;
+
+/// Snapshot of the pre-restructure menu IA (kept for restore / diff).
+#[allow(dead_code)]
+const OLD_SECTIONS: [(&str, &str, &[usize]); 28] = [
+    ("Player", "God Mode, Heal, Armor, Stamina, Focus, Run Speed, Strength, No Ragdoll, Protections, Movement, Camera & HUD", &[26, 29, 51, 28, TOGGLE + 3, 164, TOGGLE + 38, TOGGLE + 1, TOGGLE + 16, SUB + 11, SUB + 12, SUB + 13]),
+    ("Vehicles", "Fix, Flip, Spawn, Bring, Lock, Delete; Garage, Tuning, Customization, Controls", &[30, 36, 2, 3, 10, 40, 4, 11, SUB + 15, SUB + 16, SUB + 17, SUB + 18]),
+    ("Police", "Clear/Max/Never Wanted, Instant Escape, Wanted Difficulty, Random Cops, Heat, Frame Nearest, Police Ignore, Ignored by Everyone, Suspect Stars & Lock", &[23, 24, 87, 25, 133, 135, 136, 137, 134, TOGGLE + 9, TOGGLE + 17, 52, TOGGLE + 26]),
+    ("Teleport", "Teleport to Waypoint or Objective, Nuke Waypoint, Forward 50m, Up 20m, Saved Positions", &[9, 53, 74, 5, 6, 7]),
+    ("Weapons", "Give Weapons, Infinite Ammo, No Reload, Special Ammo, Weapons Anywhere", &[49, 27, TOGGLE, SUB + 14, TOGGLE + 24]),
+    ("Money & Profile", "Give Cash, Wallet & Bank, No Wallet Limit, Relationship, Criminal Profiles", &[13, 85, TOGGLE + 30, 35, 86, 50, 65, 79]),
+    ("World", "ESP, Weather, Time of Day, Date, Time Flow, Season, Rain, Wind, Sea State, Lightning, Slow Motion, Population & Chaos, Props & Buildings, Riot, Story", &[SUB + 25, 41, 31, 138, 139, 140, 141, 142, 143, 144, TOGGLE + 15, TOGGLE + 14, SUB + 22, SUB + 23, TOGGLE + 40, TOGGLE + 41, SUB + 24]),
+    ("People", "Quick Pick, Spawn Person & Enemies, Copy Nearest, Saved People, Bodyguards, Nearby People", &[64, 45, 46, 44, 88, 99, 89, 63, 47, 66, 48, 61, 54]),
+    ("Character", "Switch Jason / Lucia, Play as Nearest Person, Switch Model, Clothes, Body, Condition", &[76, 77, SUB + 19, SUB + 20, SUB + 21, SUB + 27]),
+    ("Settings", "Controller, Prompts, Alt + Mouse, Streamer Mode, Clean Recording Mode, Menu Position, Language, Hotkeys, Reset Everything, Unload MKTrainerVI", &[114, 115, 183, 116, 163, 42, 98, SUB + 26, 80, 91]),
+    ("Radio", "Station, Now Playing, Duration, Next / Previous Song, Restart, Next / Previous Station, Skip 30s, Seek, Find Song, Saved Tracks, Radio On / Off, Freeze, Repeat, Nearest Car Radio", &[117, 120, 151, 124, 150, 121, 118, 119, 130, 122, 123, 125, 126, 127, 128, 129, 131, 132]),
+    ("Protections", "Bulletproof, Fireproof, Explosion-Proof, No Knockdown, No Fall Damage", &[TOGGLE + 19, TOGGLE + 20, TOGGLE + 4, TOGGLE + 18, TOGGLE + 2]),
+    ("Movement", "Noclip, Fly Speed, Return to Noclip Start, Fly (Jetpack)", &[TOGGLE + 23, 43, 100, TOGGLE + 39]),
+    ("Camera & HUD", "First Person, Free Camera, Hide HUD, Ghost Mode, Ghost Observer, Remove Letterbox, Vignette", &[TOGGLE + 29, TOGGLE + 35, TOGGLE + 36, TOGGLE + 33, 162, TOGGLE + 42, TOGGLE + 43]),
+    ("Special Ammo", "Incendiary Ammo, Explosive Ammo", &[TOGGLE + 37, TOGGLE + 10]),
+    ("Garage", "Summon Personal Vehicle, Claim, Call from Garage, Copy, Remove Owned Car, Remove Tracker, Autopilot to Waypoint", &[71, 22, 34, 20, 21, 32, 72]),
+    ("Tuning & Repair", "Max Out Upgrades, Boost Forward, Refuel, Infinite Fuel, Invincible, Auto-Repair, Unlimited Nitrous", &[33, 37, 38, TOGGLE + 21, TOGGLE + 11, TOGGLE + 12, TOGGLE + 7]),
+    ("Customization", "Auto-Clean, Max Dirt, Randomize Looks, Paint & Finish, Unique Look, Variants & Upgrades, Dirt Colour", &[TOGGLE + 13, 39, 19, 14, 15, 18, 16, 17, 12]),
+    ("Controls", "Toggle Engine, Lights, Toggle All Doors, Hazard Lights, Speedometer", &[67, 68, 69, 70, TOGGLE + 31]),
+    ("Switch Model", "Play as Vicki, Play as Mandy, or Back to Yourself", &[81, 82, 78]),
+    ("Clothes", "Remove or Restore All Clothes, Cycle Outfit, Remove Next Piece, Restore Last Piece", &[60, 90, 57, 58, 59]),
+    ("Body", "Chest Physics, Butt Physics, Muscle, Weight, Body Type, Apply Body Shape", &[83, 84, 95, 94, 96, 97]),
+    ("Population & Chaos", "People, Traffic, Aggressive Traffic, Kill Nearby NPCs, Clear Area, Reveal Map", &[TOGGLE + 5, TOGGLE + 6, TOGGLE + 34, 73, 75, 161]),
+    ("Props & Buildings", "Browse and spawn Props and Buildings", &[0, 1]),
+    ("Story", "Skip Checkpoint, Auto-Skip Checkpoint on Fail, Skip Cutscenes", &[62, TOGGLE + 28, TOGGLE + 27]),
+    ("ESP", "ESP, ESP Range, ESP Box Style, Loot Style, ESP Colours, Box Proportions, ESP Labels", &[55, 56, 105, 106, 107, 108, 109]),
+    ("Hotkeys", "Bind keys for Menu Toggle, Prompt Action, First Person, Noclip, Heal, Repair Car, Teleport to Waypoint, Clear Wanted, Autopilot", &[92, 93, 112, 101, 102, 113, 103, 104, 111]),
+    ("Condition", "Sweat, Soak, Facial Mood, Infinite Breath, Clean Up", &[145, 146, 147, 148, 149]),
+];
+
+/// Snapshot of the Radio tree before the Playback / Stations / Library reorder
+/// (kept for restore / diff).
+#[allow(dead_code)]
+const OLD_RADIO: [(&str, &str, &[usize]); 3] = [
+    ("Radio", "Station, Now Playing, Duration, Playback, Library, Radio On / Off, Freeze, Repeat, Mission Score, Stop Score, Nearest Car Radio", &[117, 120, 151, SUB + 29, SUB + 30, 128, 129, 131, 181, 182, 132]),
+    ("Playback", "Next / Previous Song, Restart, Seek, Next / Previous Station, Skip Station 30s", &[124, 150, 121, 122, 123, 118, 119, 130]),
+    ("Library", "Find Song, Capture Current Track, Saved Tracks", &[125, 126, 127]),
+];
+
+// Menu IA: vitality → chase → cash; World hubs Atmosphere; Radio splits Playback / Stations / Library;
+// identity (relationship + profiles) lives under Character. OLD_SECTIONS is the prior layout.
+const SECTIONS: [(&str, &str, &[usize]); 37] = [
+    // 0 Player — vitality, then abilities, then submenus
+    ("Player", "God Mode, Heal, Armor, Stamina, Focus, Regen, Run Speed, Strength, No Ragdoll, Protections, Movement, Camera & HUD", &[26, 29, 51, 28, TOGGLE + 3, TOGGLE + 16, 164, TOGGLE + 38, TOGGLE + 1, SUB + 11, SUB + 12, SUB + 13]),
+    // 1 Vehicles
+    ("Vehicles", "Fix, Flip, Spawn, Bring, Lock, Delete; Garage, Tuning, Customization, Controls", &[30, 36, 2, 3, 10, 40, 4, 11, SUB + 15, SUB + 16, SUB + 17, SUB + 18]),
+    // 2 Police — stars, chase, frame, stealth, suspect lock
+    ("Police", "Clear/Max/Never Wanted, Instant Escape, Heat, Wanted Difficulty, Random Cops, Frame Nearest, Police Ignore, Ignored by Everyone, Suspect Stars & Lock", &[23, 24, 87, 25, 133, 137, 135, 136, 134, TOGGLE + 9, TOGGLE + 17, 52, TOGGLE + 26]),
+    // 3 Teleport
+    ("Teleport", "Teleport to Waypoint or Objective, Named Locations, Nuke Waypoint, Forward 50m, Up 20m, Saved Positions", &[9, 53, SUB + 34, 74, 5, 6, 7]),
+    // 4 Weapons
+    ("Weapons", "Give Weapons, Loadouts, Infinite Ammo, No Reload, Special Ammo, Weapons Anywhere", &[49, SUB + 31, 27, TOGGLE, SUB + 14, TOGGLE + 24]),
+    // 5 Money — cash only; profiles moved to Character
+    ("Money", "Give Cash, Wallet & Bank, No Wallet Limit, Fill the Bank, Empty the Bank", &[13, 85, TOGGLE + 30, 35, 86]),
+    // 6 World — hubs only; weather/time under Atmosphere
+    ("World", "ESP, Atmosphere, Population & Chaos, Props & Buildings, Riot, Killable Story NPCs, Story", &[SUB + 25, SUB + 28, SUB + 22, SUB + 23, TOGGLE + 40, TOGGLE + 41, SUB + 24]),
+    // 7 People — spawn / copy / guards / director
+    ("People", "Quick Pick, Spawn Person & Enemies, Copy Nearest, Saved People, Bodyguards, Nearby People, NPC Inspector, Scenarios", &[64, 45, 46, 44, 63, 99, 88, 89, 47, 66, 48, 61, 54, SUB + 32, SUB + 33]),
+    // 8 Character — appearance + identity
+    ("Character", "Switch Jason / Lucia, Play as Nearest Person, Switch Model, Clothes, Body, Condition, Relationship, Criminal Profiles", &[76, 77, SUB + 19, SUB + 20, SUB + 21, SUB + 27, 50, 65, 79]),
+    // 9 Settings
+    ("Settings", "Controller, Prompts, Alt + Mouse, Streamer Mode, Clean Recording Mode, Menu Position, Language, Hotkeys, Reset Everything, Unload MKTrainerVI", &[114, 115, 183, 116, 163, 42, 98, SUB + 26, 80, 91]),
+    // 10 Radio — status, Find Song, then transport / station / library hubs, then power and score tools
+    ("Radio", "Station, Now Playing, Duration, Find Song, Playback, Stations, Library, Radio On / Off, Mission Score, Stop Score", &[117, 120, 151, 125, SUB + 29, SUB + 36, SUB + 30, 128, 181, 182]),
+    // 11+ submenus (indices stable through 27; 28–30 appended)
+    ("Protections", "Bulletproof, Fireproof, Explosion-Proof, No Knockdown, No Fall Damage", &[TOGGLE + 19, TOGGLE + 20, TOGGLE + 4, TOGGLE + 18, TOGGLE + 2]),
+    ("Movement", "Noclip, Fly Speed, Return to Noclip Start, Fly (Jetpack)", &[TOGGLE + 23, 43, 100, TOGGLE + 39]),
+    ("Camera & HUD", "First Person, Free Camera, Hide HUD, Ghost Mode, Ghost Observer, Remove Letterbox, Vignette", &[TOGGLE + 29, TOGGLE + 35, TOGGLE + 36, TOGGLE + 33, 162, TOGGLE + 42, TOGGLE + 43]),
+    ("Special Ammo", "Incendiary Ammo, Explosive Ammo", &[TOGGLE + 37, TOGGLE + 10]),
+    ("Garage", "Summon Personal Vehicle, Claim, Call from Garage, Copy, Remove Owned Car, Remove Tracker, Autopilot to Waypoint", &[71, 22, 34, 20, 21, 32, 72]),
+    ("Tuning & Repair", "Max Out Upgrades, Boost Forward, Refuel, Infinite Fuel, Invincible, Auto-Repair, Unlimited Nitrous", &[33, 37, 38, TOGGLE + 21, TOGGLE + 11, TOGGLE + 12, TOGGLE + 7]),
+    ("Customization", "Auto-Clean, Max Dirt, Randomize Looks, Paint & Finish, Unique Look, Variants & Upgrades, Dirt Colour", &[TOGGLE + 13, 39, 19, 14, 15, 18, 16, 17, 12]),
+    ("Controls", "Toggle Engine, Lights, Toggle All Doors, Hazard Lights, Speedometer", &[67, 68, 69, 70, TOGGLE + 31]),
+    ("Switch Model", "Play as Vicki, Play as Mandy, or Back to Yourself", &[81, 82, 78]),
+    ("Clothes", "Remove or Restore All Clothes, Cycle Outfit, Character Look, Catalog, Remove Next Piece, Restore Last Piece", &[60, 90, 57, 176, SUB + 35, 58, 59]),
+    ("Body", "Chest Physics, Butt Physics, Muscle, Weight, Body Type, Apply Body Shape", &[83, 84, 95, 94, 96, 97]),
+    ("Population & Chaos", "People, Traffic, Aggressive Traffic, Kill Nearby NPCs, Clear Area, Reveal Map", &[TOGGLE + 5, TOGGLE + 6, TOGGLE + 34, 73, 75, 161]),
+    ("Props & Buildings", "Browse and spawn Props and Buildings", &[0, 1]),
+    ("Story", "Skip Checkpoint, Auto-Skip Checkpoint on Fail, Skip Cutscenes", &[62, TOGGLE + 28, TOGGLE + 27]),
+    ("ESP", "ESP, ESP Range, ESP Box Style, Loot Style, ESP Colours, Box Proportions, ESP Labels", &[55, 56, 105, 106, 107, 108, 109]),
+    ("Hotkeys", "Bind keys for Menu Toggle, Prompt Action, First Person, Noclip, Heal, Repair Car, Teleport to Waypoint, Clear Wanted, Autopilot, God Mode, Never Wanted, Instant Escape, Give Weapons, Summon Personal Vehicle, ESP, Next Song, Previous Song", &[92, 93, 112, 101, 102, 113, 103, 104, 111, 155, 156, 157, 158, 159, 160, 153, 154]),
+    ("Condition", "Sweat, Soak, Facial Mood, Infinite Breath, Clean Up", &[145, 146, 147, 148, 149]),
+    ("Atmosphere", "Weather, Time of Day, Date, Time Flow, Season, Rain, Wind, Sea State, Lightning, Freeze Time, Slow Motion", &[41, 31, 138, 139, 140, 141, 142, 143, 144, TOGGLE + 15, TOGGLE + 14]),
+    ("Playback", "Next Song, Previous Song, Restart Track, Back 15s, Forward 15s, Repeat", &[124, 150, 121, 122, 123, 131]),
+    ("Library", "Saved Tracks, Capture Current Track", &[127, 126]),
+    // 31+
+    ("Loadouts", "Built-in presets and your saved loadouts (clear places, then give — nothing dropped)", &[165, 166, 167]),
+    ("NPC Inspector", "Select a nearby ped and freeze, flee, attack, play as, clone, delete, or redress", &[168, 169]),
+    ("Scenarios", "Play a scenario animation on you or the selected NPC", &[170, 171, 172, 173]),
+    ("Locations", "Teleport to a named place by region", &[174, 175]),
+    ("Clothes Catalog", "Gender filter, category, and piece — put one on the selected or nearest NPC", &[179, 177, 178]),
+    // 36: Stations hub (appended so every earlier section index stays stable)
+    ("Stations", "Next Station, Previous Station, Skip Station 30s, Freeze Station, Nearest Car Radio", &[118, 119, 130, 129, 132]),
+];
+
+fn parent(k: usize) -> Option<usize> {
+    SECTIONS.iter().position(|x| x.2.contains(&(SUB + k)))
+}
+
+fn chain(k: usize) -> Vec<usize> {
+    let mut v = vec![k];
+    while let Some(p) = parent(v[0]) {
+        v.insert(0, p);
+    }
+    v
+}
+
+fn item_row(i: usize) -> Row {
+    if i >= SUB { Row::Section(i - SUB) } else { Row::Action(i) }
+}
+
+const VAR_GROUPS: [&str; 4] = ["Designed looks", "Logos & decals", "Paint liveries", "Props & extras"];
+
+fn var_group(v: &(String, u32, bool)) -> &'static str {
+    if v.2 {
+        VAR_GROUPS[0]
+    } else if v.0.starts_with("decal: ") {
+        VAR_GROUPS[1]
+    } else if v.0.starts_with("paint: ") {
+        VAR_GROUPS[2]
+    } else {
+        VAR_GROUPS[3]
+    }
+}
+
+  const ROOT: [&str; 187] = [
+    "Props", "Buildings", "Spawn Vehicle", "Bring Nearest Vehicle", "Delete Last Vehicle", "Forward 50m", "Up 20m", "Saved Positions", "(retired: Go to saved position)", "Teleport to Waypoint", "Warp Into Last Spawn", "Delete Spawned Vehicles", "Dirt Colour", "Give Cash (Fill Wallet)", "Paint (Next Colour)", "Paint Finish (Next)", "Respawn as Next Variant", "Respawn with Next Upgrade", "Unique Look (Next)", "Randomize Looks", "Copy Owned Car to Free Garage", "Remove Owned Car", "Claim Vehicle", "Clear Wanted Level & Heat", "Wanted Level +1", "Never Wanted",
+    "God Mode", "Infinite Ammo", "Infinite Stamina", "Heal", "Fix Vehicle", "Time of Day",
+    "Remove Tracker", "Max Out Upgrades", "Call Vehicle from Garage", "Fill the Bank",
+    "Flip Upright", "Boost Forward", "Refuel", "Max Dirt",
+    "Lock", "Weather", "Menu Position", "Fly Speed",
+    "Spawn Person", "Person", "Count", "Bodyguards", "Dismiss Bodyguards", "Give Weapons",
+    "Relationship Status", "Armor", "Suspect Stars", "Teleport to Objective", "Nearby People", "ESP", "ESP Range",
+    "Cycle Outfit", "Remove Next Piece", "Restore Last Piece",
+    "Remove All Clothes", "Bodyguards: No Clothes",
+    "Skip Checkpoint", "Spawn Enemies",
+    "Quick Pick", "Jason", "Guards",
+    "Toggle Engine", "Lights", "Toggle All Doors", "Hazard Lights",
+    "Summon Personal Vehicle", "Autopilot to Waypoint",
+    "Kill Nearby NPCs", "Nuke Waypoint", "Clear Area",
+    "Switch Jason / Lucia", "Play as Nearest Person", "Back to Yourself", "Lucia", "Reset Everything",
+    "Play as Vicki", "Play as Mandy",
+    "Chest Physics", "Butt Physics",
+    "Wallet & Bank", "Empty the Bank", "Max Wanted Level",
+    "Copy Nearest Person", "Saved People",
+    "Restore All Clothes",
+    "Unload MKTrainerVI", "Menu Toggle", "Prompt Action",
+    "Weight", "Muscle", "Body Type", "Apply Body Shape",
+    "Language",
+    "Delete Spawned People", "Return to Noclip Start",
+    "Noclip", "Heal", "Teleport to Waypoint", "Clear Wanted",
+    "ESP Box Style", "Loot Style", "ESP Colours", "Box Proportions", "ESP Labels",
+    "(retired)",
+    "Autopilot", "First Person", "Repair Car", "Controller", "Prompts", "Streamer Mode",
+    "Station", "Next Station", "Previous Station", "Now Playing", "Restart Track", "Back 15s", "Forward 15s",
+    "Next Song", "Find Song", "Capture Current Track", "Saved Tracks", "Radio On / Off", "Freeze Station",
+    "Skip Station 30s", "Repeat", /* 131: was Music Only; now session-only loop */ "Nearest Car Radio",
+    "Instant Escape", "Frame Nearest Ped", "Wanted Difficulty", "Random Cops", "Heat",
+    "Date", "Time Flow", "Season", "Rain", "Wind", "Sea State", "Lightning",
+    "Sweat", "Soak", "Facial Mood", "Infinite Breath", "Clean Up",
+    "Previous Song",
+    "Duration",
+    "(retired)",
+    // 153..160: optional Hotkeys bind rows (labels mirror the actions they fire)
+    "Next Song", "Previous Song", "God Mode", "Never Wanted", "Instant Escape", "Give Weapons", "Summon Personal Vehicle", "ESP",
+    // 161..164
+    "Reveal Map", "Ghost Observer", "Clean Recording Mode", "Run Speed",
+    // 165..178
+    "Weapon Loadout", "Save What I Carry", "Saved Loadout",
+    "Selected NPC", "NPC Action",
+    "Scenario Group", "Scenario", "Scenario Target", "Stop Scenario",
+    "Location Region", "Named Location",
+    "Character Look", "Clothes Category", "Clothes Piece",
+    // 179
+    "Clothes Gender",
+    "(retired)",
+    // 181..182: mission-score music (runtime-scanned hashes + stop)
+    "Mission Score", "Stop Score",
+    // 183
+    "Alt + Mouse",
+    "(retired)",
+    "(retired)",
+    "(retired)",
+];
+
+const QUICK_PICKS: [(&str, u64); 11] = [
+    ("Mandy", 0x9546_0bfd_b390_7738),
+    ("Vicki", 0x6307_3d1e_e4a0_783a),
+    ("Cal", 0x78b2_6fde_4636_0cd8),
+    ("Brian", 0xb691_2a80_ed6c_91a8),
+    ("Dre'Quan", 0x7bec_e054_2858_499b),
+    ("Stefanie", 0x8b25_fb11_bca9_0835),
+    ("Armored SWAT", 0xe309_3586_4a8f_db5a),
+    ("Bodyguard", 0x4c52_6f3b_ba2d_8444),
+    ("Legendary bear", 0x0a96_439a_0064_36d6),
+    ("Black panther", 0xc6e7_e492_66b1_ee9f),
+    ("Two-headed gator", 0x16ce_7804_4eed_2b21),
+];
+static QUICK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub(crate) static CORNER: AtomicUsize = AtomicUsize::new(2);
+const CORNERS: [&str; 4] = ["top left", "top right", "bottom left", "bottom right"];
+
+#[derive(Default)]
+struct Menu {
+    open: bool,
+    at: Option<Kind>,
+    path: Vec<String>,
+    sel: Vec<usize>,
+    rows: Vec<Row>,
+    cats: [Vec<Entry>; 5],
+    slots: bool,
+    status: String,
+    keys: [bool; 6],
+    var: Option<(usize, Vec<(String, u32, bool)>)>,
+    var_group: Option<&'static str>,
+    cars: Option<(usize, Vec<(u64, String)>)>,
+    section: Option<usize>,
+    pick: Option<usize>,
+    index: Vec<Found>,
+    search: Option<Search>,
+    saved: bool,
+    recent: [Vec<usize>; 5],
+    in_recent: bool,
+    renaming: Option<(usize, String)>,
+    capturing: Option<usize>,
+    loaded: bool,
+    vehicles_scanned: bool,
+    people_scanned: bool,
+    tracks: bool,
+    /// 0..SAVED_PAGES when browsing Saved Tracks (10 slots per page).
+    track_page: usize,
+}
+
+static MENU: std::sync::LazyLock<Mutex<Menu>> = std::sync::LazyLock::new(|| Mutex::new(Menu::default()));
+static HWND_: AtomicUsize = AtomicUsize::new(0);
+static STOP_UI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static UI_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static FAST_UI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static HOOK_TID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static HOOK_THREAD: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
+
+pub(crate) fn is_overlay(h: HWND) -> bool {
+    h as usize == HWND_.load(Ordering::Relaxed)
+}
+static THREAD: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
+static VEH_SCAN_THREAD: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
+static VEH_SCANNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static PED_SCANNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn vehicle_entries(found: Vec<crate::vehicles::Discovered>) -> Vec<Entry> {
+    found
+        .into_iter()
+        .map(|d| Entry {
+            path: vec![d.category.to_string(), d.name.clone()],
+            name: d.name,
+            hash: d.hash,
+            size: d.size,
+        })
+        .collect()
+}
+
+fn apply_vehicles(found: Vec<crate::vehicles::Discovered>) {
+    let entries = vehicle_entries(found);
+    let mut m = MENU.lock().unwrap_or_else(|p| p.into_inner());
+    let old_recent = std::mem::take(&mut m.recent[Kind::Vehicle as usize]);
+    let old_hashes: Vec<u64> = old_recent
+        .iter()
+        .filter_map(|&idx| m.cats[Kind::Vehicle as usize].get(idx).map(|e| e.hash))
+        .collect();
+    m.recent[Kind::Vehicle as usize] = old_hashes
+        .into_iter()
+        .filter_map(|h| entries.iter().position(|e| e.hash == h))
+        .collect();
+    if let Some((old_i, vars)) = m.var.take() {
+        if let Some(h) = m.cats[Kind::Vehicle as usize].get(old_i).map(|e| e.hash)
+            && let Some(new_i) = entries.iter().position(|e| e.hash == h)
+        {
+            m.var = Some((new_i, vars));
+        } else if m.sel.len() > 1 {
+            m.sel.pop();
+        }
+    }
+    m.cats[Kind::Vehicle as usize] = entries;
+    m.vehicles_scanned = true;
+    if m.at == Some(Kind::Vehicle) {
+        while !m.path.is_empty() && !m.cats[Kind::Vehicle as usize].iter().any(|e| e.path.starts_with(&m.path)) {
+            m.path.pop();
+            if m.sel.len() > 1 {
+                m.sel.pop();
+            }
+        }
+        if m.in_recent && m.recent[Kind::Vehicle as usize].is_empty() {
+            m.in_recent = false;
+            if m.sel.len() > 1 {
+                m.sel.pop();
+            }
+        }
+        rebuild(&mut m);
+        if let Some(level) = m.sel.len().checked_sub(1) {
+            let max = m.rows.len().saturating_sub(1);
+            m.sel[level] = m.sel[level].min(max);
+        }
+        if let Some(q) = m.search.as_ref().filter(|s| s.cat == Some(Kind::Vehicle)).map(|s| s.text.clone()) {
+            set_search(&mut m, q);
+        }
+    }
+}
+
+fn apply_people(rows: Vec<(u64, String)>) {
+    crate::people::remember(rows);
+    let entries = people();
+    let mut m = MENU.lock().unwrap_or_else(|p| p.into_inner());
+    let old_recent = std::mem::take(&mut m.recent[Kind::Person as usize]);
+    let old_hashes: Vec<u64> = old_recent.iter().filter_map(|&idx| m.cats[Kind::Person as usize].get(idx).map(|e| e.hash)).collect();
+    m.recent[Kind::Person as usize] = old_hashes.into_iter().filter_map(|h| entries.iter().position(|e| e.hash == h)).collect();
+    m.cats[Kind::Person as usize] = entries;
+    m.people_scanned = true;
+    if m.at == Some(Kind::Person) {
+        while !m.path.is_empty() && !m.cats[Kind::Person as usize].iter().any(|e| e.path.starts_with(&m.path)) {
+            m.path.pop();
+            if m.sel.len() > 1 {
+                m.sel.pop();
+            }
+        }
+        if m.in_recent && m.recent[Kind::Person as usize].is_empty() {
+            m.in_recent = false;
+            if m.sel.len() > 1 {
+                m.sel.pop();
+            }
+        }
+        rebuild(&mut m);
+        if let Some(level) = m.sel.len().checked_sub(1) {
+            let max = m.rows.len().saturating_sub(1);
+            m.sel[level] = m.sel[level].min(max);
+        }
+    }
+}
+
+pub(crate) fn preload_people(g: &Game) {
+    if let Some(cached) = crate::people::load_cache() {
+        apply_people(cached);
+        return;
+    }
+    if PED_SCANNING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let g_copy = *g;
+    std::thread::spawn(move || {
+        crate::guard("people scan", || {
+            let found = crate::people::discover(&g_copy);
+            if !found.is_empty() {
+                apply_people(found);
+            }
+        });
+        PED_SCANNING.store(false, Ordering::SeqCst);
+    });
+}
+
+pub(crate) fn preload_vehicles(g: &Game) {
+    if let Some(cached) = crate::vehicles::load_cache() {
+        apply_vehicles(cached);
+        return;
+    }
+    if VEH_SCANNING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let g_copy = *g;
+    let t = std::thread::spawn(move || {
+        crate::guard("vehicle scan", || {
+            let found = crate::vehicles::discover(&g_copy);
+            if !found.is_empty() {
+                apply_vehicles(found);
+            }
+        });
+        VEH_SCANNING.store(false, Ordering::SeqCst);
+    });
+    *VEH_SCAN_THREAD.lock().unwrap_or_else(|p| p.into_inner()) = Some(t);
+}
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain([0]).collect()
+}
+
+fn load(file: &str, kind: Kind, keep: impl Fn(&str, f32) -> bool) -> Vec<Entry> {
+    let text = crate::props::data_text(file).unwrap_or_default();
+    let mut v: Vec<Entry> = text
+        .lines()
+        .filter_map(|l| {
+            let mut w = l.split(' ');
+            let (h, n, s) = (w.next()?, w.next()?, w.next()?);
+            let d: Vec<f32> = s.split('x').filter_map(|x| x.parse().ok()).collect();
+            let size = d.iter().take(2).cloned().fold(0.0, f32::max);
+            if !keep(n, size) {
+                return None;
+            }
+            let path = match kind {
+                Kind::Vehicle => vec![n.chars().next()?.to_ascii_uppercase().to_string(), n.to_string()],
+                _ => n.split('_').map(str::to_string).collect(),
+            };
+            Some(Entry { name: n.to_string(), hash: u64::from_str_radix(h, 16).ok()?, size, path })
+        })
+        .collect();
+    v.sort_by(|a, b| a.name.cmp(&b.name));
+    v.dedup_by(|a, b| a.hash == b.hash);
+    v
+}
+
+/// Vehicles come from the in-game scan, or from the local cache that scan wrote.
+/// A file of model names is never a source.
+fn vehicle_catalog(kept: Option<Vec<Entry>>) -> (Vec<Entry>, bool) {
+    if let Some(kept) = kept.filter(|v| !v.is_empty()) {
+        return (kept, true);
+    }
+    crate::vehicles::load_cache().map(|c| (vehicle_entries(c), true)).unwrap_or((Vec::new(), false))
+}
+
+fn load_catalogs() -> [Vec<Entry>; 5] {
+    let no_parts = |n: &str| !["_lod", "slod", "proxy", "_shad", "decal", "gi_"].iter().any(|k| n.contains(k));
+    let cats = [
+        load("names.txt", Kind::Prop, |n, s| no_parts(n) && s > 0.05),
+        load("names2.txt", Kind::Building, |n, s| no_parts(n) && s > 0.5),
+        Vec::new(),
+        people(),
+        song_entries(),
+    ];
+    log!(
+        "menu: {} props, {} buildings, {} vehicles, {} people, {} songs",
+        cats[0].len(),
+        cats[1].len(),
+        cats[2].len(),
+        cats[3].len(),
+        cats[4].len()
+    );
+    cats
+}
+
+/// The Find Song list: local radio_songs.txt plus captured tracks, grouped by station.
+fn song_entries() -> Vec<Entry> {
+    crate::radio::songs()
+        .into_iter()
+        .map(|(hash, name, group)| Entry { path: vec![group, name.clone()], name, hash, size: 0.0 })
+        .collect()
+}
+
+fn people() -> Vec<Entry> {
+    const GROUPS: [(&str, &str); 6] = [("cs_", "Story characters"), ("s_", "Service"), ("a_", "Ambient"), ("g_", "Gangs"), ("cr", "Animals"), ("", "Other")];
+    let mut v: Vec<(usize, Entry)> = crate::people::models()
+        .iter()
+        .map(|(k, n)| {
+            let (gi, rest, name) = if n == "?" {
+                (GROUPS.len(), format!("{k:016x}"), format!("{k:016x}"))
+            } else {
+                let gi = GROUPS.iter().position(|g| n.starts_with(g.0)).unwrap_or(GROUPS.len() - 1);
+                (gi, n[GROUPS[gi].0.len()..].to_string(), n.clone())
+            };
+            let group = GROUPS.get(gi).map_or("Unnamed", |g| g.1);
+            let letter = rest.split('_').find(|t| t.len() > 1).and_then(|t| t.chars().next()).unwrap_or('?').to_ascii_uppercase().to_string();
+            (gi, Entry { path: vec![group.into(), letter, name.clone()], name, hash: *k, size: 0.0 })
+        })
+        .collect();
+    v.sort_by(|a, b| (a.0, &a.1.path).cmp(&(b.0, &b.1.path)));
+    v.into_iter().map(|x| x.1).collect()
+}
+
+const MONEY: usize = 5;
+static MONEY_DIRTY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn rebuild(m: &mut Menu) {
+    if m.section == Some(MONEY) {
+        MONEY_DIRTY.store(true, Ordering::Relaxed);
+    }
+    if let Some(w) = m.pick {
+        m.rows = (0..5).map(|k| Row::Pick(w, k)).collect();
+        return;
+    }
+    if m.slots {
+        m.rows = (0..crate::positions::COUNT).map(Row::Slot).collect();
+        return;
+    }
+    if m.saved {
+        m.rows = (0..crate::people::SAVED_COUNT).map(Row::Saved).collect();
+        return;
+    }
+    if m.tracks {
+        let pages = crate::radio::SAVED_PAGES.max(1);
+        m.track_page %= pages;
+        let start = m.track_page * crate::radio::SAVED_PAGE_SIZE;
+        m.rows = std::iter::once(Row::TrackPage)
+            .chain((start..start + crate::radio::SAVED_PAGE_SIZE).map(Row::Track))
+            .collect();
+        return;
+    }
+    if let Some((_, l)) = &m.cars {
+        m.rows = (0..l.len()).map(Row::Car).collect();
+        return;
+    }
+    if let Some((_, l)) = &m.var {
+        m.rows = match m.var_group {
+            Some(g) => (1..=l.len()).filter(|&k| var_group(&l[k - 1]) == g).map(Row::Var).collect(),
+            None => std::iter::once(Row::Var(0))
+                .chain(VAR_GROUPS.iter().map(|&g| Row::VarGroup(g, l.iter().filter(|v| var_group(v) == g).count())).filter(|r| matches!(r, Row::VarGroup(_, n) if *n > 0)))
+                .collect(),
+        };
+        return;
+    }
+    let Some(kind) = m.at else {
+        m.rows = match m.section {
+            Some(k) => {
+                let h = *HERE.lock().unwrap();
+                SECTIONS[k].2.iter().filter(|&&i| applies(i, &h)).map(|&i| item_row(i)).collect()
+            }
+            None => std::iter::once(Row::Search).chain((0..TOP).map(Row::Section)).chain(TRACKED.load(Ordering::Relaxed).then_some(Row::Action(32))).collect(),
+        };
+        return;
+    };
+    if m.in_recent {
+        m.rows = m.recent[kind as usize].iter().copied().map(Row::Leaf).collect();
+        return;
+    }
+    let entries = &m.cats[kind as usize];
+    let d = m.path.len();
+    let mut groups: Vec<(String, usize, usize)> = Vec::new();
+    let mut leaves = Vec::new();
+    for (i, e) in entries.iter().enumerate() {
+        if e.path.len() <= d || e.path[..d] != m.path[..] {
+            continue;
+        }
+        if e.path.len() == d + 1 {
+            leaves.push(i);
+            continue;
+        }
+        match groups.last_mut() {
+            Some(g) if g.0 == e.path[d] => {
+                g.1 += 1;
+                g.2 = i;
+            }
+            _ => groups.push((e.path[d].clone(), 1, i)),
+        }
+    }
+    let search_row = (d == 0 && (kind == Kind::Vehicle || kind == Kind::Song)).then_some(Row::Search);
+    let recent_row = (d == 0 && (kind == Kind::Vehicle || kind == Kind::Person) && !m.recent[kind as usize].is_empty()).then(|| Row::RecentGroup(m.recent[kind as usize].len()));
+    m.rows = search_row
+        .into_iter()
+        .chain(recent_row)
+        .chain(groups.into_iter().map(|(t, n, i)| if n == 1 { Row::Leaf(i) } else { Row::Group(t, n) }))
+        .chain(leaves.into_iter().map(Row::Leaf))
+        .collect();
+}
+
+fn push_recent(m: &mut Menu, kind: Kind, idx: usize) {
+    let list = &mut m.recent[kind as usize];
+    list.retain(|&x| x != idx);
+    list.insert(0, idx);
+    list.truncate(8);
+}
+
+fn row_label(m: &Menu, r: &Row) -> String {
+    match r {
+        Row::Group(t, n) => format!("{t}  \u{25b8}  ({n})"),
+        Row::RecentGroup(n) => format!("{}  \u{25b8}  ({n})", tr("Recent")),
+        Row::Leaf(i) => m.at.and_then(|k| m.cats[k as usize].get(*i)).map_or(String::new(), |e| {
+            if m.at == Some(Kind::Vehicle) && crate::spawn::has_unique_variants(e.hash) { format!("{}  +", e.name) } else { e.name.clone() }
+        }),
+        Row::Var(0) => tr("Default (traffic look)").into(),
+        Row::Var(k) => m.var.as_ref().and_then(|v| v.1.get(k - 1)).map_or(String::new(), |v| v.0.trim_start_matches("decal: ").trim_start_matches("paint: ").replace('_', " ")),
+        Row::VarGroup(g, n) => format!("{}  \u{25b8}  ({n})", tr(g)),
+        Row::Section(k) => SECTIONS.get(*k).map_or_else(String::new, |s| format!("{}  \u{25b8}", tr(s.0))),
+        Row::Search => tr("Search").into(),
+        Row::Slot(k) => crate::positions::label(*k),
+        Row::Saved(k) => crate::people::saved_label(*k),
+        Row::Track(k) => crate::radio::track_label(*k),
+        Row::TrackPage => {
+            let pages = crate::radio::SAVED_PAGES.max(1);
+            format!("{}: {} / {pages}", tr("Page"), m.track_page % pages + 1)
+        }
+        Row::Car(k) => m.cars.as_ref().and_then(|c| c.1.get(*k)).map_or(String::new(), |c| c.1.clone()),
+        Row::Pick(w, k) => {
+            let h = *HERE.lock().unwrap();
+            let (name, active) = match (*w, k.checked_sub(1)) {
+                (_, None) => (tr("Natural (game decides)"), if *w == 0 { crate::character::BOND.load(Ordering::Relaxed) } else { crate::character::TEMPER[*w - 1].load(Ordering::Relaxed) } == 0),
+                (0, Some(s)) => (if s == 1 && h.partners { "Partners in Crime" } else { crate::character::STATES[s] }, crate::character::BOND.load(Ordering::Relaxed) == *k),
+                (_, Some(t)) => (crate::character::TEMPERS[t], crate::character::TEMPER[*w - 1].load(Ordering::Relaxed) == *k),
+            };
+            if active { format!("{name}: on") } else { name.into() }
+        }
+        Row::Action(i) => match *i {
+            2 => {
+                if !m.cats[2].is_empty() {
+                    format!("{}  \u{25b8}  ({})", tr(ROOT[*i]), m.cats[2].len())
+                } else if VEH_SCANNING.load(Ordering::Relaxed) {
+                    format!("{}  \u{25b8}  (scanning...)", tr(ROOT[*i]))
+                } else {
+                    format!("{}  \u{25b8}", tr(ROOT[*i]))
+                }
+            }
+            0..=1 => format!("{}  \u{25b8}  ({})", tr(ROOT[*i]), m.cats[*i].len()),
+            125 => format!("{}  \u{25b8}  ({})", tr(ROOT[125]), m.cats[Kind::Song as usize].len()),
+            7 | 20 | 21 | 34 | 89 | 127 => format!("{}  \u{25b8}", tr(ROOT[*i])),
+            50 => format!("{}: {}  \u{25b8}", tr(ROOT[50]), HERE.lock().unwrap().bond),
+            65 | 79 => format!("{}: {}  \u{25b8}", tr(ROOT[*i]), HERE.lock().unwrap().tempers[usize::from(*i == 79)]),
+            25 => format!("{}: {}", tr(ROOT[25]), if crate::wanted::NEVER.load(std::sync::atomic::Ordering::Relaxed) { tr("on") } else { tr("off") }),
+            26..=28 => {
+                let f = [&crate::player::GOD, &crate::player::AMMO, &crate::player::STAMINA][*i - 26];
+                format!("{}: {}", tr(ROOT[*i]), if f.load(std::sync::atomic::Ordering::Relaxed) { tr("on") } else { tr("off") })
+            }
+            t if t == TOGGLE + 5 || t == TOGGLE + 6 => crate::toggles::level_label(t - TOGGLE - 5),
+            t if t == TOGGLE + 43 => crate::toggles::vignette_label(),
+            k @ TOGGLE.. => crate::toggles::NAMES.get(k - TOGGLE).map_or_else(String::new, |&name| format!("{}: {}", tr(name), if crate::toggles::is_on(k - TOGGLE) { tr("on") } else { tr("off") })),
+            40 => if HERE.lock().unwrap().locked { tr("Unlock Car") } else { tr("Lock Car") }.into(),
+            41 => format!("{}: {}", tr(ROOT[41]), tr(crate::toggles::WEATHERS[crate::toggles::WEATHER.load(Ordering::Relaxed) as usize % crate::toggles::WEATHERS.len()].0)),
+            43 => crate::toggles::fly_label(),
+            31 => format!("{}: {}", tr(ROOT[31]), tr(TIMES.get(TIME.load(Ordering::Relaxed).wrapping_sub(1)).map_or("game", |t| t.1))),
+            12 => format!("{}: {}", tr(ROOT[12]), tr(DIRTS.get(DIRT.load(Ordering::Relaxed).wrapping_sub(1)).map_or("game", |d| d.0))),
+            90 => tr("Restore All Clothes").into(),
+            83 => crate::jiggle::label(0),
+            84 => crate::jiggle::label(1),
+            94..=96 => crate::body::label(*i - 94),
+            i @ (92 | 93 | 101..=104 | 111..=113 | 153..=160) => {
+                let val = if m.capturing == Some(i) {
+                    tr("Press key...").to_string()
+                } else if let Some((key, _)) = key_bind(i) {
+                    key_name(key.load(Ordering::Relaxed))
+                } else {
+                    String::new()
+                };
+                format!("{}: {val}", tr(ROOT[i]))
+            }
+            85 => match crate::wallet::BALANCES.lock().unwrap().as_str() {
+                "" => format!("{}: {}", tr(ROOT[85]), tr("reading...")),
+                b => format!("{}: {b}", tr(ROOT[85])),
+            },
+            68 => crate::car::lights_label(),
+            72 => format!("{}: {}", tr(ROOT[72]), if crate::car::AUTOPILOT.load(Ordering::Relaxed) { tr("on") } else { tr("off") }),
+            70 => format!("{}: {}", tr(ROOT[70]), if crate::car::HAZARDS.load(Ordering::Relaxed) { tr("on") } else { tr("off") }),
+            52 => match HERE.lock().unwrap().crime {
+                0 => format!("{}: {}", tr(ROOT[52]), tr("none")),
+                n => format!("{}: {n} / 6", tr(ROOT[52])),
+            },
+            64 => format!("{}: {}", tr(ROOT[64]), QUICK_PICKS.get(QUICK.load(Ordering::Relaxed).wrapping_sub(1)).map_or(tr("none"), |q| q.0)),
+            45 => format!("{}: {}  \u{25b8}  ({})", tr(ROOT[45]), crate::people::model_name(), m.cats[3].len()),
+            46 => crate::people::count_label(),
+            54 => crate::people::near_label(),
+            47 => crate::people::squad_label(),
+            66 => crate::people::guard_count_label(),
+            55 => crate::esp::label(),
+            60 => format!("{}: {}", tr(ROOT[60]), if crate::outfit::active() { tr("on") } else { tr("off") }),
+            61 => format!("{}: {}", tr(ROOT[61]), if crate::outfit::guards_bare() { tr("on") } else { tr("off") }),
+            56 => crate::esp::range_label(),
+            105 => crate::esp::box_label(),
+            106 => crate::esp::loot_style_label(),
+            107 => crate::esp::theme_label(),
+            108 => crate::esp::shape_label(),
+            109 => crate::esp::labels_label(),
+            114 => format!("{}: {}", tr(ROOT[114]), if crate::padmenu::enabled() { tr("on") } else { tr("off") }),
+            115 => format!("{}: {}", tr(ROOT[115]), if prompts_on() { tr("on") } else { tr("off") }),
+            183 => format!("{}: {}", tr(ROOT[183]), if alt_mouse_on() { tr("on") } else { tr("off") }),
+            116 => format!("{}: {}", tr(ROOT[116]), if streamer_on() { tr("on") } else { tr("off") }),
+            162 => crate::director::label_ghost(),
+            163 => crate::director::label_clean(),
+            164 => crate::runspeed::label(),
+            165 => crate::loadouts::label(),
+            167 => crate::loadouts::saved_label(),
+            168 => crate::inspector::select_label(),
+            169 => crate::inspector::action_label(),
+            170 => crate::scenarios::group_label(),
+            171 => crate::scenarios::anim_label(),
+            172 => crate::scenarios::target_label(),
+            174 => crate::places::region_label(),
+            175 => crate::places::place_label(),
+            176 => crate::clothes::look_label(),
+            177 => crate::clothes::cat_label(),
+            178 => crate::clothes::item_label(),
+            179 => crate::clothes::gender_label(),
+            117 => format!("{}: {}", tr(ROOT[117]), crate::radio::station_line()),
+            120 => format!("{}: {}", tr(ROOT[120]), crate::radio::now_line()),
+            151 => format!("{}: {}", tr(ROOT[151]), crate::radio::duration_line()),
+            128 => format!("{}: {}", tr(ROOT[128]), crate::radio::on_line()),
+            129 => format!("{}: {}", tr(ROOT[129]), crate::radio::frozen_line()),
+            131 => format!("{}: {}", tr(ROOT[131]), crate::radio::repeat_line()),
+            181 => crate::music::line(),
+            182 => tr(ROOT[182]).to_string(),
+            132 => format!("{}: {}", tr(ROOT[132]), crate::radio::entity_line()),
+            135 => format!("{}: {}", tr(ROOT[135]), tr(crate::law::DIFFS[crate::law::DIFFICULTY.load(Ordering::Relaxed) % crate::law::DIFFS.len()].0)),
+            136 => format!("{}: {}", tr(ROOT[136]), if crate::law::COPS.load(Ordering::Relaxed) { tr("on") } else { tr("off") }),
+            137 => format!("{}: {}", tr(ROOT[137]), crate::law::heat_label()),
+            138 => format!("{}: {}", tr(ROOT[138]), crate::worldtime::date_line()),
+            139 => format!("{}: {}", tr(ROOT[139]), tr(crate::worldtime::FLOWS[crate::worldtime::FLOW.load(Ordering::Relaxed) % crate::worldtime::FLOWS.len()].0)),
+            140 => format!("{}: {}", tr(ROOT[140]), tr(crate::worldtime::SEASONS[crate::worldtime::SEASON.load(Ordering::Relaxed) % crate::worldtime::SEASONS.len()].0)),
+            141 => format!("{}: {}", tr(ROOT[141]), tr(crate::worldtime::RAINS[crate::worldtime::rain_index()].0)),
+            142 => format!("{}: {}", tr(ROOT[142]), tr(crate::worldtime::WINDS[crate::worldtime::WIND.load(Ordering::Relaxed) % crate::worldtime::WINDS.len()].0)),
+            143 => format!("{}: {}", tr(ROOT[143]), tr(crate::worldtime::SEAS[crate::worldtime::SEA.load(Ordering::Relaxed) % crate::worldtime::SEAS.len()].0)),
+            145 => format!("{}: {}", tr(ROOT[145]), tr(crate::condition::SWEATS[crate::condition::SWEAT.load(Ordering::Relaxed) % crate::condition::SWEATS.len()].0)),
+            146 => format!("{}: {}", tr(ROOT[146]), tr(crate::condition::SOAKS[crate::condition::SOAK.load(Ordering::Relaxed) % crate::condition::SOAKS.len()].0)),
+            147 => format!("{}: {}", tr(ROOT[147]), tr(crate::condition::MOODS[crate::condition::MOOD.load(Ordering::Relaxed) % crate::condition::MOODS.len()].0)),
+            148 => format!("{}: {}", tr(ROOT[148]), if crate::condition::BREATH.load(Ordering::Relaxed) { tr("on") } else { tr("off") }),
+            42 => format!("{}: {}", tr(ROOT[42]), tr(CORNERS[CORNER.load(Ordering::Relaxed) % 4])),
+            98 => format!("{}: {}", tr(ROOT[98]), crate::lang::name()),
+            9 if !HERE.lock().unwrap().waypoint => format!("{} {}", tr(ROOT[9]), tr("(none set)")),
+            32 if TRACKED.load(Ordering::Relaxed) => format!("{}  \u{25cf}  {}", tr(ROOT[32]), tr("advanced tracker in this car")),
+            _ => ROOT.get(*i).map_or_else(String::new, |&s| tr(s).to_string()),
+        },
+    }
+}
+
+fn owned_cars(g: &Game) -> Vec<(u64, String)> {
+    let Ok(ped) = crate::game::player_ped(g) else { return Vec::new() };
+    let all = crate::garage::items(g, ped);
+    let text = |f: &str| crate::props::data_text(f).unwrap_or_default();
+    let places: std::collections::HashMap<u32, String> =
+        text("property-names.tsv").lines().filter(|l| !l.starts_with('#')).filter_map(|l| l.split_once('\t')).filter_map(|(h, n)| Some((u32::from_str_radix(h, 16).ok()?, n.to_string()))).collect();
+    let garages = crate::garage::garages(&all);
+    crate::garage::cars(&all)
+        .into_iter()
+        .map(|c| {
+            let model = format!("{:08x}", c.hash);
+            let place = garages.iter().find(|gr| gr.item == c.parent).map_or("active car".to_string(), |gr| places.get(&gr.property).cloned().unwrap_or_else(|| format!("garage {:08x}", gr.property)));
+            (c.ptr, format!("{model}  @ {place}"))
+        })
+        .collect()
+}
+
+fn me(g: &Game) -> Option<(u64, [f32; 3], [f32; 2])> {
+    let ped = player_ped(g).ok()?;
+    let (p, rot) = (world_position(ped)?, read::<[[f32; 4]; 3]>(ped + 0x40)?);
+    Some((ped, p, [rot[1][0], rot[1][1]]))
+}
+
+pub(crate) fn spawn_unique(g: &Game, name: &str, hash: u64, size: f32, set: &str, item: u32, preset: bool) -> String {
+    let r = spawn_entry(g, Kind::Vehicle, name, hash, size);
+    if preset {
+        let v = crate::spawn::LAST_VEHICLE.load(std::sync::atomic::Ordering::Relaxed);
+        let n = if v != 0 { crate::spawn::apply_vehicle_preset(g, v, item) } else { 0 };
+        return if n > 0 { format!("{r}, {set}") } else { format!("{r} ({set} not applied)") };
+    }
+    let v = crate::spawn::LAST_VEHICLE.load(std::sync::atomic::Ordering::Relaxed);
+    if v != 0 && crate::spawn::install_item(g, v, item) { format!("{r}, {set}") } else { format!("{r} ({set} not installed)") }
+}
+
+pub(crate) fn spawn_entry(g: &Game, kind: Kind, name: &str, hash: u64, size: f32) -> String {
+    let Some((_, p, f)) = me(g) else { return "no player".into() };
+    let Some(model) = crate::spawn::model_by_hash(g, hash) else { return format!("{name}: not in this build") };
+    let ahead = match kind {
+        Kind::Prop => 1.5 + size / 2.0,
+        Kind::Building => 6.0 + size / 2.0,
+        Kind::Vehicle | Kind::Person => 2.5 + size / 2.0,
+        Kind::Song => 0.0,
+    };
+    let centre = [p[0] + f[0] * ahead, p[1] + f[1] * ahead];
+    if kind == Kind::Vehicle {
+        let bottom = crate::spawn::model_info(g, model).and_then(|mi| crate::mem::read::<f32>(mi + 0x38)).unwrap_or(-0.5);
+        let at = [centre[0], centre[1], p[2] - 1.0 - bottom + 0.05];
+        let dir = [-f[1], f[0]];
+        if let Some(v) = crate::spawn::spawn_vehicle_real(g, model, at, dir) {
+            crate::nap(std::time::Duration::from_millis(1500));
+            crate::spawn::vehicle_to_world(g, v, at, dir);
+            return format!("spawned {name} (drivable)");
+        }
+    }
+    let dir = if kind == Kind::Vehicle { [-f[1], f[0]] } else { [-f[0], -f[1]] };
+    match crate::spawn::spawn_centered(g, model, centre, p[2] - 1.0, dir) {
+        Some(o) => {
+            crate::props::remember(o);
+            if kind == Kind::Vehicle { format!("spawned {name} (static: the real spawn failed)") } else { format!("spawned {name}") }
+        }
+        None => format!("{name}: spawn failed (see log)"),
+    }
+}
+
+fn bring_nearest_vehicle(g: &Game, ped: u64, p: [f32; 3], f: [f32; 2]) -> String {
+    let ptr = |a: u64| read::<u64>(a).filter(|&v| crate::mem::ptr_ok(v)).unwrap_or(0);
+    let pool = ptr(g.base + g.build.offsets.entity_pools + 2 * 8);
+    if pool == 0 {
+        return "no vehicle within 400 m".into();
+    }
+    let (storage, elem, n, flags, occ) = (ptr(pool), u64::from(read::<u32>(pool + 8).unwrap_or(0)), read::<u32>(pool + 0xc).unwrap_or(0).min(4096), ptr(pool + 0x28), read::<u32>(pool + 0x30).unwrap_or(0));
+    if storage == 0 || flags == 0 || occ == 0 || elem == 0 {
+        return "no vehicle within 400 m".into();
+    }
+    let mut best: Option<(f32, u64)> = None;
+    for i in 0..u64::from(n) {
+        if read::<u32>(flags + i * 4).unwrap_or(0) & occ != occ { continue }
+        let v = storage + i * elem;
+        let Some(q) = world_position(v) else { continue };
+        let d = (q[0] - p[0]).hypot(q[1] - p[1]);
+        if (3.0..400.0).contains(&d) && best.is_none_or(|b| d < b.0) { best = Some((d, v)) }
+    }
+    let Some((d, v)) = best else { return "no vehicle within 400 m".into() };
+    let name = read::<u64>(ptr(v + 0x20) + 0x60).unwrap_or(0);
+    let to = [p[0] + f[0] * 4.0, p[1] + f[1] * 4.0, p[2] + 0.3];
+    let ok = crate::spawn::teleport(g, v, to);
+    let _ = ped;
+    log!("menu: brought vehicle {v:#x} (model {name:016x}) from {d:.0} m: {ok}");
+    if ok { format!("brought a vehicle from {d:.0} m (F to enter)") } else { "teleport failed".into() }
+}
+
+struct ClothesJob {
+    busy: bool,
+    done: Option<String>,
+}
+
+static CLOTHES_JOB: Mutex<ClothesJob> = Mutex::new(ClothesJob { busy: false, done: None });
+
+fn publish_status(s: String) {
+    let restart = s == "working...";
+    MENU.lock().unwrap_or_else(|p| p.into_inner()).status = s;
+    if restart {
+        *TOAST.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    }
+}
+
+fn drain_clothes() {
+    let Some(s) = CLOTHES_JOB.lock().unwrap_or_else(|p| p.into_inner()).done.take() else { return };
+    let mut m = MENU.lock().unwrap_or_else(|p| p.into_inner());
+    if m.status == "working..." {
+        m.status = s;
+    }
+}
+
+/// Publish a finished async radio play (Find Song / Saved Tracks) to the
+/// status line. Same shape as the clothes job.
+fn drain_radio() {
+    let Some(s) = crate::radio::play_done() else { return };
+    let mut m = MENU.lock().unwrap_or_else(|p| p.into_inner());
+    if m.status == "working..." {
+        m.status = s;
+    }
+}
+
+fn start_clothes(g: &Game) -> String {
+    {
+        let mut j = CLOTHES_JOB.lock().unwrap_or_else(|p| p.into_inner());
+        if j.busy {
+            return "already changing clothes".into();
+        }
+        j.busy = true;
+        j.done = None;
+    }
+    let g = *g;
+    std::thread::spawn(move || {
+        let s = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::outfit::toggle(&g))).unwrap_or_else(|_| "clothes change failed".into());
+        log!("menu: {s}");
+        let mut j = CLOTHES_JOB.lock().unwrap_or_else(|p| p.into_inner());
+        j.busy = false;
+        j.done = Some(s);
+    });
+    "working...".into()
+}
+
+pub(crate) fn run_action(g: &Game, i: usize) -> String {
+    if i == 91 {
+        static ARMED: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+        let mut armed = ARMED.lock().unwrap_or_else(|e| e.into_inner());
+        if !armed.take().is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(3)) {
+            *armed = Some(std::time::Instant::now());
+            return "Press again to unload MKTrainerVI (back after a game restart)".into();
+        }
+        drop(armed);
+        return request_unload();
+    }
+    if i == 98 {
+        return crate::lang::step(true);
+    }
+    if i == 114 {
+        let on = !crate::padmenu::enabled();
+        crate::padmenu::set_enabled(on);
+        return format!("{} {}", tr(ROOT[114]), if on { tr("on") } else { tr("off") });
+    }
+    if i == 115 {
+        let on = !prompts_on();
+        set_prompts(on);
+        return format!("{} {}", tr(ROOT[115]), if on { tr("on") } else { tr("off") });
+    }
+    if i == 183 {
+        let on = !alt_mouse_on();
+        set_alt_mouse(on);
+        return format!("{} {}", tr(ROOT[183]), if on { tr("on") } else { tr("off") });
+    }
+    if i == 116 {
+        let on = !streamer_on();
+        set_streamer(on);
+        return format!("{} {}", tr(ROOT[116]), if on { tr("on") } else { tr("off") });
+    }
+    if i == 161 {
+        return crate::world::reveal_map();
+    }
+    if i == 162 {
+        return crate::director::toggle_ghost();
+    }
+    if i == 163 {
+        return crate::director::toggle_clean();
+    }
+    if i == 164 {
+        return crate::runspeed::step(true);
+    }
+    if i == 165 {
+        return crate::loadouts::apply(g);
+    }
+    if i == 166 {
+        return crate::loadouts::save_current();
+    }
+    if i == 167 {
+        return crate::loadouts::apply_saved(g);
+    }
+    if i == 168 {
+        return crate::inspector::select_next(g);
+    }
+    if i == 169 {
+        return crate::inspector::act(g);
+    }
+    if i == 170 {
+        return crate::scenarios::step_group(true);
+    }
+    if i == 171 {
+        return crate::scenarios::play(g);
+    }
+    if i == 172 {
+        return crate::scenarios::toggle_target();
+    }
+    if i == 173 {
+        return crate::scenarios::stop(g);
+    }
+    if i == 174 {
+        return crate::places::step_region(true);
+    }
+    if i == 175 {
+        return crate::places::go(g);
+    }
+    if i == 176 {
+        return crate::clothes::apply_look(g);
+    }
+    if i == 177 {
+        return crate::clothes::step_cat(true);
+    }
+    if i == 178 {
+        return crate::clothes::wear_on_npc(g);
+    }
+    if i == 179 {
+        return crate::clothes::step_gender(true);
+    }
+    let Some((ped, p, f)) = me(g) else { return "no player".into() };
+    match i {
+        t if t == TOGGLE + 5 || t == TOGGLE + 6 => crate::toggles::cycle_level(t - TOGGLE - 5),
+        t if t == TOGGLE + 43 => crate::toggles::step_vignette(true),
+        t if t == TOGGLE + crate::toggles::JETPACK && !crate::toggles::is_on(crate::toggles::JETPACK) && crate::toggles::in_vehicle() => "get out of the car first".into(),
+        k @ TOGGLE.. => crate::toggles::NAMES.get(k - TOGGLE).map_or_else(String::new, |&name| format!("{} {}", tr(name), if crate::toggles::toggle(k - TOGGLE) { tr("on") } else { tr("off") })),
+        40 => match crate::spawn::nearest_vehicle(g, 3.0) {
+            Some(v) => {
+                let base = g.base;
+                let r = crate::scriptthread::call(move || {
+                    use crate::scriptthread::native;
+                    let h = crate::scriptthread::handle_of(base, v);
+                    let locked = native(0xB0DB_962C_3798_02EB, &h).is_some_and(|r| r[0] as u32 > 1);
+                    native(0xF8A2_AA26_6908_7595, &[h[0], h[1], if locked { 1 } else { 2 }]);
+                    native(0xB0DB_962C_3798_02EB, &h).map(|r| r[0] as u32)
+                })
+                .flatten();
+                match r {
+                    Some(s) => {
+                        HERE.lock().unwrap().locked = s > 1;
+                        if s > 1 { format!("car locked ({s})") } else { format!("car unlocked ({s})") }
+                    }
+                    None => "could not lock".into(),
+                }
+            }
+            None => "get in or next to a car first".into(),
+        },
+        41 => crate::toggles::next_weather(),
+        43 => crate::toggles::cycle_fly(),
+        83 => crate::jiggle::cycle(g, 0),
+        84 => crate::jiggle::cycle(g, 1),
+        94..=96 => crate::body::step(i - 94, true),
+        97 => crate::body::apply(g),
+        85 => {
+            crate::wallet::refresh(g);
+            crate::wallet::BALANCES.lock().unwrap().clone()
+        }
+        86 => {
+            static ARMED: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+            if !ARMED.lock().unwrap().take().is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(3)) {
+                *ARMED.lock().unwrap() = Some(std::time::Instant::now());
+                return "Press again to empty the bank (the money is gone for good)".into();
+            }
+            crate::wallet::empty_bank(g)
+        }
+        87 => crate::wanted::max_out(g, ped),
+        88 => crate::people::copy_nearest(g),
+        92 | 93 | 101..=104 | 111..=113 | 153..=160 => retarget(i, true),
+        99 => crate::people::remove_spawned(g),
+        100 => crate::toggles::return_fly_start(g),
+        89 => (0..crate::people::SAVED_COUNT).map(crate::people::saved_label).collect::<Vec<_>>().join(" | "),
+        67 => crate::car::engine(),
+        68 => crate::car::lights(),
+        69 => crate::car::doors(),
+        70 => crate::car::hazards(),
+        71 => crate::car::bring_mine(g),
+        72 => crate::car::autopilot(g),
+        117 | 120 | 151 => crate::radio::report(),
+        118 => crate::radio::retune(true),
+        119 => crate::radio::retune(false),
+        121 => crate::radio::restart(),
+        122 => crate::radio::nudge(-15.0),
+        123 => crate::radio::nudge(15.0),
+        124 => crate::radio::skip_song(),
+        150 => crate::radio::skip_song_back(),
+        126 => crate::radio::capture_free(),
+        128 => crate::radio::toggle_power(),
+        129 => crate::radio::toggle_freeze(),
+        130 => crate::radio::skip_station_30(),
+        131 => crate::radio::toggle_repeat(),
+        181 => crate::music::play(),
+        182 => crate::music::stop(),
+        132 => crate::radio::toggle_entity_radio(g),
+        133 => crate::law::escape(),
+        134 => crate::law::frame_nearest(g),
+        135 => crate::law::step_difficulty(true),
+        136 => crate::law::toggle_cops(),
+        137 => crate::law::report(),
+        138 => crate::worldtime::step_date(true),
+        139 => crate::worldtime::step_flow(true),
+        140 => crate::worldtime::step_season(true),
+        141 => crate::worldtime::step_rain(true),
+        142 => crate::worldtime::step_wind(true),
+        143 => crate::worldtime::step_sea(true),
+        144 => crate::worldtime::lightning(g),
+        145 => crate::condition::step_sweat(true),
+        146 => crate::condition::step_soak(true),
+        147 => crate::condition::step_mood(true),
+        148 => crate::condition::toggle_breath(),
+        149 => crate::condition::cleanup(),
+        73 => crate::world::kill_near(g),
+        74 => crate::world::nuke(g),
+        75 => crate::world::clear_area(g),
+        76 => crate::swap::switch_lead(),
+        77 => crate::swap::play_nearest(g),
+        78 => crate::swap::back_to_me(),
+        81 => crate::swap::play_as(g, QUICK_PICKS[1].1, "Vicki"),
+        82 => crate::swap::play_as(g, QUICK_PICKS[0].1, "Mandy"),
+        44 => crate::people::spawn(g),
+        63 => crate::people::spawn_enemies(g),
+        57 => crate::outfit::next_outfit(g),
+        58 => crate::outfit::remove_piece(g),
+        59 => crate::outfit::put_back(g),
+        60 => start_clothes(g),
+        61 => crate::outfit::toggle_guards(g),
+        46 => crate::people::cycle_count(),
+        47 => crate::people::bodyguards(g),
+        66 => crate::people::cycle_guard_count(),
+        48 => crate::people::dismiss(g),
+        49 => crate::people::give_weapons(g),
+        51 => crate::character::armour(g),
+        52 => crate::wanted::next_crime_tier(),
+        53 => match crate::spawn::route_end(&crate::spawn::MISSION_GPS_SLOTS) {
+            Some([x, y, _]) => teleport_xy(g, ped, x, y, "the mission objective"),
+            None => "no mission route on the GPS".into(),
+        },
+        54 => crate::people::act_on_nearby(g),
+        55 => crate::esp::cycle(),
+        56 => crate::esp::cycle_range(),
+        105 => crate::esp::step_box(true),
+        106 => crate::esp::step_loot_style(true),
+        107 => crate::esp::step_theme(true),
+        108 => crate::esp::step_shape(true),
+        109 => crate::esp::step_labels(true),
+        62 => crate::mission::skip(),
+        42 => {
+            let c = (CORNER.load(Ordering::Relaxed) + 1) % 4;
+            CORNER.store(c, Ordering::Relaxed);
+            format!("{}: {}", tr("Menu"), tr(CORNERS[c]))
+        }
+        3 => bring_nearest_vehicle(g, ped, p, f),
+        23 => crate::wanted::clear_all(),
+        24 => {
+            let n = crate::wanted::level(g, ped).unwrap_or(0) + 1;
+            if !crate::wanted::set_level(g, ped, n) {
+                return "could not set the wanted level".into();
+            }
+            crate::nap(std::time::Duration::from_millis(500));
+            match crate::wanted::level(g, ped).unwrap_or(0) {
+                0 => "wanted level stays 0 (never wanted or police ignore me is on)".into(),
+                now => format!("wanted level {now}"),
+            }
+        }
+        25 => {
+            let on = !crate::wanted::NEVER.load(std::sync::atomic::Ordering::Relaxed);
+            crate::wanted::set_never(g, ped, on);
+            format!("{} {}", tr(ROOT[25]), if on { tr("on") } else { tr("off") })
+        }
+        26..=28 => {
+            let f = [&crate::player::GOD, &crate::player::AMMO, &crate::player::STAMINA][i - 26];
+            let on = !f.fetch_xor(true, std::sync::atomic::Ordering::Relaxed);
+            match i {
+                26 => crate::player::set_god(g, ped, on),
+                27 => crate::player::set_ammo(g, ped, on),
+                _ => crate::player::set_stamina(g, ped, on),
+            }
+            format!("{} {}", tr(ROOT[i]), if on { tr("on") } else { tr("off") })
+        }
+        29 => if crate::player::heal(g, ped) { "healed".into() } else { "could not heal".into() },
+        30 => match crate::spawn::nearest_vehicle(g, 3.0) {
+            Some(v) if crate::player::fix_car(g, v) => "car repaired".into(),
+            _ => "get in or next to a car first".into(),
+        },
+        31 => time_of_day(g, true),
+        32 => match crate::spawn::nearest_vehicle(g, 3.0) {
+            Some(v) => match crate::spawn::clear_slot(g, v, crate::spawn::TRACKER_SLOT) {
+                0 => "this car has no tracker".into(),
+                _ => "tracker removed".into(),
+            },
+            None => "get in or next to a car first".into(),
+        },
+        22 => match crate::spawn::nearest_vehicle(g, 3.0) {
+            Some(veh) => crate::garage::make_active(g, ped, veh).unwrap_or_else(|e| format!("not made yours: {e}")),
+            None => "get in a car first".into(),
+        },
+        4 => if crate::spawn::delete_last_vehicle(g) { "removed last spawned vehicle".into() } else { "no spawned vehicle to remove".into() },
+        5 | 6 => {
+            let (e, car) = carried(g, ped);
+            let p = if car { crate::game::world_position(e).unwrap_or(p) } else { p };
+            let to = if i == 5 { [p[0] + f[0] * 50.0, p[1] + f[1] * 50.0, p[2]] } else { [p[0], p[1], p[2] + 20.0] };
+            if !crate::spawn::teleport(g, e, to) {
+                return "teleport failed".into();
+            }
+            if car && i == 5 {
+                crate::scriptthread::entity_cmd(g.base, e, crate::scriptthread::SET_VEHICLE_ON_GROUND_PROPERLY, &[0, 0, 0]);
+            }
+            format!("{}{}", ROOT[i], if car { ", with your car" } else { "" })
+        }
+        80 => {
+            static ARMED: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+            let armed = ARMED.lock().unwrap().take().is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(3));
+            if !armed {
+                *ARMED.lock().unwrap() = Some(std::time::Instant::now());
+                return "Press again to reset everything".into();
+            }
+            crate::settings::reset_all(g)
+        }
+        7 => (0..crate::positions::COUNT).map(crate::positions::label).collect::<Vec<_>>().join(" | "),
+        9 => teleport_waypoint(g, ped),
+        10 => match crate::spawn::LAST_VEHICLE.load(std::sync::atomic::Ordering::Relaxed) {
+            0 => "no vehicle spawned yet".into(),
+            v if crate::spawn::seat_driver(g, ped, v) => "in the driver's seat".into(),
+            _ => "could not seat the player".into(),
+        },
+        11 => format!("removed {} spawned vehicles", crate::spawn::delete_spawned_vehicles(g)),
+        12 => dirt_colour(g, true),
+        13 => {
+            let n = crate::wallet::fill_amount();
+            if crate::spawn::give_cash(g, ped, n) { format!("wallet: +${n}") } else { "the wallet is already full".into() }
+        }
+        64 => quick_pick(true),
+        90 if !crate::outfit::active() => "you are dressed".into(),
+        90 => start_clothes(g),
+        36..=39 => {
+            if !crate::toggles::in_vehicle() {
+                return "get in a car first".into();
+            }
+            let before = if i == 38 { crate::toggles::fuel() } else { None };
+            crate::toggles::once([crate::toggles::FLIP, crate::toggles::BOOST, crate::toggles::REFUEL, crate::toggles::FILTHY][i - 36]);
+            if let Some(before) = before {
+                crate::nap(std::time::Duration::from_millis(300));
+                return crate::toggles::fuel().map_or("tank full".into(), |f| format!("tank {} -> {f}", before.split(" /").next().unwrap_or("")));
+            }
+            ["flipped", "boost!", "tank full", "as filthy as it gets"][i - 36].into()
+        }
+        35 => match crate::spawn::fill_bank(g, ped) {
+            Ok((a, b)) if b > a => format!("bank ${a} -> ${b}"),
+            Ok((a, _)) => format!("the bank is full (${a})"),
+            Err(e) => e,
+        },
+        14 => {
+            let v = crate::spawn::nearest_vehicle(g, 3.0).unwrap_or_else(|| crate::spawn::LAST_VEHICLE.load(std::sync::atomic::Ordering::Relaxed));
+            if v == 0 {
+                return "no vehicle".into();
+            }
+            crate::spawn::set_paint(g, v, None).map_or("could not paint".into(), |h| format!("paint {h:#x}"))
+        }
+        15 => {
+            let v = crate::spawn::nearest_vehicle(g, 3.0).unwrap_or_else(|| crate::spawn::LAST_VEHICLE.load(std::sync::atomic::Ordering::Relaxed));
+            if v == 0 {
+                return "no vehicle".into();
+            }
+            crate::spawn::set_finish(g, v, None).map_or("could not change finish".into(), |h| format!("finish {h:#x}"))
+        }
+        16 => {
+            static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let v = crate::spawn::LAST_VEHICLE.load(std::sync::atomic::Ordering::Relaxed);
+            let Some(hash) = (v != 0 && crate::mem::ptr_ok(v))
+                .then(|| crate::mem::read::<u64>(v + 0x20).filter(|&mi| crate::mem::ptr_ok(mi)).and_then(|mi| crate::mem::read::<u64>(mi + 0x60)))
+                .flatten()
+            else {
+                return "no vehicle spawned yet".into();
+            };
+            let presets = crate::spawn::presets_of(g, hash);
+            if presets.is_empty() {
+                return "this model has no variation presets".into();
+            }
+            let i = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % presets.len();
+            crate::spawn::PRESET.store(presets[i], std::sync::atomic::Ordering::Relaxed);
+            crate::spawn::delete_one(g, v);
+            format!("variant {}/{} ({:#x}): {}", i + 1, presets.len(), presets[i], spawn_entry(g, Kind::Vehicle, "variant", hash, 5.0))
+        }
+        17 => {
+            static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let v = crate::spawn::LAST_VEHICLE.load(std::sync::atomic::Ordering::Relaxed);
+            let Some(hash) = (v != 0 && crate::mem::ptr_ok(v))
+                .then(|| crate::mem::read::<u64>(v + 0x20).filter(|&mi| crate::mem::ptr_ok(mi)).and_then(|mi| crate::mem::read::<u64>(mi + 0x60)))
+                .flatten()
+            else {
+                return "no vehicle spawned yet".into();
+            };
+            let parts = crate::spawn::parts_of(g, hash);
+            if parts.is_empty() {
+                return "this model has no part presets".into();
+            }
+            let i = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % parts.len();
+            let whole = crate::spawn::LAST_PRESET.load(std::sync::atomic::Ordering::Relaxed);
+            crate::spawn::PRESET.store(whole, std::sync::atomic::Ordering::Relaxed);
+            crate::spawn::HOLDER_SET.lock().unwrap().push((2, 0xffff_ffff_0000_0000 | u64::from(parts[i])));
+            crate::spawn::delete_one(g, v);
+            format!("upgrade {}/{} ({:#x}): {}", i + 1, parts.len(), parts[i], spawn_entry(g, Kind::Vehicle, "upgrade", hash, 5.0))
+        }
+        18 => {
+            static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let v = crate::spawn::LAST_VEHICLE.load(std::sync::atomic::Ordering::Relaxed);
+            let Some(hash) = (v != 0 && crate::mem::ptr_ok(v))
+                .then(|| crate::mem::read::<u64>(v + 0x20).filter(|&mi| crate::mem::ptr_ok(mi)).and_then(|mi| crate::mem::read::<u64>(mi + 0x60)))
+                .flatten()
+            else {
+                return "no vehicle spawned yet".into();
+            };
+            let list = crate::spawn::unique_variants(g, hash);
+            if list.is_empty() {
+                return "no unique variants listed for this model".into();
+            }
+            let i = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % list.len();
+            let (name, item, preset) = &list[i];
+            crate::spawn::delete_one(g, v);
+            let r = spawn_entry(g, Kind::Vehicle, "variant", hash, 5.0);
+            let v2 = crate::spawn::LAST_VEHICLE.load(std::sync::atomic::Ordering::Relaxed);
+            let ok = v2 != 0 && r.contains("(drivable)") && if *preset { crate::spawn::apply_vehicle_preset(g, v2, *item) > 0 } else { crate::spawn::install_item(g, v2, *item) };
+            if ok { format!("{name} ({}/{}): {r}", i + 1, list.len()) } else { format!("{name}: could not install") }
+        }
+        19 | 33 => match crate::spawn::nearest_vehicle(g, 6.0) {
+            Some(v) => crate::spawn::randomize(g, v, i == 33),
+            None => "no vehicle within 6 m".into(),
+        },
+        _ => String::new(),
+    }
+}
+
+fn step1(v: usize, n: usize, fwd: bool) -> usize {
+    if fwd { v % n + 1 } else if v <= 1 { n } else { v - 1 }
+}
+
+const TIMES: [(i32, &str); 4] = [(7, "morning"), (12, "noon"), (19, "evening"), (0, "midnight")];
+static TIME: AtomicUsize = AtomicUsize::new(0);
+
+fn time_of_day(g: &Game, fwd: bool) -> String {
+    let k = step1(TIME.load(Ordering::Relaxed), TIMES.len(), fwd);
+    TIME.store(k, Ordering::Relaxed);
+    let (h, name) = TIMES[k - 1];
+    crate::player::set_time(g, h);
+    format!("time: {name} ({h}:00)")
+}
+
+const DIRTS: [(&str, [f32; 3]); 6] = [("red", [0.8, 0.02, 0.02]), ("blue", [0.02, 0.1, 0.8]), ("green", [0.05, 0.6, 0.08]), ("gold", [0.8, 0.55, 0.1]), ("white", [0.9, 0.9, 0.9]), ("black", [0.02, 0.02, 0.02])];
+static DIRT: AtomicUsize = AtomicUsize::new(0);
+
+fn dirt_colour(g: &Game, fwd: bool) -> String {
+    let v = crate::spawn::LAST_VEHICLE.load(Ordering::Relaxed);
+    if v == 0 {
+        return "no vehicle spawned yet".into();
+    }
+    let k = step1(DIRT.load(Ordering::Relaxed), DIRTS.len(), fwd);
+    DIRT.store(k, Ordering::Relaxed);
+    let (name, rgb) = DIRTS[k - 1];
+    if crate::spawn::set_dirt_colour(g, v, rgb) { format!("dirt colour {name}") } else { "could not recolour".into() }
+}
+
+fn quick_pick(fwd: bool) -> String {
+    let k = step1(QUICK.load(Ordering::Relaxed), QUICK_PICKS.len(), fwd);
+    QUICK.store(k, Ordering::Relaxed);
+    let (name, key) = QUICK_PICKS[k - 1];
+    crate::people::choose(key, name)
+}
+
+fn slider(i: usize) -> Option<(Option<usize>, usize)> {
+    use crate::{esp, jiggle, people, toggles};
+    let at = |v: usize, n: usize| Some((Some(v % n), n));
+    let at1 = |v: usize, n: usize| Some((v.checked_sub(1), n));
+    match i {
+        43 => at(toggles::FLY_SPEED.load(Ordering::Relaxed) as usize, toggles::FLY.len()),
+        164 => at(crate::runspeed::STEP.load(Ordering::Relaxed) as usize, crate::runspeed::STEPS.len()),
+        165 => at(crate::loadouts::PRESET.load(Ordering::Relaxed), 4),
+        167 => at(crate::loadouts::SAVED_SEL.load(Ordering::Relaxed), 8),
+        168 => Some((None, 0)),
+        170 => at(crate::scenarios::GROUP.load(Ordering::Relaxed), crate::scenarios::GROUPS.len()),
+        171 => at(crate::scenarios::anim_index(), crate::scenarios::anim_count().max(1)),
+        174 => Some((None, 0)),
+        175 => at(crate::places::place_index(), crate::places::place_count().max(1)),
+        176 => {
+            let (i, n) = crate::clothes::look_slider();
+            at(i, n)
+        }
+        177 => Some((None, 0)),
+        178 => at(crate::clothes::item_index(), crate::clothes::item_count().max(1)),
+        179 => at(crate::clothes::GENDER.load(Ordering::Relaxed), crate::clothes::GENDERS.len()),
+        181 => {
+            let (i, n) = crate::music::slider();
+            at(i, n)
+        }
+        t if t == TOGGLE + 5 || t == TOGGLE + 6 => at(toggles::LEVEL[t - TOGGLE - 5].load(Ordering::Relaxed) as usize, toggles::LEVELS.len()),
+        t if t == TOGGLE + 43 => at(toggles::VIGNETTE.load(Ordering::Relaxed) as usize, toggles::VIGNETTES.len()),
+        41 => at(toggles::WEATHER.load(Ordering::Relaxed) as usize, toggles::WEATHERS.len()),
+        55 => at(esp::MODE.load(Ordering::Relaxed), esp::MODES.len()),
+        56 => at(esp::RANGE.load(Ordering::Relaxed), 4),
+        105 => at(esp::BOX_STYLE.load(Ordering::Relaxed), esp::BOX_STYLES.len()),
+        106 => at(esp::LOOT_STYLE.load(Ordering::Relaxed), esp::LOOT_STYLES.len()),
+        107 => at(esp::THEME.load(Ordering::Relaxed), esp::THEMES.len()),
+        108 => at(esp::SHAPE.load(Ordering::Relaxed), esp::SHAPES.len()),
+        109 => at(esp::LABELS.load(Ordering::Relaxed), esp::LABEL_MODES.len()),
+        46 => at(people::COUNT.load(Ordering::Relaxed), people::COUNTS.len()),
+        66 => at(people::GUARD_COUNT.load(Ordering::Relaxed), people::GUARD_SIZES.len()),
+        83 | 84 => at(jiggle::LEVEL[i - 83].load(Ordering::Relaxed), jiggle::LEVELS[i - 83]),
+        94..=96 => Some(crate::body::slider(i - 94)),
+        42 => at(CORNER.load(Ordering::Relaxed), CORNERS.len()),
+        98 => Some((Some(crate::lang::slider().0), crate::lang::slider().1)),
+        52 => at(HERE.lock().unwrap().crime, 7),
+        31 => at1(TIME.load(Ordering::Relaxed), TIMES.len()),
+        12 => at1(DIRT.load(Ordering::Relaxed), DIRTS.len()),
+        64 => at1(QUICK.load(Ordering::Relaxed), QUICK_PICKS.len()),
+        135 => at(crate::law::DIFFICULTY.load(Ordering::Relaxed), crate::law::DIFFS.len()),
+        138 => Some((None, 0)),
+        139 => at(crate::worldtime::FLOW.load(Ordering::Relaxed), crate::worldtime::FLOWS.len()),
+        140 => at(crate::worldtime::SEASON.load(Ordering::Relaxed), crate::worldtime::SEASONS.len()),
+        141 => at(crate::worldtime::rain_index(), crate::worldtime::RAINS.len()),
+        142 => at(crate::worldtime::WIND.load(Ordering::Relaxed), crate::worldtime::WINDS.len()),
+        143 => at(crate::worldtime::SEA.load(Ordering::Relaxed), crate::worldtime::SEAS.len()),
+        145 => at(crate::condition::SWEAT.load(Ordering::Relaxed), crate::condition::SWEATS.len()),
+        146 => at(crate::condition::SOAK.load(Ordering::Relaxed), crate::condition::SOAKS.len()),
+        147 => at(crate::condition::MOOD.load(Ordering::Relaxed), crate::condition::MOODS.len()),
+        _ => None,
+    }
+}
+
+fn catalog_jump(g: &Game, i: usize, d: i32) -> String {
+    match i {
+        171 => crate::scenarios::step_anim_by(d),
+        175 => crate::places::step_place_by(d),
+        176 => {
+            let _ = crate::clothes::sync_look(g);
+            crate::clothes::step_look_by(d)
+        }
+        178 => crate::clothes::step_item_by(d),
+        _ => String::new(),
+    }
+}
+
+fn slide_back(g: &Game, i: usize) -> String {
+    use crate::{esp, jiggle, people, toggles};
+    match i {
+        43 => toggles::prev_fly(),
+        164 => crate::runspeed::step(false),
+        165 => crate::loadouts::step(false),
+        167 => crate::loadouts::step_saved(false),
+        168 => crate::inspector::select_next(g),
+        170 => crate::scenarios::step_group(false),
+        171 => crate::scenarios::step_anim(false),
+        174 => crate::places::step_region(false),
+        175 => crate::places::step_place(false),
+        176 => {
+            let _ = crate::clothes::sync_look(g);
+            crate::clothes::step_look(false)
+        }
+        177 => crate::clothes::step_cat(false),
+        178 => crate::clothes::step_item(false),
+        179 => crate::clothes::step_gender(false),
+        181 => crate::music::step(false),
+        t if t == TOGGLE + 5 || t == TOGGLE + 6 => toggles::prev_level(t - TOGGLE - 5),
+        t if t == TOGGLE + 43 => toggles::step_vignette(false),
+        41 => toggles::prev_weather(),
+        55 => esp::prev(),
+        56 => esp::prev_range(),
+        105 => esp::step_box(false),
+        106 => esp::step_loot_style(false),
+        107 => esp::step_theme(false),
+        108 => esp::step_shape(false),
+        109 => esp::step_labels(false),
+        46 => people::prev_count(),
+        66 => people::prev_guard_count(),
+        83 | 84 => jiggle::prev(g, i - 83),
+        94..=96 => crate::body::step(i - 94, false),
+        42 => {
+            let c = (CORNER.load(Ordering::Relaxed) + CORNERS.len() - 1) % CORNERS.len();
+            CORNER.store(c, Ordering::Relaxed);
+            format!("{}: {}", tr("Menu"), tr(CORNERS[c]))
+        }
+        98 => crate::lang::step(false),
+        52 => crate::wanted::prev_crime_tier(),
+        31 => time_of_day(g, false),
+        12 => dirt_colour(g, false),
+        64 => quick_pick(false),
+        135 => crate::law::step_difficulty(false),
+        138 => crate::worldtime::step_date(false),
+        139 => crate::worldtime::step_flow(false),
+        140 => crate::worldtime::step_season(false),
+        141 => crate::worldtime::step_rain(false),
+        142 => crate::worldtime::step_wind(false),
+        143 => crate::worldtime::step_sea(false),
+        145 => crate::condition::step_sweat(false),
+        146 => crate::condition::step_soak(false),
+        147 => crate::condition::step_mood(false),
+        _ => String::new(),
+    }
+}
+
+pub(crate) fn teleport_waypoint(g: &Game, ped: u64) -> String {
+    let Some([x, y]) = crate::spawn::waypoint(g) else { return "no waypoint set on the map".into() };
+    teleport_xy(g, ped, x, y, "the waypoint")
+}
+
+fn teleport_xy(g: &Game, ped: u64, x: f32, y: f32, what: &str) -> String {
+    struct Unfreeze<'a>(&'a Game, u64);
+    impl Drop for Unfreeze<'_> {
+        fn drop(&mut self) {
+            let _ = crate::scriptthread::entity_cmd(self.0.base, self.1, 0x294E_68AB_8261_0485, &[0]);
+        }
+    }
+    let z = crate::spawn::ground_z(g, x, y, 1000.0).unwrap_or(100.0);
+    let (e, car) = carried(g, ped);
+    if !crate::spawn::teleport(g, e, [x, y, z + 2.0]) {
+        return "teleport failed".into();
+    }
+    let _guard = Unfreeze(g, e);
+    crate::scriptthread::entity_cmd(g.base, e, 0x294E_68AB_8261_0485, &[1]);
+    let mut settled = None;
+    for step in 0..15 {
+        if !crate::nap(std::time::Duration::from_millis(100)) {
+            return "cancelled".into();
+        }
+        if step >= 2
+            && let Some(z2) = crate::spawn::ground_z(g, x, y, z + 50.0)
+        {
+            settled = Some(z2);
+            if (z2 - z).abs() > 0.5 || step >= 4 {
+                break;
+            }
+        }
+    }
+    if let Some(z2) = settled {
+        crate::spawn::teleport(g, e, [x, y, z2 + 1.2]);
+    }
+    drop(_guard);
+    if car {
+        crate::scriptthread::entity_cmd(g.base, e, crate::scriptthread::SET_VEHICLE_ON_GROUND_PROPERLY, &[0, 0, 0]);
+    }
+    log!("menu: teleport to {what} {x:.0}, {y:.0} (ground {z:.1}, car {car})");
+    if car { format!("at {what} {x:.0}, {y:.0}, with your car") } else { format!("at {what} {x:.0}, {y:.0}") }
+}
+
+pub(crate) fn carried(g: &Game, ped: u64) -> (u64, bool) {
+    match crate::toggles::in_vehicle().then(|| crate::spawn::nearest_vehicle(g, 3.0)).flatten() {
+        Some(v) => (v, true),
+        None => (ped, false),
+    }
+}
+
+static TRACKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Here {
+    car: bool,
+    damaged: bool,
+    flipped: bool,
+    wanted: bool,
+    hurt: bool,
+    locked: bool,
+    inside: bool,
+    bond: &'static str,
+    partners: bool,
+    tempers: [&'static str; 2],
+    crime: usize,
+    waypoint: bool,
+    route: bool,
+}
+static HERE: Mutex<Here> = Mutex::new(Here { car: false, damaged: false, flipped: false, wanted: false, hurt: false, locked: false, inside: false, bond: "", partners: false, tempers: ["", ""], crime: 0, waypoint: false, route: false });
+
+fn sense(g: &Game) -> Here {
+    let near = crate::spawn::nearest_vehicle(g, 3.0);
+    TRACKED.store(near.is_some_and(|v| crate::spawn::has_item(g, v, crate::spawn::ADVANCED_TRACKER)), Ordering::Relaxed);
+    let base = g.base;
+    crate::scriptthread::call(move || {
+        use crate::scriptthread::{PLAYER_PED_ID, native};
+        let lo = |r: Option<[u64; 4]>| r.map_or(0.0, |r| f32::from_bits(r[0] as u32));
+        let Some(r) = native(PLAYER_PED_ID, &[]) else { return Here::default() };
+        let p = [r[0], r[1]];
+        let inside = native(0xE5D1_5782_9F6B_52FE, &[p[0], p[1], 0]).map(|r| [r[0], r[1]]).filter(|v| v[0] != 0);
+        let car = inside.or(near.map(|v| crate::scriptthread::handle_of(base, v)));
+        let int = |r: Option<[u64; 4]>| r.map_or(0, |r| r[0] as u32 as i32);
+        let health = int(native(0x158C_3F08_7DC9_7878, &p));
+        let max = int(native(0x17CD_B10C_B8FF_5BE9, &p));
+        Here {
+            car: car.is_some(),
+            damaged: car.is_some_and(|v| lo(native(0x81CC_3E91_BDEE_C47A, &v)) < 0.99),
+            flipped: car.is_some_and(|v| lo(native(0xAE9F_3C41_A9C6_7419, &v)) < 0.5),
+            wanted: int(native(0xF674_0262_543A_CD06, &p)) > 0 || crate::wanted::heat_left(p),
+            hurt: max > 0 && health < max,
+            locked: car.is_some_and(|v| native(0xB0DB_962C_3798_02EB, &v).is_some_and(|r| r[0] as u32 > 1)),
+            inside: inside.is_some(),
+            bond: crate::character::bond_label(),
+            partners: crate::character::partners(),
+            tempers: [crate::character::temper_label(0), crate::character::temper_label(1)],
+            crime: crate::wanted::crime_tier(p),
+            waypoint: native(crate::scriptthread::IS_WAYPOINT_ACTIVE, &[]).is_some_and(|r| r[0] & 0xff != 0),
+            route: crate::spawn::MISSION_GPS_SLOTS.iter().any(|&s| native(0xA622_71C0_366E_CBA9, &[s]).is_some_and(|r| r[0] & 0xff != 0)),
+        }
+    })
+    .unwrap_or_default()
+}
+
+fn applies(i: usize, h: &Here) -> bool {
+    match i {
+        32 => TRACKED.load(Ordering::Relaxed),
+        30 => h.car && h.damaged,
+        36 => h.car && h.flipped,
+        37 | 38 | 39 | 40 | 12 | 14..=19 | 33 => h.car,
+        67..=70 | 72 => h.inside,
+        23 => h.wanted,
+        29 => h.hurt,
+        9 => true,
+        53 => h.route,
+        74 => h.waypoint,
+        78 => crate::swap::is_borrowed(),
+        90 => crate::outfit::active(),
+        48 => crate::people::has_guards(),
+        99 => crate::people::spawned_count() > 0,
+        100 => crate::toggles::has_fly_start(),
+        _ => true,
+    }
+}
+
+fn refresh_here(g: &Game) {
+    static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    if !MENU.lock().unwrap().open {
+        return;
+    }
+    {
+        let mut last = LAST.lock().unwrap();
+        if last.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(1)) {
+            return;
+        }
+        *last = Some(std::time::Instant::now());
+    }
+    let was_tracked = TRACKED.load(Ordering::Relaxed);
+    let h = sense(g);
+    crate::radio::refresh();
+    crate::law::refresh();
+    crate::worldtime::refresh();
+    let changed = std::mem::replace(&mut *HERE.lock().unwrap(), h) != h || was_tracked != TRACKED.load(Ordering::Relaxed);
+    let mut m = MENU.lock().unwrap_or_else(|p| p.into_inner());
+    if changed && m.at.is_none() && m.var.is_none() && m.cars.is_none() && m.pick.is_none() && !m.slots && !m.saved && !m.tracks {
+        if m.sel.is_empty() {
+            m.sel.push(0);
+        }
+        let level = m.sel.len() - 1;
+        let was = m.rows.get(m.sel[level]).cloned();
+        rebuild(&mut m);
+        let at = was.and_then(|w| m.rows.iter().position(|r| std::mem::discriminant(r) == std::mem::discriminant(&w) && row_key(r) == row_key(&w)));
+        m.sel[level] = at.unwrap_or(m.sel[level].min(m.rows.len().saturating_sub(1)));
+    }
+}
+
+static PROMPT: Mutex<Option<(&'static str, Option<usize>, usize, std::time::Instant)>> = Mutex::new(None);
+static TOAST_CLOSED: Mutex<Option<(String, std::time::Instant)>> = Mutex::new(None);
+static PROMPTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+const PROMPT_FOR: std::time::Duration = std::time::Duration::from_secs(6);
+
+/// False from overlay install until the worker finishes the in-world settle + settings load.
+static SESSION_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Set once the worker sees a live player position — toast only then (not during launcher / boot).
+static WORLD_LOADING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static WELCOME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static WELCOME_SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static FORCE_LOADING_UNTIL: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+pub(crate) fn prompts_on() -> bool {
+    PROMPTS.load(Ordering::Relaxed)
+}
+
+pub fn welcome_seen() -> bool {
+    WELCOME_SEEN.load(Ordering::Relaxed)
+}
+
+pub fn set_welcome_seen(seen: bool) {
+    WELCOME_SEEN.store(seen, Ordering::Relaxed);
+}
+
+pub fn welcome_open() -> bool {
+    WELCOME.load(Ordering::Relaxed)
+}
+
+fn loading_active() -> bool {
+    let mut until = FORCE_LOADING_UNTIL.lock().unwrap_or_else(|p| p.into_inner());
+    if until.is_some_and(|t| std::time::Instant::now() < t) {
+        return true;
+    }
+    *until = None;
+    // Only while settling in-world — never from bare DLL attach (that covered the
+    // launcher/boot with a topmost toast and could stop Larpcity from coming up).
+    WORLD_LOADING.load(Ordering::Relaxed) && !SESSION_READY.load(Ordering::Relaxed)
+}
+
+/// Worker saw a live player position; safe to show the loading toast until session ready.
+pub fn note_world_loading() {
+    WORLD_LOADING.store(true, Ordering::Relaxed);
+}
+
+/// Worker finished the post-attach settle and settings restore — hide the loading toast
+/// and offer First-Time Help when this install has not seen it yet.
+pub fn on_session_ready() {
+    WORLD_LOADING.store(false, Ordering::Relaxed);
+    SESSION_READY.store(true, Ordering::Relaxed);
+    *FORCE_LOADING_UNTIL.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    if !WELCOME_SEEN.load(Ordering::Relaxed) {
+        show_welcome();
+    }
+}
+
+pub fn show_welcome() -> String {
+    {
+        let mut m = MENU.lock().unwrap_or_else(|p| p.into_inner());
+        m.open = false;
+        OPEN.store(false, Ordering::Relaxed);
+        end_search(&mut m);
+    }
+    WELCOME.store(true, Ordering::Relaxed);
+    tr("First-Time Help").into()
+}
+
+pub fn show_loading_toast() -> String {
+    *FORCE_LOADING_UNTIL.lock().unwrap_or_else(|p| p.into_inner()) =
+        Some(std::time::Instant::now() + std::time::Duration::from_secs(5));
+    {
+        let mut m = MENU.lock().unwrap_or_else(|p| p.into_inner());
+        m.open = false;
+        OPEN.store(false, Ordering::Relaxed);
+        end_search(&mut m);
+    }
+    tr("MKTrainerVI is loading…").into()
+}
+
+fn dismiss_welcome() {
+    WELCOME.store(false, Ordering::Relaxed);
+    WELCOME_SEEN.store(true, Ordering::Relaxed);
+    crate::settings::save();
+}
+
+pub(crate) fn set_prompts(on: bool) {
+    PROMPTS.store(on, Ordering::Relaxed);
+    if !on {
+        *PROMPT.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    }
+}
+
+static ALT_MOUSE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub(crate) fn alt_mouse_on() -> bool {
+    ALT_MOUSE.load(Ordering::Relaxed)
+}
+
+pub(crate) fn set_alt_mouse(on: bool) {
+    ALT_MOUSE.store(on, Ordering::Relaxed);
+}
+
+static STREAMER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn streamer_on() -> bool {
+    STREAMER.load(Ordering::Relaxed)
+}
+
+pub(crate) fn set_streamer(on: bool) {
+    STREAMER.store(on, Ordering::Relaxed);
+    hide_overlay(HWND_.load(Ordering::Relaxed) as HWND, on);
+    crate::esp::hide_from_capture(on);
+}
+
+fn hide_overlay(h: HWND, on: bool) {
+    if h.is_null() {
+        return;
+    }
+    let ok = unsafe { SetWindowDisplayAffinity(h, if on { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE }) };
+    if on && ok == 0 {
+        log!("menu: streamer mode could not hide the overlay");
+    }
+}
+
+fn watch(g: &Game) {
+    static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    if MENU.lock().unwrap().open || !prompts_on() || crate::director::clean_on() {
+        return;
+    }
+    {
+        let mut last = LAST.lock().unwrap();
+        if last.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(2)) {
+            return;
+        }
+        *last = Some(std::time::Instant::now());
+    }
+    let tracked_before = TRACKED.load(Ordering::Relaxed);
+    let h = sense(g);
+    let before = std::mem::replace(&mut *HERE.lock().unwrap(), h);
+    let tracked = TRACKED.load(Ordering::Relaxed);
+    let new = if tracked && !tracked_before {
+        Some(("Advanced tracker in this car", None, 32))
+    } else if h.car && h.flipped && !before.flipped {
+        Some(("Car on its side", Some(1), 36))
+    } else if h.wanted && !before.wanted {
+        Some(("Wanted: clear stars and heat", Some(2), 23))
+    } else if h.locked && !h.inside && !before.locked {
+        Some(("Locked car", Some(1), 40))
+    } else {
+        None
+    };
+    if let Some((text, section, action)) = new {
+        *PROMPT.lock().unwrap() = Some((text, section, action, std::time::Instant::now()));
+    }
+}
+
+fn closed_banner() -> Option<(String, bool)> {
+    if welcome_open() {
+        return None;
+    }
+    if loading_active() {
+        return Some((tr("MKTrainerVI is loading…").into(), false));
+    }
+    if let Some((t, ..)) = prompt() {
+        return Some((t.to_string(), true));
+    }
+    let mut r = TOAST_CLOSED.lock().unwrap();
+    if r.as_ref().is_some_and(|(_, t)| t.elapsed() > std::time::Duration::from_secs(3)) {
+        *r = None;
+    }
+    r.as_ref().map(|(s, _)| (s.clone(), false))
+}
+
+fn prompt() -> Option<(&'static str, Option<usize>, usize)> {
+    if !prompts_on() {
+        return None;
+    }
+    let mut p = PROMPT.lock().unwrap();
+    if p.is_some_and(|(.., t)| t.elapsed() > PROMPT_FOR) {
+        *p = None;
+    }
+    p.map(|(text, s, a, _)| (text, s, a))
+}
+
+fn row_key(r: &Row) -> usize {
+    match r {
+        Row::Action(i) | Row::Section(i) => *i,
+        _ => usize::MAX,
+    }
+}
+
+pub fn tick(g: &Game) {
+    drain_clothes();
+    drain_radio();
+    let capturing = CAPTURING.load(Ordering::Relaxed);
+    let now = [!capturing && crate::hotkey::pressed_bind(KEY_OPEN.load(Ordering::Relaxed)), false, false, false, false, false];
+    let press = KEYS.lock().unwrap_or_else(|p| p.into_inner()).pop_front();
+    let captured = CAPTURED.lock().unwrap_or_else(|p| p.into_inner()).take();
+    let mut job: Option<Box<dyn FnOnce() -> String>> = None;
+    crate::outfit::note_player(g);
+    refresh_here(g);
+    watch(g);
+    if welcome_open() {
+        // Enter (hook → Move(5)), Right, or Esc close First-Time Help.
+        let dismiss = matches!(press, Some(Key::Move(4) | Key::Move(5) | Key::Esc));
+        if dismiss {
+            dismiss_welcome();
+            log!("menu: first-time help closed");
+        }
+        return;
+    }
+    // Menu toggle is ignored until the session settle finishes (loading toast).
+    if !SESSION_READY.load(Ordering::Relaxed) {
+        return;
+    }
+    {
+        static HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let down = !capturing && crate::hotkey::pressed_bind(KEY_ACT.load(Ordering::Relaxed));
+        if down && !HELD.swap(true, Ordering::Relaxed) {
+            if let Some((_, _, action)) = prompt() {
+                *PROMPT.lock().unwrap() = None;
+                let s = run_action(g, action);
+                log!("menu: prompt: {s}");
+                publish_status(s);
+                let shown = MENU.lock().unwrap_or_else(|p| p.into_inner()).status.clone();
+                *TOAST_CLOSED.lock().unwrap() = Some((shown, std::time::Instant::now()));
+            }
+        } else if !down {
+            HELD.store(false, Ordering::Relaxed);
+        }
+    }
+    {
+        let mut m = MENU.lock().unwrap_or_else(|p| p.into_inner());
+        let mut edge: [bool; 6] = std::array::from_fn(|k| now[k] && !m.keys[k]);
+        let back_key = press == Some(Key::Move(6));
+        if let Some(Key::Move(k)) = press
+            && k < 6
+        {
+            edge[k] = true;
+        }
+        m.keys = now;
+        if edge[0] {
+            m.open = !m.open;
+            OPEN.store(m.open, Ordering::Relaxed);
+            end_search(&mut m);
+            KEYS.lock().unwrap_or_else(|p| p.into_inner()).clear();
+            if m.open && !m.loaded {
+                let kept = m.vehicles_scanned.then(|| std::mem::take(&mut m.cats[Kind::Vehicle as usize]));
+                drop(m);
+                let mut cats = load_catalogs();
+                let (vehicles, from_scan) = vehicle_catalog(kept);
+                cats[Kind::Vehicle as usize] = vehicles;
+                let mut m = MENU.lock().unwrap_or_else(|p| p.into_inner());
+                if m.vehicles_scanned && !m.cats[Kind::Vehicle as usize].is_empty() {
+                    cats[Kind::Vehicle as usize] = std::mem::take(&mut m.cats[Kind::Vehicle as usize]);
+                }
+                m.vehicles_scanned |= from_scan;
+                m.cats = cats;
+                m.loaded = true;
+                if m.rows.is_empty() {
+                    m.sel = vec![0];
+                }
+                rebuild(&mut m);
+                if m.open && let Some((_, section, action)) = prompt() {
+                    *PROMPT.lock().unwrap() = None;
+                    go_to(&mut m, section, Row::Action(action));
+                }
+            } else {
+                if m.rows.is_empty() {
+                    m.sel = vec![0];
+                    rebuild(&mut m);
+                }
+                if m.open && let Some((_, section, action)) = prompt() {
+                    *PROMPT.lock().unwrap() = None;
+                    go_to(&mut m, section, Row::Action(action));
+                }
+            }
+        } else {
+            if !m.open {
+                return;
+            }
+            if let Some(i) = m.capturing {
+                if let Some(bind) = captured {
+                    let vk = (bind & 0xffff) as u16;
+                    let label = ROOT.get(i).copied().unwrap_or("");
+                    m.capturing = None;
+                    CAPTURING.store(false, Ordering::Relaxed);
+                    if vk == 0x1b {
+                        m.status = tr("Cancelled").into();
+                    } else if vk == 0x08 && (bind & !0xffff) == 0 {
+                        if let Some((key, true)) = key_bind(i) {
+                            key.store(0, Ordering::Relaxed);
+                            let s = format!("{}: {}", tr(label), tr("Off"));
+                            log!("menu: {s}");
+                            m.status = s;
+                        } else {
+                            m.status = tr("Menu and prompt keys cannot be Off").into();
+                        }
+                    } else if let Some((key, _)) = key_bind(i) {
+                        if all_keys().iter().all(|o| std::ptr::eq(*o, key) || o.load(Ordering::Relaxed) != bind) {
+                            key.store(bind, Ordering::Relaxed);
+                            let s = format!("{}: {}", tr(label), crate::hotkey::bind_name(bind));
+                            log!("menu: {s}");
+                            m.status = s;
+                        } else {
+                            m.status = format!("{} {}", crate::hotkey::bind_name(bind), tr("is already bound to another action"));
+                        }
+                    }
+                }
+            } else if let Some(hit) = pointer_hit() {
+                if let Some(hit) = hit {
+                    if hit.back {
+                        if m.search.is_some() {
+                            job = search_key(g, &mut m, Some(Key::Bksp));
+                        } else if m.renaming.is_some() {
+                            rename_key(&mut m, Some(Key::Bksp));
+                        } else {
+                            go_back(&mut m);
+                        }
+                    } else if let Some(j) = pointer_click(g, &mut m, hit) {
+                        job = j;
+                    }
+                }
+            } else if m.search.is_some() {
+                job = search_key(g, &mut m, press);
+            } else if m.renaming.is_some() {
+                rename_key(&mut m, press);
+            } else {
+                if m.sel.is_empty() {
+                    m.sel.push(0);
+                }
+                let n = m.rows.len().max(1);
+                let level = m.sel.len() - 1;
+                if edge[1] { m.sel[level] = (m.sel[level] + n - 1) % n }
+                if edge[2] { m.sel[level] = (m.sel[level] + 1) % n }
+                if let Some(Key::Jump(d)) = press {
+                    // On huge catalog rows, PgUp/PgDn / Home/End step the list, not the menu.
+                    let catalog = match m.rows.get(m.sel[level]) {
+                        Some(&Row::Action(i @ (171 | 175 | 176 | 178))) if m.at.is_none() => Some(i),
+                        _ => None,
+                    };
+                    if let Some(i) = catalog {
+                        let g = *g;
+                        job = Some(Box::new(move || catalog_jump(&g, i, d)));
+                    } else {
+                        m.sel[level] = jump(m.sel[level], n, d);
+                    }
+                }
+                if press == Some(Key::Tab) {
+                    if m.slots
+                        && let Some(Row::Slot(k)) = m.rows.get(m.sel[level])
+                        && crate::positions::has_slot(*k)
+                    {
+                        m.renaming = Some((*k, String::new()));
+                        TYPING.store(true, Ordering::Relaxed);
+                    } else if in_radio_menu(&m) && m.at != Some(Kind::Song) {
+                        // Radio section → Find Song search (not the whole-menu index).
+                        start_song_search(&mut m);
+                    } else {
+                        start_search(&mut m);
+                    }
+                }
+                let on_slider = match m.rows.get(m.sel[level]) {
+                    Some(&Row::Action(i)) if m.at.is_none() && slider(i).is_some() => Some(i),
+                    _ => None,
+                };
+                let on_key = match m.rows.get(m.sel[level]) {
+                    Some(&Row::Action(i)) if m.at.is_none() && key_bind(i).is_some() => Some(i),
+                    _ => None,
+                };
+                let on_track_page = matches!(m.rows.get(m.sel[level]), Some(Row::TrackPage));
+                if edge[2 + 1] && on_track_page {
+                    step_track_page(&mut m, false);
+                } else if edge[2 + 1] && let Some(i) = on_slider {
+                    let g = *g;
+                    job = Some(Box::new(move || slide_back(&g, i)));
+                } else if edge[2 + 1] && let Some(i) = on_key {
+                    job = Some(Box::new(move || retarget(i, false)));
+                } else if edge[2 + 1] || back_key {
+                    go_back(&mut m);
+                }
+                if (edge[4] || edge[5]) && let Some(r) = m.rows.get(m.sel[level]).cloned() {
+                    job = activate(g, &mut m, r, edge[4]);
+                }
+            }
+        }
+    }
+    if let Some(job) = job {
+        publish_status("working...".into());
+        let s = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)).unwrap_or_else(|_| {
+            log!("menu: action panicked");
+            "that action failed".into()
+        });
+        log!("menu: {s}");
+        publish_status(s);
+        drain_clothes();
+    }
+    if MONEY_DIRTY.swap(false, Ordering::Relaxed) {
+        crate::wallet::refresh(g);
+    }
+}
+
+fn step_track_page(m: &mut Menu, fwd: bool) {
+    let pages = crate::radio::SAVED_PAGES.max(1);
+    m.track_page = if fwd {
+        (m.track_page + 1) % pages
+    } else {
+        (m.track_page + pages - 1) % pages
+    };
+    let keep = *m.sel.last().unwrap_or(&0);
+    rebuild(m);
+    if let Some(level) = m.sel.len().checked_sub(1) {
+        m.sel[level] = keep.min(m.rows.len().saturating_sub(1));
+    }
+    m.status = format!("{}: {} / {pages}", tr("Page"), m.track_page + 1);
+}
+
+fn clear_nested_browse(m: &mut Menu) {
+    m.at = None;
+    m.var = None;
+    m.var_group = None;
+    m.cars = None;
+    m.pick = None;
+    m.slots = false;
+    m.saved = false;
+    m.tracks = false;
+    m.in_recent = false;
+    m.track_page = 0;
+    m.renaming = None;
+    m.path.clear();
+}
+
+fn go_back(m: &mut Menu) {
+    // Search-from-Radio (Tab → Find Song) used to set `m.at = Song` without
+    // pushing sel; one Back then left sel.len()==1 with section still Radio,
+    // and further Backs no-op'd — stuck in the radio menu.
+    if m.sel.len() <= 1 {
+        if m.section.is_some() || m.at.is_some() || m.tracks || m.saved || m.slots || m.pick.is_some() || m.cars.is_some() || m.var.is_some() {
+            m.section = None;
+            clear_nested_browse(m);
+            rebuild(m);
+        }
+        return;
+    }
+    m.sel.pop();
+    if m.pick.take().is_some() || m.cars.take().is_some() || std::mem::take(&mut m.slots) || std::mem::take(&mut m.saved) || std::mem::take(&mut m.tracks) {
+        m.renaming = None;
+        m.track_page = 0;
+    } else if m.var_group.take().is_some() || std::mem::take(&mut m.in_recent) {
+    } else if m.var.take().is_none() && m.path.pop().is_none() && m.at.take().is_none() {
+        m.section = m.section.and_then(parent);
+    }
+    // After popping, if we are at the root sel with a section still open
+    // (stranded `at` from search play), leave the section too.
+    if m.sel.len() <= 1 && (m.section.is_some() || m.at.is_some() || m.tracks || m.saved || m.slots) {
+        m.section = None;
+        clear_nested_browse(m);
+    }
+    rebuild(m);
+}
+
+fn pointer_hit() -> Option<Option<Spot>> {
+    let (x, y) = CLICK.lock().unwrap_or_else(|p| p.into_inner()).take()?;
+    let spots = SPOTS.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    Some(spots.into_iter().find(|s| x >= s.l && x < s.r && y >= s.t && y < s.b))
+}
+
+fn pointer_click(g: &Game, m: &mut Menu, spot: Spot) -> Option<Option<Box<dyn FnOnce() -> String>>> {
+    if spot.back {
+        return Some(None);
+    }
+    if spot.search {
+        if spot.at == usize::MAX {
+            return Some(None);
+        }
+        let s = m.search.as_mut()?;
+        if spot.at >= s.hits.len() {
+            return Some(None);
+        }
+        s.sel = spot.at;
+        return Some(search_key(g, m, Some(Key::Move(5))));
+    }
+    if spot.at >= m.rows.len() {
+        return Some(None);
+    }
+    if m.sel.is_empty() {
+        m.sel.push(0);
+    }
+    let level = m.sel.len() - 1;
+    m.sel[level] = spot.at;
+    let row = m.rows[spot.at].clone();
+    Some(activate(g, m, row, false))
+}
+
+fn in_radio_menu(m: &Menu) -> bool {
+    m.section.is_some_and(|s| {
+        let root = *chain(s).first().unwrap_or(&s);
+        SECTIONS.get(root).is_some_and(|(n, _, _)| *n == "Radio")
+    })
+}
+
+fn start_song_search(m: &mut Menu) {
+    let entries = song_entries();
+    if entries.is_empty() {
+        m.status = tr("no songs to find yet: capture what is playing, or put radio_songs.txt next to the log").into();
+        return;
+    }
+    m.cats[Kind::Song as usize] = entries;
+    let hits = (0..m.cats[Kind::Song as usize].len()).collect();
+    m.search = Some(Search { text: String::new(), hits, sel: 0, cat: Some(Kind::Song) });
+    TYPING.store(true, Ordering::Relaxed);
+}
+
+fn start_search(m: &mut Menu) {
+    let cat = if m.var.is_none() && m.cars.is_none() && !m.slots && !m.saved && !m.tracks && m.pick.is_none() { m.at } else { None };
+    if cat.is_none() {
+        m.index = build_index(m);
+    }
+    let hits = cat.map_or_else(Vec::new, |k| (0..m.cats[k as usize].len()).collect());
+    m.search = Some(Search { text: String::new(), hits, sel: 0, cat });
+    TYPING.store(true, Ordering::Relaxed);
+}
+
+fn end_search(m: &mut Menu) {
+    m.search = None;
+    m.renaming = None;
+    m.capturing = None;
+    CAPTURING.store(false, Ordering::Relaxed);
+    *CAPTURED.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    TYPING.store(false, Ordering::Relaxed);
+}
+
+fn rename_key(m: &mut Menu, press: Option<Key>) {
+    let Some((slot, mut text)) = m.renaming.take() else { return };
+    match press {
+        Some(Key::Char(c)) => {
+            if text.len() < 24 {
+                text.push(c);
+            }
+            m.renaming = Some((slot, text));
+        }
+        Some(Key::Bksp) => {
+            text.pop();
+            m.renaming = Some((slot, text));
+        }
+        Some(Key::Esc) => {
+            TYPING.store(false, Ordering::Relaxed);
+        }
+        Some(Key::Move(4 | 5)) => {
+            TYPING.store(false, Ordering::Relaxed);
+            m.status = crate::positions::rename(slot, &text);
+        }
+        _ => {
+            m.renaming = Some((slot, text));
+        }
+    }
+}
+
+fn set_search(m: &mut Menu, text: String) {
+    let cat = m.search.as_ref().and_then(|s| s.cat);
+    let hits = if let Some(kind) = cat {
+        let entries = &m.cats[kind as usize];
+        let q = text.to_lowercase();
+        let words: Vec<&str> = q.split_whitespace().collect();
+        if words.is_empty() {
+            (0..entries.len()).collect()
+        } else {
+            let grp_hit = |grp: &str, w: &str| {
+                grp.contains(w)
+                    || (kind == Kind::Vehicle
+                        && match w {
+                            "plane" | "heli" | "helicopter" | "jet" | "aircraft" => grp.contains("aircraft"),
+                            "car" | "supercar" | "super" => grp.contains("supercar"),
+                            "bike" | "motorcycle" => grp.contains("motorcycle"),
+                            "cop" | "police" => grp.contains("emergency"),
+                            _ => false,
+                        })
+            };
+            let (mut names, mut groups) = (Vec::new(), Vec::new());
+            for (i, e) in entries.iter().enumerate() {
+                let name = e.name.to_lowercase();
+                if words.iter().all(|w| name.contains(w)) {
+                    names.push(i);
+                } else if let Some(group) = e.path.first() {
+                    let group = group.to_lowercase();
+                    if words.iter().all(|w| name.contains(w) || grp_hit(&group, w)) {
+                        groups.push(i);
+                    }
+                }
+            }
+            names.append(&mut groups);
+            names
+        }
+    } else {
+        search_hits(m.index.iter().map(|f| (f.hay.as_str(), f.sec.as_str())), &text)
+    };
+    m.search = Some(Search { text, hits, sel: 0, cat });
+}
+
+fn go_to(m: &mut Menu, section: Option<usize>, row: Row) {
+    (m.at, m.var, m.var_group, m.cars, m.pick, m.slots, m.saved, m.tracks, m.in_recent, m.renaming) = (None, None, None, None, None, false, false, false, false, None);
+    m.path.clear();
+    m.section = None;
+    rebuild(m);
+    m.sel = vec![0];
+    let select = |m: &mut Menu, row: &Row| {
+        let level = m.sel.len() - 1;
+        if let Some(i) = m.rows.iter().position(|r| std::mem::discriminant(r) == std::mem::discriminant(row) && row_key(r) == row_key(row)) {
+            m.sel[level] = i;
+        }
+    };
+    for k in section.map(chain).unwrap_or_default() {
+        select(m, &Row::Section(k));
+        m.section = Some(k);
+        rebuild(m);
+        m.sel.push(0);
+    }
+    select(m, &row);
+}
+
+fn search_key(g: &Game, m: &mut Menu, press: Option<Key>) -> Option<Box<dyn FnOnce() -> String>> {
+    let s = m.search.as_mut()?;
+    let n = s.hits.len().max(1);
+    match press? {
+        Key::Char(c) if s.text.len() < 40 => {
+            let t = format!("{}{c}", s.text);
+            set_search(m, t);
+        }
+        Key::Esc => end_search(m),
+        Key::Bksp if s.text.is_empty() => end_search(m),
+        Key::Bksp => {
+            let mut t = s.text.clone();
+            t.pop();
+            set_search(m, t);
+        }
+        Key::Move(1) => s.sel = (s.sel + n - 1) % n,
+        Key::Move(2) => s.sel = (s.sel + 1) % n,
+        Key::Jump(d) => s.sel = jump(s.sel, n, d),
+        Key::Move(k @ (4 | 5)) => {
+            if let Some(kind) = s.cat {
+                let idx = *s.hits.get(s.sel)?;
+                // Tab-in-Radio opens song search without entering Find Song
+                // (`at` was None). Keep that — do not leave `at = Song` after
+                // play, or Back burns the only sel level and traps in Radio.
+                let was_in_cat = m.at == Some(kind);
+                end_search(m);
+                m.at = Some(kind);
+                let job = activate(g, m, Row::Leaf(idx), k == 4);
+                if !was_in_cat {
+                    m.at = None;
+                }
+                return job;
+            }
+            let f = m.index.get(*s.hits.get(s.sel)?)?;
+            let (section, row) = (f.section, f.row.clone());
+            let opens = matches!(row, Row::Section(_) | Row::Action(0..=2 | 7 | 45 | 125 | 127 | 20 | 21 | 34 | 50 | 65 | 79 | 89));
+            if !opens {
+                return activate(g, m, row, k == 4);
+            }
+            end_search(m);
+            go_to(m, section, row.clone());
+            return activate(g, m, row, k == 4);
+        }
+        _ => {}
+    }
+    None
+}
+
+fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnOnce() -> String>> {
+    let mut job: Option<Box<dyn FnOnce() -> String>> = None;
+    match row {
+        Row::Search => start_search(m),
+        Row::Action(i) if i < 3 || i == 45 || i == 125 => {
+            let i = if i == 45 { 3 } else { i };
+            if i == 125 {
+                let entries = song_entries();
+                if entries.is_empty() {
+                    m.status = tr("no songs to find yet: capture what is playing, or put radio_songs.txt next to the log").into();
+                    return None;
+                }
+                m.cats[Kind::Song as usize] = entries;
+            }
+            if i == 2 && !m.vehicles_scanned {
+                if VEH_SCANNING.load(Ordering::Relaxed) {
+                    m.status = "scanning vehicles...".into();
+                } else {
+                    let g_copy = *g;
+                    job = Some(Box::new(move || {
+                        preload_vehicles(&g_copy);
+                        "scanning vehicles...".into()
+                    }));
+                }
+            }
+            if i == 3 && !m.people_scanned {
+                if PED_SCANNING.load(Ordering::Relaxed) {
+                    m.status = "scanning people...".into();
+                } else {
+                    let g_copy = *g;
+                    job = Some(Box::new(move || {
+                        preload_people(&g_copy);
+                        "scanning people...".into()
+                    }));
+                }
+            }
+            m.at = Some(if i == 125 { Kind::Song } else { [Kind::Prop, Kind::Building, Kind::Vehicle, Kind::Person][i] });
+            m.in_recent = false;
+            m.path.clear();
+            m.sel.push(0);
+            rebuild(m);
+        }
+        Row::Section(k) => {
+            m.section = Some(k);
+            m.sel.push(0);
+            rebuild(m);
+        }
+        Row::RecentGroup(_) => {
+            m.in_recent = true;
+            m.sel.push(0);
+            rebuild(m);
+        }
+        Row::Group(t, _) => {
+            m.path.push(t);
+            m.sel.push(0);
+            rebuild(m);
+        }
+        Row::Leaf(i) => {
+            let kind = m.at.unwrap_or(Kind::Prop);
+            let Some(e) = m.cats[kind as usize].get(i) else { return None };
+            let (name, hash, size) = (e.name.clone(), e.hash, e.size);
+            if kind == Kind::Vehicle || kind == Kind::Person {
+                push_recent(m, kind, i);
+            }
+            if kind == Kind::Person {
+                m.status = crate::people::choose(hash, &name);
+                return None;
+            }
+            if kind == Kind::Song {
+                // A play can take seconds (tune + pending + drains); it runs
+                // on the radio job thread so the menu never freezes on it.
+                return Some(Box::new(move || crate::radio::play_packed_async(hash, &name)));
+            }
+            let variants = if kind == Kind::Vehicle { crate::spawn::unique_variants(g, hash) } else { vec![] };
+            if variants.is_empty() {
+                let g = *g;
+                job = Some(Box::new(move || spawn_entry(&g, kind, &name, hash, size)));
+            } else {
+                m.var = Some((i, variants));
+                m.sel.push(0);
+                rebuild(m);
+            }
+        }
+        Row::VarGroup(g, _) => {
+            m.var_group = Some(g);
+            m.sel.push(0);
+            rebuild(m);
+        }
+        Row::Var(k) => {
+            if let Some((i, l)) = m.var.clone()
+                && let Some(e) = m.cats[Kind::Vehicle as usize].get(i)
+            {
+                let (name, hash, size) = (e.name.clone(), e.hash, e.size);
+                let item = k.checked_sub(1).and_then(|j| l.get(j).cloned());
+                let g = *g;
+                job = Some(Box::new(move || match item {
+                    None => spawn_entry(&g, Kind::Vehicle, &name, hash, size),
+                    Some((set, item, preset)) => spawn_unique(&g, &name, hash, size, &set, item, preset),
+                }));
+            }
+        }
+        Row::Action(i @ (20 | 21 | 34)) => {
+            m.cars = Some((i, owned_cars(g)));
+            m.sel.push(0);
+            rebuild(m);
+        }
+        Row::Action(i @ (50 | 65 | 79)) => {
+            m.pick = Some(match i { 50 => 0, 65 => 1, _ => 2 });
+            m.sel.push(0);
+            rebuild(m);
+        }
+        Row::Action(7) => {
+            m.slots = true;
+            m.sel.push(0);
+            rebuild(m);
+        }
+        Row::Slot(k) => {
+            let g = *g;
+            job = Some(Box::new(move || crate::positions::activate(&g, k, right)));
+        }
+        Row::Action(127) => {
+            m.tracks = true;
+            m.track_page = 0;
+            m.sel.push(0);
+            rebuild(m);
+        }
+        Row::TrackPage => {
+            step_track_page(m, true);
+        }
+        Row::Track(k) => {
+            if crate::radio::track_will_play(k, right) {
+                // Playing a saved song is the slow path — job thread.
+                job = Some(Box::new(move || crate::radio::track_activate_async(k)));
+            } else {
+                // Saving over the slot (or an empty slot) captures now: quick.
+                job = Some(Box::new(move || crate::radio::track_activate(k, right)));
+            }
+        }
+        Row::Action(89) => {
+            m.saved = true;
+            m.sel.push(0);
+            rebuild(m);
+        }
+        Row::Saved(k) => {
+            let g = *g;
+            job = Some(Box::new(move || crate::people::saved_activate(&g, k, right)));
+        }
+        Row::Pick(w, k) => job = Some(Box::new(move || if w == 0 { crate::character::pick_bond(k) } else { crate::character::pick_temper_for(w - 1, k) })),
+        Row::Car(k) => {
+            if let Some((what, l)) = &m.cars
+                && let Some((root, label)) = l.get(k).cloned()
+            {
+                let what = *what;
+                m.cars = None;
+                let g = *g;
+                job = Some(Box::new(move || {
+                    let Ok(ped) = crate::game::player_ped(&g) else { return "no player".into() };
+                    match what {
+                        21 => match crate::garage::remove_car(&g, ped, root) { Ok(n) => format!("removed {label} ({n} items)"), Err(e) => format!("remove failed: {e}") },
+                        34 => crate::garage::call_car(&g, ped, root).unwrap_or_else(|e| format!("call failed: {e}")),
+                        _ => match crate::garage::copy_car(&g, ped, root) { Ok(s) => format!("{label}: {s}"), Err(e) => format!("copy failed: {e}") },
+                    }
+                }));
+                m.sel.pop();
+                rebuild(m);
+            }
+        }
+        Row::Action(54) if right => job = Some(Box::new(crate::people::cycle_near)),
+        Row::Action(165) if right => job = Some(Box::new(|| crate::loadouts::step(true))),
+        Row::Action(167) if right => job = Some(Box::new(|| crate::loadouts::step_saved(true))),
+        Row::Action(169) if right => job = Some(Box::new(crate::inspector::cycle_action)),
+        Row::Action(171) if right => job = Some(Box::new(|| crate::scenarios::step_anim(true))),
+        Row::Action(175) if right => job = Some(Box::new(|| crate::places::step_place(true))),
+        Row::Action(176) if right => {
+            let g = *g;
+            job = Some(Box::new(move || {
+                let _ = crate::clothes::sync_look(&g);
+                crate::clothes::step_look(true)
+            }));
+        }
+        Row::Action(178) if right => job = Some(Box::new(|| crate::clothes::step_item(true))),
+        Row::Action(179) if right => job = Some(Box::new(|| crate::clothes::step_gender(true))),
+        Row::Action(181) if right => job = Some(Box::new(|| crate::music::step(true))),
+        Row::Action(i) if FLY_KEYS.iter().any(|f| f.0 == i) && !crate::toggles::is_on(i - TOGGLE) => {
+            let g = *g;
+            job = Some(Box::new(move || {
+                let s = run_action(&g, i);
+                if crate::toggles::is_on(i - TOGGLE) {
+                    close_with(FLY_KEYS.iter().find(|f| f.0 == i).map_or("", |f| f.1));
+                }
+                s
+            }));
+        }
+        Row::Action(47) if right => job = Some(Box::new(crate::people::cycle_squad)),
+        Row::Action(i) if key_bind(i).is_some() => {
+            if right {
+                let s = retarget(i, true);
+                job = Some(Box::new(move || s));
+            } else {
+                end_search(m);
+                m.capturing = Some(i);
+                CAPTURING.store(true, Ordering::Relaxed);
+                *CAPTURED.lock().unwrap_or_else(|p| p.into_inner()) = None;
+                KEYS.lock().unwrap_or_else(|p| p.into_inner()).clear();
+                m.status = tr("Press any key (with optional Ctrl/Shift/Alt), Esc to cancel, Bksp to clear").into();
+            }
+        }
+        Row::Action(i) => {
+            let g = *g;
+            job = Some(Box::new(move || run_action(&g, i)));
+        }
+    }
+    job
+}
+
+const FLY_KEYS: [(usize, &str); 3] = [
+    (TOGGLE + 35, "Free camera: WASD move, Space/Ctrl up/down, Shift faster, mouse look"),
+    (TOGGLE + 39, "Fly: WASD along the camera, Space up, Ctrl down, Shift faster"),
+    (TOGGLE + 23, "Noclip: WASD move, Space/Ctrl up/down, Shift faster"),
+];
+
+fn close_with(hint: &'static str) {
+    let mut m = MENU.lock().unwrap();
+    m.open = false;
+    OPEN.store(false, Ordering::Relaxed);
+    end_search(&mut m);
+    KEYS.lock().unwrap().clear();
+    *TOAST_CLOSED.lock().unwrap() = Some((tr(hint).to_string(), std::time::Instant::now()));
+}
+
+/// Close without a toast (Clean Recording Mode).
+pub(crate) fn force_close() {
+    let mut m = MENU.lock().unwrap();
+    m.open = false;
+    OPEN.store(false, Ordering::Relaxed);
+    end_search(&mut m);
+    KEYS.lock().unwrap().clear();
+}
+
+fn help(m: &Menu, r: &Row) -> &'static str {
+    tr(help_en(m, r))
+}
+
+fn help_en(m: &Menu, r: &Row) -> &'static str {
+    match r {
+        Row::Section(k) => SECTIONS[*k].1,
+        Row::Action(i) => match *i {
+            t if t == TOGGLE + 43 => "Left / Right: the game's own, off, or a black, red, pink, cyan or orange edge (saved)",
+            t @ TOGGLE.. => ["The clip never runs dry", "Never fall over", "Falls do not hurt", "Focus meter always full", "Explosions do not hurt you", "People walking around: Left / Right", "Moving cars: Left / Right; parked cars stay", "Nitrous never runs out", "Retired", "The police leave you alone", "Bullets explode", "The car you drive takes no damage", "Repairs the car you drive every second", "Keeps the car you drive spotless", "Everything moves in slow motion", "The clock stops", "Health comes back quickly", "Nobody reacts to you", "Hits, bumps and blasts do not knock you over", "Bullets do not hurt you", "Fire does not hurt you", "The tank of the car you drive stays full", "Clear sky, held", "Fly through anything: WASD, Space up, Ctrl down, Shift faster", "Weapons out where the game holsters them", "Retired: Character > Relationship Status", "Keeps the suspect stars you have now", "Holds skip while a cutscene plays", "Presses Skip on the mission failed screen (offered from the third fail)", "First-person camera, on foot and in cars", "Cash on hand has no $20,000 cap", "Your speed in km/h and mph while you drive (menu closed)", "Sprint up to half again as fast", "You turn half see-through", "Drivers around you drive fast and hard", "Fly the camera: mouse turns, WASD, Space up, Ctrl down, Shift faster", "No HUD on screen", "Bullets set people on fire (the game's own cheat)", "Your punches and kicks send people flying", "Real flight: WASD along the camera, Space up, Ctrl down, Shift faster; no key hovers", "People within 40 m arm up and fight each other; off calms them", "Story characters around you can be killed (missions may break); off protects them again", "Removes cinematic black letterbox bars"].get(t - TOGGLE).copied().unwrap_or(""),
+            0 => "Browse and spawn props",
+            1 => "Browse and spawn buildings",
+            2 => "Pick any vehicle by name",
+            10 => "Sit in the vehicle you spawned last",
+            3 => "Brings the closest car to you",
+            4 => "Deletes the last vehicle you spawned",
+            11 => "Deletes every vehicle spawned with MKTrainerVI",
+            22 => "The car you sit in becomes your active car",
+            34 => "Delivers one of your garage cars to you",
+            20 => "Duplicates an owned car into a free garage spot",
+            21 => "Deletes an owned car for good",
+            32 if TRACKED.load(Ordering::Relaxed) => "This car has an advanced tracker: remove it",
+            32 => "Removes a tracker from the car you are in",
+            14 => "Cycles the primary paint colour of your vehicle",
+            15 => "Cycles the paint finish of your vehicle",
+            16 => "Respawns your vehicle as the next variant",
+            17 => "Respawns your vehicle with the next upgrade preset",
+            18 => "Cycles unique designed looks for your vehicle",
+            19 => "A random look for the car you are in",
+            33 => "Every part slot filled (a random part in each), new paint",
+            90 => "Puts back the clothes Remove All Clothes took off",
+            12 => "Dirt colour of the last spawned vehicle: Left / Right",
+            23 => "Clears your wanted stars and heat",
+            24 => "Adds one wanted star",
+            25 => "Keeps your wanted level at zero",
+            26 => "Nothing can hurt you",
+            27 => "Ammo never runs out",
+            28 => "Stamina never runs out",
+            7 => "10 slots: Enter saves an empty one or takes you to a saved one; Right saves over it",
+            5 => "50 m the way you face",
+            6 => "Straight up 20 m",
+            9 => "Jump to the waypoint you set on the map (your car comes along)",
+            53 => "Jump to the end of the mission's GPS route",
+            62 => "Skips the current mission stage, as the game's own skip",
+            54 => "Right: next action; Enter: everyone within 30 m",
+            55 => "Left / Right: Off, People, Vehicles, People & vehicles, Loot (guns, ammo, cash, drugs), or Everything",
+            56 => "How far ESP looks: Left / Right",
+            105 => "Left / Right: Corners, Glow corners, Full box, or Minimal",
+            106 => "Left / Right: Gold emission through walls, Category glow, Beacon, or Minimal",
+            107 => "Left / Right: Tactical, Soft pastel, or High contrast palette",
+            108 => "Left / Right: Tall, Slim, or Natural model bounds for people",
+            109 => "Left / Right: Full tags and vehicle names, Compact tags, or Off",
+            30 => "Repairs the car you are in or next to",
+            36 => "Puts the car back on its wheels",
+            37 => "A big push forward",
+            38 => "Fills the tank",
+            39 => "Every dirt layer maxed: dirt, mud, inside, wet",
+            40 => "Locks or unlocks the car you are in or next to",
+            41 => "Left / Right: weather; Game hands it back",
+            42 => "Where the menu sits on screen: Left / Right",
+            80 => "Every toggle off, picks to defaults, Natural reputation, guards gone; saved positions and cars stay",
+            43 => "Noclip and Fly (Jetpack) speed: Left / Right",
+            83 => "Chest soft-body motion of adult bodies (everyone): Left / Right",
+            84 => "Butt soft-body motion of adult bodies (everyone); above Game also more side to side: Left / Right",
+            67 => "Starts or stops the engine of the car you are in",
+            68 => "Headlights: game, always on, always off",
+            69 => "Opens every door, hood and trunk, or shuts them",
+            70 => "Both indicators blinking",
+            71 => "Your active car, parked in front of you",
+            73 => "Everyone within 50 m dies; not you, your bodyguards or story characters",
+            74 => "Explosions at the map waypoint (at least 150 m away)",
+            75 => "Removes cars and people around you (not yours); again for more",
+            161 => "Clears fog from the whole pause map (saved permanently). Press twice to confirm; cannot be undone without re-fogging everything",
+            162 => "Freecam + see-through + ignored by everyone and police + freeze. Off restores what you had. Unload restores too",
+            163 => "Hides every MKTrainerVI drawing (menu, ESP, prompts) for OBS display capture. Hotkey or this row toggles; distinct from Streamer Mode",
+            164 => "On-foot run speed up to 5x (ground only; jumps keep speed, never gain). Left / Right. Off is normal",
+            165 => "Left / Right: Assault, Close Quarters, Marksman, Heavy. Enter: clear places then equip (nothing dropped)",
+            166 => "Save the weapons you carry now as a named loadout (mods\\mktrainervi\\loadouts.txt)",
+            167 => "Left / Right: your saved loadouts. Enter: clear places then equip",
+            168 => "Select the next nearby ped (nearest first). Commands go to the selected ped",
+            169 => "Right: next command; Enter: run it on the selected ped (Play As refuses mission / story cast)",
+            170 => "Left / Right: scenario group (Stand, Sit, Dance…)",
+            171 => "Left / Right: animation in the group; Enter: play on you or the selected NPC",
+            172 => "Toggle whether scenarios run on you or the Selected NPC",
+            173 => "Clear the current scenario / ped tasks",
+            174 => "Left / Right: map region",
+            175 => "Left / Right: place in that region; PgUp / PgDn jumps 10; Enter: teleport (approx. positions from gtadb)",
+            176 => "Left / Right: look for the selected NPC or you; PgUp / PgDn jumps; Enter applies that model look",
+            177 => "Left / Right: clothing category from the shipped catalog",
+            178 => "Left / Right: piece (gender filter applies); PgUp / PgDn jumps 10; Enter: put it on the selected or nearest NPC",
+            179 => "Left / Right: Any, Male, or Female — filters Clothes Piece in this category",
+            76 => "Play the other lead; not in missions, cutscenes or a car",
+            77 => "Take over the closest person (10 m); save only as yourself",
+            78 => "Back into your own character",
+            81 | 82 => "Become her, dressed, beside you; Back to Yourself returns and removes her",
+            72 => "The car you are in drives you to the map waypoint; again to take over",
+            44 => "Spawns Count of the chosen person around you",
+            63 => "Count of the chosen person, armed, attack you from ~50 m (law models won't: a local is used)",
+            64 => "Left / Right: who spawns and bodyguards are (chosen at once)",
+            45 => "Pick who Spawn Person and Bodyguards make",
+            46 => "How many Spawn Person makes: Left / Right",
+            66 => "How many bodyguards the Bodyguards row brings: Left / Right",
+            47 => "Right: chosen person / Mandy & Vicki; Enter: spawn armed guards (count set by Guards)",
+            57 => "Next outfit: the last spawned person (10 m), else whoever is within 3 m",
+            58 => "One piece off: the last spawned (10 m), else whoever is within 3 m",
+            59 => "Puts back what came off (same person rule)",
+            60 => "All your clothes off, or all back on. A body with no detail of its own gets the game's",
+            61 => "All clothes off the bodyguards (also new ones), or back on",
+            48 => "Sends the bodyguards away",
+            49 => "A full set of guns, ammo full",
+            50 => "Jason & Lucia: pick a status, held until Natural",
+            65 => "Jason's Criminal Profile (whoever you play): pick one, held until Natural",
+            79 => "Lucia's Criminal Profile (whoever you play): pick one, held until Natural",
+            51 => "Puts a vest on if you have none and fills it",
+            52 => "How the law knows you (suspect stars): Left / Right",
+            31 => "Morning, noon, evening, midnight: Left / Right",
+            29 => "Full health",
+            13 => "Tops your wallet up to $20,000, or adds $1,000,000 with No Wallet Limit on",
+            35 => "Tops the bank account up to the game's $400,000 limit",
+            85 => "Cash on hand of the two character slots, and the bank balance (Enter reads again)",
+            86 => "Removes every dollar in the bank account; press twice",
+            87 => "As many stars as the game allows right now",
+            88 => "The closest person (10 m) again, same model and outfit, 3 m in front of you",
+            91 => "Stops MKTrainerVI and unloads it from the game; press twice",
+            92 => "Enter: bind any key/combo; Left / Right: F1-F12 to open and close the menu (saved)",
+            94 => "Body fat level of the character you play: Left / Right, then Apply Body Shape",
+            95 => "Muscle level of the character you play: Left / Right, then Apply Body Shape",
+            96 => "The game's 17 body types (each sets its weight and muscle): Left / Right, then Apply Body Shape",
+            97 => "Dresses the body now, as waking up does (in a mission: once it lets go)",
+            93 => "Enter: bind any key/combo; Left / Right: F1-F12 for doing what a prompt offers (saved)",
+            98 => "Menu language: Left / Right (saved). Translations are made by players: see the project page",
+            89 => "10 slots: Enter spawns a saved person (empty: saves the closest); Right saves over it",
+            99 => "Deletes every person spawned with MKTrainerVI (keeps bodyguards)",
+            100 => "Teleports back to where Noclip started and turns Noclip off",
+            101 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 to toggle Noclip",
+            102 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 to trigger Heal",
+            113 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 to repair the car you are in or next to",
+            103 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 for Teleport to Waypoint",
+            104 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 for Clear Wanted",
+            111 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 to toggle Autopilot",
+            112 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 to toggle First Person",
+            153 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 to skip to the next radio song",
+            154 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 to play the previous radio song",
+            155 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 to toggle God Mode",
+            156 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 to toggle Never Wanted",
+            157 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 for Instant Escape",
+            158 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 to Give Weapons",
+            159 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 to Summon Personal Vehicle",
+            160 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 to cycle ESP",
+            114 => "On: R1 (RB) + D-pad left opens the menu and the pad drives it. D-pad moves, D-pad right and Cross (A) run, Circle (B) goes back, Triangle (Y) searches, L1 (LB) + D-pad up or down jumps ten rows. R1 (RB) + D-pad down toggles first person. Off leaves the controller to the game (saved)",
+            115 => "On: a prompt pops up for a flipped car, wanted level, locked car, or a tracker. Off: no prompts (saved)",
+            183 => "On: hold Alt while the menu is open to move and click with the mouse. Off: the mouse stays with the game (saved)",
+            116 => "On: the menu and ESP stay on your screen but are left out of screenshots, recordings, and screen shares. Off: they show in captures too (saved)",
+            117 => "The station the radio is on; Enter reads it again",
+            118 => "Retunes up the wheel, through the game's own radio control",
+            119 => "Retunes down the wheel, through the game's own radio control",
+            120 => "Artist and song on the radio (Intermission when it is ads/talk); long titles scroll; Enter reads it again",
+            151 => "Where the song is; Enter reads the position again",
+            121 => "The song from the top",
+            122 => "Fifteen seconds back in the song",
+            123 => "Fifteen seconds forward in the song",
+            124 => "Skips past the end of this track into the next, then starts that from the top (steps over DJ/ads when named)",
+            150 => "Plays the previous song heard on this station (the radio clock cannot step back a track on its own)",
+            125 => "Search a local radio_songs.txt list and captured tracks; Enter tunes to the song's station and plays it",
+            126 => "Saves what is playing into the first empty slot",
+            127 => "50 slots on 5 pages: Left / Right on Page flips; Enter plays a saved song (empty: saves what is playing); Right saves over it",
+            128 => "The player's radio on or off",
+            129 => "The radio goes quiet and the song holds where it is; unfreeze resumes it from the same spot",
+            130 => "The station's clock jumps half a minute: past the DJ, into whatever the schedule holds next",
+            131 => "On: the current song keeps looping until you turn this off. Off by default; this session only (not saved)",
+            181 => "Left / Right: score events the game has loaded (or you played before). Enter starts one. Hashes are remembered in music.cache.txt beside the log",
+            182 => "Stops scripted mission score: cancels the last event you started and runs the game's cleanup stop. Use when a score sticks or gets annoying",
+            132 => "The closest car's radio on or off (start its engine if it stays quiet)",
+            133 => "Ends the chase timer so law stands down (not Clear Wanted). If they can still see you, they often come right back",
+            134 => "Report the nearest eligible person to the police. This does not clear your own wanted level.",
+            135 => "Left / Right: the game's own, relaxed, normal or brutal law response (saved)",
+            136 => "Off: no random police cars or foot patrols appear (saved)",
+            137 => "Score, pursuers and whether the law has eyes on you; Enter reads it again",
+            138 => "One calendar day at a time: Left / Right. Shop stock and world events follow the date",
+            139 => "How fast a game minute passes: Left / Right (saved). Slow Motion is the world's speed; this is the clock's",
+            140 => "The weather cycle's season: Left / Right (saved). Winter is there",
+            141 => "Left / Right: choose rain intensity. No Rain holds clear skies; other presets last until the weather changes.",
+            142 => "Wind strength: Left / Right",
+            143 => "The sea, on the Beaufort scale: Left / Right. Calm for diving, hurricane for boats",
+            144 => "A flash and a strike on whatever you aim at, or 25 m ahead when nothing is",
+            145 => "Sweat on the character you play: Left / Right",
+            146 => "How wet the character is, hair and waterline together: Left / Right",
+            147 => "The face's mood, held until you put it back to Game: Left / Right. Cutscenes can still take over",
+            148 => "The diving breath never runs out (saved)",
+            149 => "Blood and environment dirt off the character you play",
+            _ => "",
+        },
+        Row::Search => "Enter, or Tab on any page: type to find any row",
+        Row::RecentGroup(_) => "Recently used items from this catalog",
+        Row::Slot(_) => "Enter: go there (empty: save here); Right: save over it; Tab: rename",
+        Row::Saved(_) => "Enter: spawn this person 3 m ahead (empty: save the closest); Right: save the closest over it",
+        Row::Track(_) => "Enter tunes to the song's station and plays it (empty: saves what is playing); Right saves what is playing over it",
+        Row::TrackPage => "Left / Right: which page of 10 Saved Tracks slots (50 total)",
+        Row::Pick(_, 0) => "The game decides again: what it had is put back",
+        Row::Pick(..) => "Forced now and put back whenever it drifts (saved)",
+        _ if m.at.is_some() => "",
+        _ => "",
+    }
+}
+
+enum Tail {
+    None,
+    Toggle(bool),
+    More(Option<usize>),
+    Field(bool),
+    Slider(String, Option<usize>, usize),
+    Aside(String),
+}
+
+fn row_view(l: String) -> (String, Tail) {
+    if let Some(t) = l.strip_suffix(": on") {
+        return (t.into(), Tail::Toggle(true));
+    }
+    if let Some(t) = l.strip_suffix(": off") {
+        return (t.into(), Tail::Toggle(false));
+    }
+    if let Some((t, rest)) = l.split_once("  \u{25b8}") {
+        let n = rest.trim().trim_start_matches('(').trim_end_matches(')').parse().ok();
+        return (t.into(), Tail::More(n));
+    }
+    (l, Tail::None)
+}
+
+static TOAST: Mutex<Option<(String, std::time::Instant)>> = Mutex::new(None);
+
+include!(concat!(env!("OUT_DIR"), "/logo_meta.rs"));
+
+const MINT: u32 = 0x3ce8b5;
+const MINT_DIM: u32 = 0x172b2a;
+const CORAL: u32 = 0xff6b7a;
+const CORAL_DIM: u32 = 0x2d1720;
+const HEADER_BG: u32 = 0x131822;
+const CARD_BG: u32 = 0x0e1117;
+const SURFACE: u32 = 0x171d29;
+const BORDER: u32 = 0x2a3344;
+const TEXT_HI: u32 = 0xf3f6fa;
+const TEXT_MID: u32 = 0x9aa6ba;
+const TEXT_DIM: u32 = 0x67748a;
+
+fn sd_rbox(px: f32, py: f32, l: f32, t: f32, r: f32, b: f32, rad: f32) -> f32 {
+    let (cx, cy) = ((l + r) * 0.5, (t + b) * 0.5);
+    let (hw, hh) = ((r - l) * 0.5 - rad, (b - t) * 0.5 - rad);
+    let (qx, qy) = ((px - cx).abs() - hw, (py - cy).abs() - hh);
+    qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - rad
+}
+
+fn blend_px(px: &mut [u32], a_map: &mut [u8], idx: usize, col: u32, alpha: f32) {
+    let sa = alpha.clamp(0.0, 1.0);
+    if sa <= 0.001 {
+        return;
+    }
+    let da = a_map[idx] as f32 / 255.0;
+    let oa = sa + da * (1.0 - sa);
+    if oa <= 0.001 {
+        return;
+    }
+    let dc = px[idx];
+    let ch = |sh: u32| {
+        let s = ((col >> sh) & 0xff) as f32;
+        let d = ((dc >> sh) & 0xff) as f32;
+        (((s * sa + d * da * (1.0 - sa)) / oa).round().clamp(0.0, 255.0) as u32) << sh
+    };
+    px[idx] = ch(16) | ch(8) | ch(0);
+    a_map[idx] = (oa * 255.0).round().clamp(0.0, 255.0) as u8;
+}
+
+fn paint_card(px: &mut [u32], a_map: &mut [u8], w: i32, h: i32, r: RECT, rad: f32, bg: u32, bg_a: f32, border: u32, border_a: f32, shadow_r: f32) {
+    let pad = shadow_r.ceil() as i32 + 2;
+    let (x0, x1) = ((r.left - pad).max(0), (r.right + pad).min(w));
+    let (y0, y1) = ((r.top - pad).max(0), (r.bottom + pad).min(h));
+    let (l, t, rr, b) = (r.left as f32, r.top as f32, r.right as f32, r.bottom as f32);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let d = sd_rbox(x as f32 + 0.5, y as f32 + 0.5, l, t, rr, b, rad);
+            let idx = (y * w + x) as usize;
+            if d > 0.0 && d < shadow_r {
+                let f = 1.0 - d / shadow_r;
+                blend_px(px, a_map, idx, 0x000000, f * f * 0.34);
+            }
+            let fill_cov = (0.5 - d).clamp(0.0, 1.0);
+            if fill_cov > 0.0 {
+                blend_px(px, a_map, idx, bg, bg_a * fill_cov);
+                let brd_cov = ((0.5 - d).min(d + 1.25)).clamp(0.0, 1.0);
+                if brd_cov > 0.0 {
+                    blend_px(px, a_map, idx, border, border_a * brd_cov);
+                }
+            }
+        }
+    }
+}
+
+fn paint_rrect(px: &mut [u32], a_map: &mut [u8], w: i32, h: i32, r: RECT, rad: f32, col: u32, alpha: f32) {
+    let (x0, x1) = ((r.left - 1).max(0), (r.right + 1).min(w));
+    let (y0, y1) = ((r.top - 1).max(0), (r.bottom + 1).min(h));
+    let (l, t, rr, b) = (r.left as f32, r.top as f32, r.right as f32, r.bottom as f32);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let d = sd_rbox(x as f32 + 0.5, y as f32 + 0.5, l, t, rr, b, rad);
+            let cov = (0.5 - d).clamp(0.0, 1.0);
+            if cov > 0.0 {
+                blend_px(px, a_map, (y * w + x) as usize, col, alpha * cov);
+            }
+        }
+    }
+}
+
+fn paint_cursor(px: &mut [u32], a_map: &mut [u8], w: i32, h: i32, x: i32, y: i32) {
+    let put = |px: &mut [u32], a_map: &mut [u8], x: i32, y: i32, col: u32| {
+        if (0..w).contains(&x) && (0..h).contains(&y) {
+            blend_px(px, a_map, (y * w + x) as usize, col, 1.0);
+        }
+    };
+    for dy in 0..16 {
+        let wide = if dy < 11 { dy * 2 / 3 } else { 0 };
+        for dx in 0..=wide {
+            let edge = dx == 0 || dx == wide || dy == 15 || (dy >= 11 && dx == 0);
+            put(px, a_map, x + dx, y + dy, if edge { 0x0e1117 } else { TEXT_HI });
+        }
+        if dy >= 11 {
+            put(px, a_map, x, y + dy, 0x0e1117);
+            put(px, a_map, x + 1, y + dy, TEXT_HI);
+        }
+    }
+}
+
+fn paint_circle(px: &mut [u32], a_map: &mut [u8], w: i32, h: i32, cx: f32, cy: f32, rad: f32, col: u32, alpha: f32) {
+    let pad = rad.ceil() as i32 + 2;
+    let (x0, x1) = ((cx as i32 - pad).max(0), (cx as i32 + pad).min(w));
+    let (y0, y1) = ((cy as i32 - pad).max(0), (cy as i32 + pad).min(h));
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let d = (x as f32 + 0.5 - cx).hypot(y as f32 + 0.5 - cy) - rad;
+            let cov = (0.5 - d).clamp(0.0, 1.0);
+            if cov > 0.0 {
+                blend_px(px, a_map, (y * w + x) as usize, col, alpha * cov);
+            }
+        }
+    }
+}
+
+fn sample_logo(u0: f32, u1: f32, v0: f32, v1: f32) -> (u32, f32) {
+    let px_at = |sx: usize, sy: usize| -> [f32; 4] {
+        let i = (sy.min(LOGO_H - 1) * LOGO_W + sx.min(LOGO_W - 1)) * 4;
+        let a = LOGO_BGRA[i + 3] as f32 / 255.0;
+        [LOGO_BGRA[i + 2] as f32 * a, LOGO_BGRA[i + 1] as f32 * a, LOGO_BGRA[i] as f32 * a, a]
+    };
+    let (mut pr, mut pg, mut pb, mut pa, mut wsum) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
+    if u1 - u0 >= 1.0 || v1 - v0 >= 1.0 {
+        let sx0 = (u0.floor() as isize).max(0) as usize;
+        let sx1 = ((u1.ceil() as isize) - 1).max(sx0 as isize).min(LOGO_W as isize - 1) as usize;
+        let sy0 = (v0.floor() as isize).max(0) as usize;
+        let sy1 = ((v1.ceil() as isize) - 1).max(sy0 as isize).min(LOGO_H as isize - 1) as usize;
+        for sy in sy0..=sy1 {
+            let wy = (v1.min(sy as f32 + 1.0) - v0.max(sy as f32)).max(0.0);
+            for sx in sx0..=sx1 {
+                let wx = (u1.min(sx as f32 + 1.0) - u0.max(sx as f32)).max(0.0);
+                let wt = wx * wy;
+                let c = px_at(sx, sy);
+                pr += c[0] * wt;
+                pg += c[1] * wt;
+                pb += c[2] * wt;
+                pa += c[3] * wt;
+                wsum += wt;
+            }
+        }
+    } else {
+        let cx = ((u0 + u1) * 0.5 - 0.5).clamp(0.0, LOGO_W as f32 - 1.0);
+        let cy = ((v0 + v1) * 0.5 - 0.5).clamp(0.0, LOGO_H as f32 - 1.0);
+        let (x0, y0) = (cx.floor() as usize, cy.floor() as usize);
+        let (fx, fy) = (cx - x0 as f32, cy - y0 as f32);
+        for (dy, wy) in [(0, 1.0 - fy), (1, fy)] {
+            for (dx, wx) in [(0, 1.0 - fx), (1, fx)] {
+                let wt = wx * wy;
+                let c = px_at(x0 + dx, y0 + dy);
+                pr += c[0] * wt;
+                pg += c[1] * wt;
+                pb += c[2] * wt;
+                pa += c[3] * wt;
+                wsum += wt;
+            }
+        }
+    }
+    if pa <= 0.001 || wsum <= 0.001 {
+        return (0, 0.0);
+    }
+    let a = (pa / wsum).clamp(0.0, 1.0);
+    let ch = |v: f32| (v / pa).round().clamp(0.0, 255.0) as u32;
+    ((ch(pr) << 16) | (ch(pg) << 8) | ch(pb), a)
+}
+
+fn paint_logo_left(px: &mut [u32], a_map: &mut [u8], w: i32, h: i32, r_head: RECT, logo_w: i32, rad: f32) {
+    if LOGO_W == 0 || LOGO_H == 0 || logo_w <= 0 || LOGO_BGRA.len() < LOGO_W * LOGO_H * 4 {
+        return;
+    }
+    let head_h = (r_head.bottom - r_head.top).max(1);
+    let (l, t, rr, b) = (r_head.left as f32, r_head.top as f32, r_head.right as f32, r_head.bottom as f32);
+    let x_end = (r_head.left + logo_w).min(r_head.right).min(w);
+    let feather = (logo_w / 10).max(1) as f32;
+    for y in r_head.top.max(0)..r_head.bottom.min(h) {
+        let v0 = (y - r_head.top) as f32 * LOGO_H as f32 / head_h as f32;
+        let v1 = (y + 1 - r_head.top) as f32 * LOGO_H as f32 / head_h as f32;
+        for x in r_head.left.max(0)..x_end {
+            let d = sd_rbox(x as f32 + 0.5, y as f32 + 0.5, l, t, rr, b, rad);
+            let fill_cov = (0.5 - d).clamp(0.0, 1.0);
+            if fill_cov <= 0.0 {
+                continue;
+            }
+            let u0 = (x - r_head.left) as f32 * LOGO_W as f32 / logo_w as f32;
+            let u1 = (x + 1 - r_head.left) as f32 * LOGO_W as f32 / logo_w as f32;
+            let (col, sa) = sample_logo(u0, u1, v0, v1);
+            let fade = if LOGO_OPAQUE_RIGHT {
+                ((r_head.left + logo_w - x) as f32 / feather).clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            let idx = (y * w + x) as usize;
+            if sa > 0.0 {
+                blend_px(px, a_map, idx, col, sa * fill_cov * fade);
+            }
+            let brd_cov = ((0.5 - d).min(d + 1.25)).clamp(0.0, 1.0);
+            if brd_cov > 0.0 {
+                blend_px(px, a_map, idx, BORDER, 0.85 * brd_cov);
+            }
+        }
+    }
+}
+
+fn wrapped_height(text: &str, width: i32, font_px: i32) -> i32 {
+    if text.is_empty() || width < 8 {
+        return 0;
+    }
+    unsafe {
+        let screen = GetDC(std::ptr::null_mut());
+        let dc = CreateCompatibleDC(screen);
+        if dc.is_null() {
+            ReleaseDC(std::ptr::null_mut(), screen);
+            return font_px + font_px / 2;
+        }
+        let face = wide(crate::lang::font("Segoe UI"));
+        let font = CreateFontW(-font_px, 0, 0, 0, 500, 0, 0, 0, DEFAULT_CHARSET as u32, 0, 0, CLEARTYPE_QUALITY as u32, 0, face.as_ptr());
+        let old = SelectObject(dc, font);
+        let t = wide(text);
+        let mut r = RECT { left: 0, top: 0, right: width, bottom: 0 };
+        DrawTextW(dc, t.as_ptr(), (t.len() - 1) as i32, &mut r, DT_WORDBREAK | DT_CALCRECT | DT_NOPREFIX | DT_LEFT);
+        SelectObject(dc, old);
+        DeleteObject(font);
+        DeleteDC(dc);
+        ReleaseDC(std::ptr::null_mut(), screen);
+        (r.bottom - r.top).max(font_px)
+    }
+}
+
+fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
+    unsafe {
+        let (title, lines, sel, total, first, win, status, hint, foot_keys) = {
+            let m = MENU.lock().unwrap_or_else(|p| p.into_inner());
+            let glow = |r: &Row| matches!(r, Row::Action(32)) && TRACKED.load(Ordering::Relaxed);
+            let line = |r: &Row, is_sel: bool| match r {
+                Row::Search => (
+                    is_sel,
+                    if m.at == Some(Kind::Vehicle) {
+                        tr("search by class, e.g. plane, boat").to_string()
+                    } else if m.at == Some(Kind::Song) {
+                        tr("type a song name, e.g. night").to_string()
+                    } else {
+                        tr("type to find anything, e.g. wanted").to_string()
+                    },
+                    Tail::Field(false),
+                    false,
+                ),
+                &Row::Slot(k) if m.renaming.as_ref().is_some_and(|(rk, _)| *rk == k) => {
+                    let txt = m.renaming.as_ref().map_or(String::new(), |(_, t)| t.clone());
+                    (is_sel, txt, Tail::Field(true), false)
+                }
+                &Row::Action(i) if let Some((at, n)) = slider(i) => {
+                    let l = row_label(&m, r);
+                    let (name, value) = l.rsplit_once(": ").map_or((l.clone(), String::new()), |(a, b)| (a.to_string(), b.to_string()));
+                    (is_sel, name, Tail::Slider(value, at, n), false)
+                }
+                &Row::TrackPage => {
+                    let pages = crate::radio::SAVED_PAGES.max(1);
+                    let at = m.track_page % pages;
+                    (is_sel, tr("Page").to_string(), Tail::Slider(format!("{} / {pages}", at + 1), Some(at), pages), false)
+                }
+                &Row::Action(85) => {
+                    let b = crate::wallet::BALANCES.lock().unwrap().clone();
+                    let shown = if b.is_empty() { tr("reading...").to_string() } else { b };
+                    (is_sel, tr(ROOT[85]).to_string(), Tail::Aside(shown), false)
+                }
+                _ => {
+                    let (l, t) = row_view(row_label(&m, r));
+                    (is_sel, l, t, glow(r))
+                }
+            };
+            if let Some(s) = &m.search {
+                let win = ROWS - 1;
+                let first = s.sel.saturating_sub(win / 2).min(s.hits.len().saturating_sub(win));
+                let mut lines = vec![(false, s.text.clone(), Tail::Field(true), false)];
+                let (title, empty_msg, default_hint, hint) = if let Some(kind) = s.cat {
+                    let entries = &m.cats[kind as usize];
+                    lines.extend(s.hits.iter().enumerate().skip(first).take(win).filter_map(|(i, &h)| {
+                        let e = entries.get(h)?;
+                        let name = if kind == Kind::Vehicle && crate::spawn::has_unique_variants(e.hash) {
+                            format!("{}  +", e.name)
+                        } else {
+                            e.name.clone()
+                        };
+                        let grp = e.path.first().map(String::as_str).unwrap_or("");
+                        Some((i == s.sel, format!("{name}  \u{00b7} {grp}"), Tail::None, false))
+                    }));
+                    let (t, em, dh) = if kind == Kind::Vehicle {
+                        (
+                            tr("Search Vehicles"),
+                            tr("No vehicles match. Try plane, boat, bike"),
+                            tr("Type a class (plane, boat, bike); Enter to spawn"),
+                        )
+                    } else if kind == Kind::Song {
+                        (
+                            tr("Search Songs"),
+                            tr("No songs match"),
+                            tr("Type a song or artist name; Enter plays it on the radio"),
+                        )
+                    } else {
+                        (
+                            tr("Search"),
+                            tr("Nothing matches"),
+                            tr("Type to filter; Enter to select"),
+                        )
+                    };
+                    (t.to_string(), em, dh, dh)
+                } else {
+                    lines.extend(s.hits.iter().enumerate().skip(first).take(win).filter_map(|(i, &h)| {
+                        let f = m.index.get(h)?;
+                        let (sel, l, t, g) = line(&f.row, i == s.sel);
+                        Some((sel, format!("{l}  \u{00b7} {}", section_name(f.section)), t, g))
+                    }));
+                    let h = s.hits.get(s.sel).and_then(|&h| m.index.get(h)).map_or("", |f| help(&m, &f.row));
+                    (tr("Search").to_string(), tr("Nothing matches. Try wanted, car, teleport"), tr("Type a few letters: wanted, god, car, teleport, cash"), h)
+                };
+                if s.hits.is_empty() && !s.text.trim().is_empty() {
+                    lines.push((false, empty_msg.into(), Tail::None, false));
+                }
+                let hint = if s.text.is_empty() { default_hint } else { hint };
+                (title, lines, s.sel, s.hits.len(), first, win, m.status.clone(), hint, 0)
+            } else {
+                let sel = *m.sel.last().unwrap_or(&0);
+                let first = sel.saturating_sub(ROWS / 2).min(m.rows.len().saturating_sub(ROWS));
+                let lines: Vec<(bool, String, Tail, bool)> = m.rows.iter().enumerate().skip(first).take(ROWS).map(|(i, r)| line(r, i == sel)).collect();
+                let title = match (m.at, m.section) {
+                    _ if m.slots => tr(ROOT[7]).to_string(),
+                    _ if m.saved => tr(ROOT[89]).to_string(),
+                    _ if m.tracks => {
+                        let pages = crate::radio::SAVED_PAGES.max(1);
+                        format!("{}  {} / {pages}", tr(ROOT[127]), m.track_page % pages + 1)
+                    }
+                    _ if m.pick.is_some() => match m.pick.unwrap_or(0) % 3 { 0 => tr(ROOT[50]).to_string(), w => format!("{}: {}", tr("Criminal status"), ["Jason", "Lucia"][w - 1]) },
+                    (Some(k), _) => {
+                        let root_idx = match k { Kind::Prop => 0, Kind::Building => 1, Kind::Vehicle => 2, Kind::Person => 45, Kind::Song => 125 };
+                        std::iter::once(tr(ROOT[root_idx]).to_string()).chain(m.path.iter().cloned()).collect::<Vec<_>>().join("  /  ")
+                    }
+                    (None, Some(k)) => chain(k).iter().map(|&j| tr(SECTIONS[j].0)).collect::<Vec<_>>().join("  /  "),
+                    _ => tr("Main menu").to_string(),
+                };
+                let hint = m.rows.get(sel).map_or("", |r| help(&m, r));
+                let keys = if m.capturing.is_some() {
+                    3
+                } else if matches!(m.rows.get(sel), Some(Row::TrackPage))
+                    || matches!(m.rows.get(sel), Some(&Row::Action(i)) if m.at.is_none() && (slider(i).is_some() || key_bind(i).is_some()))
+                {
+                    2
+                } else {
+                    1
+                };
+                (title, lines, sel, m.rows.len(), first, ROWS, m.status.clone(), hint, keys)
+            }
+        };
+        let toast = {
+            let mut t = TOAST.lock().unwrap();
+            if t.as_ref().is_none_or(|(s, _)| *s != status) {
+                *t = Some((status.clone(), std::time::Instant::now()));
+            }
+            t.as_ref()
+                .filter(|(s, at)| !s.is_empty() && at.elapsed().as_secs() < if *s == "working..." { 12 } else { 4 })
+                .map(|(s, _)| s.clone())
+        };
+
+        let k = (client_h as f32 / 1080.0).clamp(0.7, 2.5);
+        let s = |v: i32| (v as f32 * k).round() as i32;
+        let sh = s(12);
+        let cw = s(420);
+        let (head, gap, pad_y, rh, foot, toast_h) = (s(46), s(8), s(8), s(38), s(30), s(42));
+        let hint_h = wrapped_height("Ag", cw - s(44), s(13)) * 3 + s(8);
+        let list_h = rh * (lines.len().max(1) as i32);
+        let card_y = sh + head + gap;
+        let card_h = pad_y + list_h + pad_y + hint_h + foot;
+        let panel_h = card_y + card_h;
+        let w = cw + sh * 2;
+        let hh = panel_h + if toast.is_some() { gap + toast_h } else { 0 } + sh;
+
+        let screen = GetDC(std::ptr::null_mut());
+        let dc = CreateCompatibleDC(screen);
+        if dc.is_null() {
+            ReleaseDC(std::ptr::null_mut(), screen);
+            return None;
+        }
+        let mut bi: BITMAPINFO = std::mem::zeroed();
+        bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+        bi.bmiHeader.biWidth = w;
+        bi.bmiHeader.biHeight = -hh;
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        let mut bits = std::ptr::null_mut();
+        let bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
+        if bmp.is_null() || bits.is_null() {
+            DeleteDC(dc);
+            ReleaseDC(std::ptr::null_mut(), screen);
+            return None;
+        }
+        let old_bmp = SelectObject(dc, bmp);
+        let px = std::slice::from_raw_parts_mut(bits as *mut u32, (w * hh) as usize);
+        px.fill(0);
+        let mut a_map = vec![0u8; (w * hh) as usize];
+        let rect = |l: i32, t: i32, r: i32, b: i32| RECT { left: l, top: t, right: r, bottom: b };
+        let has_scroll = total > win;
+        let right = sh + cw - s(20) - if has_scroll { s(6) } else { 0 };
+
+        let r_head = rect(sh, sh, sh + cw, sh + head);
+        const SHOW_LOGO: bool = true;
+        let has_logo = SHOW_LOGO && LOGO_W > 0 && LOGO_H > 0 && LOGO_BGRA.len() >= LOGO_W * LOGO_H * 4;
+        let logo_w = if has_logo { ((head as usize * LOGO_W + LOGO_H / 2) / LOGO_H) as i32 } else { 0 };
+        paint_card(px, &mut a_map, w, hh, r_head, s(13) as f32, HEADER_BG, 0.93, BORDER, 0.85, sh as f32 * 0.85);
+        if has_logo {
+            paint_logo_left(px, &mut a_map, w, hh, r_head, logo_w, s(13) as f32);
+            paint_rrect(px, &mut a_map, w, hh, rect(sh + logo_w + s(4), sh + s(13), sh + logo_w + s(5), sh + head - s(13)), 0.0, BORDER, 0.65);
+        } else {
+            paint_circle(px, &mut a_map, w, hh, (sh + s(18)) as f32, (sh + head / 2) as f32, s(4) as f32, MINT, 1.0);
+            paint_rrect(px, &mut a_map, w, hh, rect(sh + s(74), sh + s(14), sh + s(75), sh + head - s(14)), 0.0, BORDER, 0.85);
+        }
+
+        let r_card = rect(sh, card_y, sh + cw, card_y + card_h);
+        paint_card(px, &mut a_map, w, hh, r_card, s(14) as f32, CARD_BG, 0.90, BORDER, 0.80, sh as f32 * 0.9);
+
+        let mut spots = Vec::new();
+        for (i, (is_sel, _, tail, glow)) in lines.iter().enumerate() {
+            let y = card_y + pad_y + rh * i as i32;
+            let at = if foot_keys == 0 { if i == 0 { usize::MAX } else { first + i - 1 } } else { first + i };
+            if foot_keys != 0 || i == 0 || at < total {
+                spots.push(Spot { l: sh, t: y, r: sh + cw, b: y + rh, at, search: foot_keys == 0, back: false });
+            }
+            if let Tail::Field(typing) = tail {
+                let active = *typing || *is_sel;
+                let bx0 = sh + s(12);
+                let bx1 = sh + cw - s(12) - if has_scroll { s(6) } else { 0 };
+                let r_fld = rect(bx0, y + s(4), bx1, y + rh - s(4));
+                paint_rrect(px, &mut a_map, w, hh, r_fld, s(10) as f32, SURFACE, 0.98);
+                let bcol = if active { MINT } else { BORDER };
+                for yy in r_fld.top.max(0)..r_fld.bottom.min(hh) {
+                    for xx in r_fld.left.max(0)..r_fld.right.min(w) {
+                        let d = sd_rbox(xx as f32 + 0.5, yy as f32 + 0.5, r_fld.left as f32, r_fld.top as f32, r_fld.right as f32, r_fld.bottom as f32, s(10) as f32);
+                        let cov = ((0.5 - d).min(d + if active { 1.4 } else { 1.1 })).clamp(0.0, 1.0);
+                        if cov > 0.0 {
+                            blend_px(px, &mut a_map, (yy * w + xx) as usize, bcol, cov);
+                        }
+                    }
+                }
+                if !*typing {
+                    paint_rrect(px, &mut a_map, w, hh, rect(bx1 - s(44), y + s(9), bx1 - s(10), y + rh - s(9)), s(6) as f32, CARD_BG, 0.85);
+                }
+            } else if *is_sel {
+                let rx1 = sh + cw - s(8) - if has_scroll { s(6) } else { 0 };
+                paint_rrect(px, &mut a_map, w, hh, rect(sh + s(8), y + s(2), rx1, y + rh - s(2)), s(8) as f32, MINT_DIM, 0.95);
+                paint_rrect(px, &mut a_map, w, hh, rect(sh + s(11), y + s(9), sh + s(14), y + rh - s(9)), s(2) as f32, MINT, 1.0);
+            } else if *glow {
+                let rx1 = sh + cw - s(8) - if has_scroll { s(6) } else { 0 };
+                paint_rrect(px, &mut a_map, w, hh, rect(sh + s(8), y + s(2), rx1, y + rh - s(2)), s(8) as f32, CORAL_DIM, 0.90);
+                paint_rrect(px, &mut a_map, w, hh, rect(sh + s(11), y + s(9), sh + s(14), y + rh - s(9)), s(2) as f32, CORAL, 1.0);
+            }
+
+            match tail {
+                Tail::Toggle(on) => {
+                    let (pw_, ph) = (s(38), s(20));
+                    let (tl, tt) = (right - pw_, y + (rh - ph) / 2);
+                    let tr_ = rect(tl, tt, tl + pw_, tt + ph);
+                    if *on {
+                        paint_rrect(px, &mut a_map, w, hh, tr_, ph as f32 * 0.5, MINT, 1.0);
+                        paint_circle(px, &mut a_map, w, hh, (tl + pw_ - ph / 2) as f32, (y + rh / 2) as f32, s(7) as f32, CARD_BG, 1.0);
+                    } else {
+                        paint_rrect(px, &mut a_map, w, hh, tr_, ph as f32 * 0.5, SURFACE, 1.0);
+                        paint_circle(px, &mut a_map, w, hh, (tl + ph / 2) as f32, (y + rh / 2) as f32, s(6) as f32, TEXT_MID, 0.85);
+                    }
+                }
+                Tail::Slider(_, at, n) => {
+                    let track_w = s(SLIDER_BAR);
+                    let track_h = s(5);
+                    let bx = right - s(SLIDER_VALUE) - s(10) - track_w;
+                    let by = y + (rh - track_h) / 2;
+                    paint_rrect(px, &mut a_map, w, hh, rect(bx, by, bx + track_w, by + track_h), track_h as f32 * 0.5, SURFACE, 1.0);
+                    let denom = (*n).saturating_sub(1).max(1) as f32;
+                    let frac = at.map_or(0.0, |idx| if *n <= 1 { 1.0 } else { (idx as f32 / denom).clamp(0.0, 1.0) });
+                    let kx = bx as f32 + track_w as f32 * frac;
+                    let fill_end = (kx.round() as i32).max(bx + track_h);
+                    if at.is_some() {
+                        paint_rrect(px, &mut a_map, w, hh, rect(bx, by, fill_end, by + track_h), track_h as f32 * 0.5, MINT, 0.95);
+                        paint_circle(px, &mut a_map, w, hh, kx, (y + rh / 2) as f32, s(5) as f32, if *is_sel { TEXT_HI } else { MINT }, 1.0);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        if has_scroll {
+            let sx = sh + cw - s(8);
+            let sy0 = card_y + pad_y + s(4);
+            let sy_len = list_h - s(8);
+            paint_rrect(px, &mut a_map, w, hh, rect(sx, sy0, sx + s(3), sy0 + sy_len), 1.5, SURFACE, 0.90);
+            let th = (sy_len as usize * win / total).max(s(18) as usize).min(sy_len.max(0) as usize) as i32;
+            let ty = sy0 + (sy_len.saturating_sub(th) as usize * first / (total - win).max(1)) as i32;
+            paint_rrect(px, &mut a_map, w, hh, rect(sx, ty, sx + s(3), ty + th), 1.5, MINT, 0.80);
+        }
+
+        let div_y = card_y + pad_y + list_h + pad_y;
+        paint_rrect(px, &mut a_map, w, hh, rect(sh + s(16), div_y, sh + cw - s(16), div_y + 1), 0.0, BORDER, 0.65);
+
+        if toast.is_some() {
+            let ty = panel_h + gap;
+            paint_card(px, &mut a_map, w, hh, rect(sh, ty, sh + cw, ty + toast_h), s(12) as f32, HEADER_BG, 0.94, BORDER, 0.85, sh as f32 * 0.75);
+            paint_rrect(px, &mut a_map, w, hh, rect(sh + s(10), ty + s(10), sh + s(13), ty + toast_h - s(10)), 1.5, MINT, 1.0);
+        }
+
+        let bgr = |c: u32| ((c & 0xff) << 16) | (c & 0xff00) | ((c >> 16) & 0xff);
+        let font = |size: i32, weight: i32, italic: bool, face: &'static str| {
+            let face = if face == "Segoe UI" { crate::lang::font(face) } else { face };
+            CreateFontW(-s(size), 0, 0, 0, weight, italic as u32, 0, 0, DEFAULT_CHARSET as u32, 0, 0, CLEARTYPE_QUALITY as u32, 0, wide(face).as_ptr())
+        };
+        let f_brand = font(13, 800, false, "Segoe UI");
+        let f_bar = font(16, 700, false, "Segoe UI");
+        let f_row = font(18, 600, false, "Segoe UI");
+        let f_small = font(13, 700, false, "Segoe UI");
+        let f_foot = font(13, 500, false, "Segoe UI");
+        let f_ver = font(9, 400, false, "Segoe UI");
+        let f_arrow = font(26, 600, false, "Segoe UI");
+        SetBkMode(dc, TRANSPARENT as i32);
+        let old_font = SelectObject(dc, f_brand);
+        let paint_text = |s_: &str, mut r: RECT, col: u32, f: HFONT, fmt: u32| {
+            let t = wide(s_);
+            SelectObject(dc, f);
+            SetTextColor(dc, bgr(col));
+            DrawTextW(dc, t.as_ptr(), (t.len() - 1) as i32, &mut r, fmt);
+        };
+        let text = |s_: &str, r: RECT, col: u32, f: HFONT, fmt: u32| {
+            paint_text(s_, r, col, f, fmt | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+        };
+        let pad = s(22);
+        let title_x = if has_logo { sh + logo_w + s(14) } else { sh + s(84) };
+        if !has_logo {
+            text("MKVI", rect(sh + s(27), sh, sh + s(70), sh + head), MINT, f_brand, DT_LEFT);
+        }
+        text(&title, rect(title_x, sh, sh + cw - s(66), sh + head), TEXT_HI, f_bar, DT_LEFT);
+        text(&format!("{} / {}", (sel + 1).min(total), total), rect(title_x, sh, sh + cw - s(18), sh + head), TEXT_MID, f_small, DT_RIGHT);
+
+        for (i, (is_sel, l, tail, glow)) in lines.iter().enumerate() {
+            let y = card_y + pad_y + rh * i as i32;
+            let (fg, dim) = if *is_sel { (TEXT_HI, TEXT_HI) } else if *glow { (CORAL, CORAL) } else { (0xd9e0ec, TEXT_MID) };
+            let mut label_end = right;
+            match tail {
+                Tail::Toggle(_) => {
+                    label_end = right - s(50);
+                }
+                Tail::More(n) => {
+                    text("\u{203a}", rect(right - s(14), y - s(2), right, y + rh - s(2)), if *is_sel { MINT } else { TEXT_DIM }, f_arrow, DT_RIGHT);
+                    if let Some(n) = n {
+                        text(&n.to_string(), rect(right - s(86), y, right - s(20), y + rh), dim, f_small, DT_RIGHT);
+                    }
+                    label_end = right - if n.is_some() { s(92) } else { s(22) };
+                }
+                Tail::Field(typing) => {
+                    let active = *typing || *is_sel;
+                    let bx0 = sh + s(12);
+                    let bx1 = sh + cw - s(12) - if has_scroll { s(6) } else { 0 };
+                    let (cx, cy, rr) = (bx0 + s(18), y + rh / 2 - s(1), s(5));
+                    let ring = CreatePen(PS_SOLID, s(2), bgr(if active { MINT } else { TEXT_DIM }));
+                    let (op, ob) = (SelectObject(dc, ring), SelectObject(dc, GetStockObject(NULL_BRUSH)));
+                    Ellipse(dc, cx - rr, cy - rr, cx + rr, cy + rr);
+                    MoveToEx(dc, cx + rr * 7 / 10, cy + rr * 7 / 10, std::ptr::null_mut());
+                    LineTo(dc, cx + rr * 7 / 10 + s(4), cy + rr * 7 / 10 + s(4));
+                    SelectObject(dc, op);
+                    SelectObject(dc, ob);
+                    DeleteObject(ring);
+                    let tx = bx0 + s(34);
+                    if *typing {
+                        text(&format!("{l}|"), rect(tx, y, bx1 - s(12), y + rh), TEXT_HI, f_row, DT_LEFT);
+                    } else {
+                        text(l, rect(tx, y, bx1 - s(52), y + rh), TEXT_DIM, f_foot, DT_LEFT);
+                        text("Tab", rect(bx1 - s(44), y, bx1 - s(10), y + rh), if active { MINT } else { TEXT_MID }, f_small, DT_CENTER);
+                    }
+                    continue;
+                }
+                Tail::Slider(v, ..) => {
+                    let vr = rect(right - s(SLIDER_VALUE), y, right, y + rh);
+                    if *is_sel {
+                        text(&format!("\u{2039} {v} \u{203a}"), vr, TEXT_HI, f_small, DT_RIGHT);
+                    } else {
+                        text(v, vr, MINT, f_small, DT_RIGHT);
+                    }
+                    label_end = right - s(SLIDER_VALUE) - s(20) - s(SLIDER_BAR);
+                }
+                Tail::Aside(v) => {
+                    let wt = wide(v);
+                    let mut sz = SIZE { cx: 0, cy: 0 };
+                    SelectObject(dc, f_small);
+                    GetTextExtentPoint32W(dc, wt.as_ptr(), (wt.len() - 1) as i32, &mut sz);
+                    let room = (right - (sh + pad)).max(1);
+                    let vw = (sz.cx + s(4)).min(room);
+                    paint_text(v, rect(right - vw, y, right, y + rh), if *is_sel { TEXT_HI } else { MINT }, f_small, DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+                    label_end = right - vw - s(12);
+                }
+                Tail::None => {}
+            }
+            let label_left = sh + pad;
+            let avail = (label_end - label_left).max(1);
+            let wt = wide(l);
+            let mut sz = SIZE { cx: 0, cy: 0 };
+            SelectObject(dc, f_row);
+            GetTextExtentPoint32W(dc, wt.as_ptr(), (wt.len() - 1) as i32, &mut sz);
+            // Long Now Playing titles (and any selected overflow) scroll instead of ellipsis.
+            let want_marquee = sz.cx > avail && (*is_sel || l.starts_with(tr("Now Playing")));
+            if want_marquee {
+                let overflow = sz.cx - avail;
+                let key = {
+                    let mut h = 0xcbf2_9ce4_8422_2325u64;
+                    for b in l.as_bytes() {
+                        h ^= u64::from(*b);
+                        h = h.wrapping_mul(0x100_0000_01b3);
+                    }
+                    h ^ ((*is_sel as u64) << 1)
+                };
+                static MARQUEE: Mutex<(u64, Option<std::time::Instant>)> = Mutex::new((0, None));
+                let ms = {
+                    let mut g = MARQUEE.lock().unwrap_or_else(|p| p.into_inner());
+                    if g.0 != key || g.1.is_none() {
+                        *g = (key, Some(std::time::Instant::now()));
+                    }
+                    g.1.map(|t| t.elapsed().as_millis() as u64).unwrap_or(0)
+                };
+                let pause = 1400u64;
+                let scroll_ms = ((overflow as u64) * 18).max(2200);
+                let cycle = pause + scroll_ms + pause + 400;
+                let phase = ms % cycle;
+                let offset = if phase < pause {
+                    0i32
+                } else if phase < pause + scroll_ms {
+                    let t = (phase - pause) as f32 / scroll_ms as f32;
+                    (t * overflow as f32).round() as i32
+                } else if phase < pause + scroll_ms + pause {
+                    overflow
+                } else {
+                    0
+                };
+                let saved = SaveDC(dc);
+                IntersectClipRect(dc, label_left, y, label_end, y + rh);
+                paint_text(
+                    l,
+                    rect(label_left - offset, y, label_left - offset + sz.cx + s(8), y + rh),
+                    fg,
+                    f_row,
+                    DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
+                );
+                RestoreDC(dc, saved);
+            } else {
+                text(l, rect(label_left, y, label_end, y + rh), fg, f_row, DT_LEFT);
+            }
+        }
+        if hint_h > 0 {
+            paint_text(hint, rect(sh + pad, div_y + s(4), sh + cw - pad, div_y + hint_h - s(4)), TEXT_MID, f_foot, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS);
+        }
+        let close = key_name(KEY_OPEN.load(Ordering::Relaxed));
+        let keys = match foot_keys {
+            3 => format!("{}   Esc {}   Bksp {}", tr("Press any key"), tr("Cancel"), tr("Clear")),
+            2 => format!("\u{2191}\u{2193} {}   \u{2190}\u{2192} {}   Bksp {}   Tab {}   {close} {}", tr("Move"), tr("Change"), tr("Back"), tr("Search"), tr("Close")),
+            1 => format!("\u{2191}\u{2193} {}   \u{2192} {}   \u{2190} {}   Tab {}   {close} {}", tr("Move"), tr("Select"), tr("Back"), tr("Search"), tr("Close")),
+            _ => format!("{}   \u{2191}\u{2193} {}   Enter {}   Esc {}", tr("Type to search"), tr("Move"), tr("Run"), tr("Cancel")),
+        };
+        let back_r = rect(sh + s(10), div_y + hint_h + s(4), sh + s(62), card_y + card_h - s(4));
+        paint_rrect(px, &mut a_map, w, hh, back_r, s(6) as f32, SURFACE, 0.98);
+        text(&tr("Back"), back_r, TEXT_MID, f_foot, DT_CENTER);
+        spots.push(Spot { l: back_r.left, t: back_r.top, r: back_r.right, b: back_r.bottom, at: 0, search: false, back: true });
+        *SPOTS.lock().unwrap_or_else(|p| p.into_inner()) = spots;
+        if let Some((cx, cy)) = *POINTER.lock().unwrap_or_else(|p| p.into_inner()) {
+            paint_cursor(px, &mut a_map, w, hh, cx, cy);
+        }
+        let ver = concat!("v", env!("CARGO_PKG_VERSION"));
+        let ver_w = {
+            let wt = wide(ver);
+            let mut sz = SIZE { cx: 0, cy: 0 };
+            SelectObject(dc, f_ver);
+            GetTextExtentPoint32W(dc, wt.as_ptr(), (wt.len() - 1) as i32, &mut sz);
+            sz.cx + s(14)
+        };
+        text(&keys, rect(back_r.right + s(4), div_y + hint_h, sh + cw - ver_w, card_y + card_h - s(2)), TEXT_DIM, f_foot, DT_CENTER);
+        text(ver, rect(sh + cw - ver_w, card_y + card_h - s(16), sh + cw - s(8), card_y + card_h - s(1)), TEXT_DIM, f_ver, DT_RIGHT);
+        if let Some(t) = &toast {
+            let ty = panel_h + gap;
+            text(t, rect(sh + s(22), ty, sh + cw - s(14), ty + toast_h), TEXT_HI, f_row, DT_LEFT);
+        }
+        GdiFlush();
+        SelectObject(dc, old_font);
+        for f in [f_brand, f_bar, f_row, f_small, f_foot, f_ver, f_arrow] {
+            DeleteObject(f);
+        }
+
+        for (p, &a) in px.iter_mut().zip(&a_map) {
+            let m = |sh: u32| (((*p >> sh) & 0xff) * a as u32 / 255) << sh;
+            *p = ((a as u32) << 24) | m(16) | m(8) | m(0);
+        }
+
+        let out = px.to_vec();
+        SelectObject(dc, old_bmp);
+        DeleteObject(bmp);
+        DeleteDC(dc);
+        ReleaseDC(std::ptr::null_mut(), screen);
+        Some((w, hh, out))
+    }
+}
+
+const SLIDER_VALUE: i32 = 112;
+const SLIDER_BAR: i32 = 68;
+
+fn render_prompt(client_h: i32, text: &str, keys: bool) -> Option<(i32, i32, Vec<u32>)> {
+    unsafe {
+        let k = (client_h as f32 / 1080.0).clamp(0.7, 2.5);
+        let s = |v: i32| (v as f32 * k).round() as i32;
+        let sh = s(10);
+        let cw = s(if keys { 470 } else { 380 });
+        let ch = s(48);
+        let (w, h) = (cw + sh * 2, ch + sh * 2);
+        let screen = GetDC(std::ptr::null_mut());
+        let dc = CreateCompatibleDC(screen);
+        if dc.is_null() {
+            ReleaseDC(std::ptr::null_mut(), screen);
+            return None;
+        }
+        let mut bi: BITMAPINFO = std::mem::zeroed();
+        bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+        bi.bmiHeader.biWidth = w;
+        bi.bmiHeader.biHeight = -h;
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        let mut bits = std::ptr::null_mut();
+        let bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
+        if bmp.is_null() || bits.is_null() {
+            DeleteDC(dc);
+            ReleaseDC(std::ptr::null_mut(), screen);
+            return None;
+        }
+        let old = SelectObject(dc, bmp);
+        let px = std::slice::from_raw_parts_mut(bits as *mut u32, (w * h) as usize);
+        px.fill(0);
+        let mut a_map = vec![0u8; (w * h) as usize];
+        paint_card(px, &mut a_map, w, h, RECT { left: sh, top: sh, right: sh + cw, bottom: sh + ch }, s(12) as f32, HEADER_BG, 0.94, BORDER, 0.85, sh as f32 * 0.8);
+        paint_rrect(px, &mut a_map, w, h, RECT { left: sh + s(10), top: sh + s(11), right: sh + s(13), bottom: sh + ch - s(11) }, 1.5, MINT, 1.0);
+        let badges = [
+            (RECT { left: sh + cw - s(206), top: sh + s(12), right: sh + cw - s(170), bottom: sh + ch - s(12) }, key_name(KEY_ACT.load(Ordering::Relaxed)), tr("do it")),
+            (RECT { left: sh + cw - s(104), top: sh + s(12), right: sh + cw - s(68), bottom: sh + ch - s(12) }, key_name(KEY_OPEN.load(Ordering::Relaxed)), tr("menu")),
+        ];
+        if keys {
+            for (b, ..) in &badges {
+                paint_rrect(px, &mut a_map, w, h, *b, s(7) as f32, SURFACE, 1.0);
+            }
+        }
+        let bgr = |c: u32| ((c & 0xff) << 16) | (c & 0xff00) | ((c >> 16) & 0xff);
+        SetBkMode(dc, TRANSPARENT as i32);
+        let font = |size: i32, weight: i32| CreateFontW(-s(size), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET as u32, 0, 0, CLEARTYPE_QUALITY as u32, 0, wide(crate::lang::font("Segoe UI")).as_ptr());
+        let (fk, ft, fs) = (font(14, 800), font(17, 600), font(13, 600));
+        let old_font = SelectObject(dc, fk);
+        let draw_text = |t: &str, mut r: RECT, col: u32, f: HFONT, fmt: u32| {
+            let t = wide(t);
+            SelectObject(dc, f);
+            SetTextColor(dc, bgr(col));
+            DrawTextW(dc, t.as_ptr(), (t.len() - 1) as i32, &mut r, fmt | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+        };
+        if keys {
+            for (b, key, what) in &badges {
+                draw_text(key, *b, MINT, fk, DT_CENTER);
+                draw_text(what, RECT { left: b.right + s(6), top: sh, right: b.right + s(64), bottom: sh + ch }, TEXT_MID, fs, DT_LEFT);
+            }
+        }
+        draw_text(text, RECT { left: sh + s(22), top: sh, right: sh + if keys { cw - s(214) } else { cw - s(14) }, bottom: sh + ch }, TEXT_HI, ft, DT_LEFT);
+        GdiFlush();
+        SelectObject(dc, old_font);
+        DeleteObject(fk);
+        DeleteObject(ft);
+        DeleteObject(fs);
+        for (p, &a) in px.iter_mut().zip(&a_map) {
+            let m = |sh: u32| (((*p >> sh) & 0xff) * a as u32 / 255) << sh;
+            *p = ((a as u32) << 24) | m(16) | m(8) | m(0);
+        }
+        let out = px.to_vec();
+        SelectObject(dc, old);
+        DeleteObject(bmp);
+        DeleteDC(dc);
+        ReleaseDC(std::ptr::null_mut(), screen);
+        Some((w, h, out))
+    }
+}
+
+fn dial_colour(f: f32) -> u32 {
+    let stops = [(0.0, MINT), (0.55, 0x4cc9f0), (0.8, 0xf5b041), (1.0, CORAL)];
+    let k = stops.windows(2).position(|w| f <= w[1].0).unwrap_or(2);
+    let ((f0, a), (f1, b)) = (stops[k], stops[k + 1]);
+    let t = ((f - f0) / (f1 - f0)).clamp(0.0, 1.0);
+    let ch = |sh: u32| (((a >> sh) & 0xff) as f32 + (((b >> sh) & 0xff) as f32 - ((a >> sh) & 0xff) as f32) * t) as u32 & 0xff;
+    ch(16) << 16 | ch(8) << 8 | ch(0)
+}
+
+fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u32>)> {
+    static NEEDLE: Mutex<f32> = Mutex::new(0.0);
+    let top = if top.is_finite() { top.clamp(40.0, 1000.0) } else { 200.0 };
+    let speed = if speed.is_finite() { speed.max(0.0) } else { 0.0 };
+    let shown = {
+        let mut n = NEEDLE.lock().unwrap_or_else(|p| p.into_inner());
+        *n += (speed.clamp(0.0, top) - *n) * 0.3;
+        *n
+    };
+    let k = (client_h as f32 / 1080.0).clamp(0.7, 2.5);
+    let s = |v: f32| v * k;
+    let w = s(230.0).round() as i32;
+    let (cx, cy, r0) = (w as f32 / 2.0, w as f32 / 2.0, w as f32 / 2.0 - 1.0);
+    let step = if top <= 260.0 { 20.0 } else { 40.0 };
+    let ang = |f: f32| (225.0 - 270.0 * f).to_radians();
+    let at = |f: f32, r: f32| (cx + r * ang(f).cos(), cy - r * ang(f).sin());
+    let mut cover = vec![0u32; (w * w) as usize];
+    unsafe {
+        let screen = GetDC(std::ptr::null_mut());
+        let dc = CreateCompatibleDC(screen);
+        if dc.is_null() {
+            ReleaseDC(std::ptr::null_mut(), screen);
+            return None;
+        }
+        let mut bi: BITMAPINFO = std::mem::zeroed();
+        bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+        bi.bmiHeader.biWidth = w;
+        bi.bmiHeader.biHeight = -w;
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        let mut bits = std::ptr::null_mut();
+        let bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
+        if bmp.is_null() || bits.is_null() {
+            DeleteDC(dc);
+            ReleaseDC(std::ptr::null_mut(), screen);
+            return None;
+        }
+        let old = SelectObject(dc, bmp);
+        SetBkMode(dc, TRANSPARENT as i32);
+        SetTextColor(dc, 0x00ff_ffff);
+        let font = |size: f32, weight: i32| CreateFontW(-(s(size).round() as i32), 0, 0, 0, weight, 0, 0, 0, 0, 0, 0, ANTIALIASED_QUALITY as u32, 0, wide("Segoe UI").as_ptr());
+        let (big, small) = (font(46.0, 800), font(13.0, 600));
+        let old_font = SelectObject(dc, big);
+        let put = |t: &str, x: f32, y: f32, f: HFONT| {
+            let t = wide(t);
+            SelectObject(dc, f);
+            let mut r = RECT { left: (x - s(60.0)) as i32, top: (y - s(30.0)) as i32, right: (x + s(60.0)) as i32, bottom: (y + s(30.0)) as i32 };
+            DrawTextW(dc, t.as_ptr(), (t.len() - 1) as i32, &mut r, DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+        };
+        let mut v = 0.0;
+        while v <= top + 0.1 {
+            let (x, y) = at(v / top, r0 * 0.62);
+            put(&format!("{v:.0}"), x, y, small);
+            v += step * if top >= 320.0 { 2.0 } else { 1.0 };
+        }
+        put(&format!("{speed:.0}"), cx, cy + r0 * 0.30, big);
+        put("km/h", cx, cy + r0 * 0.56, small);
+        put(&format!("{:.0} mph", speed / 1.609), cx, cy + r0 * 0.74, small);
+        GdiFlush();
+        let n = cover.len();
+        cover.copy_from_slice(std::slice::from_raw_parts(bits as *const u32, n));
+        SelectObject(dc, old_font);
+        SelectObject(dc, old);
+        DeleteObject(big);
+        DeleteObject(small);
+        DeleteObject(bmp);
+        DeleteDC(dc);
+        ReleaseDC(std::ptr::null_mut(), screen);
+    }
+    let needle = shown / top;
+    let (nx, ny) = at(needle, r0 * 0.80);
+    let mut px = vec![0u32; (w * w) as usize];
+    for y in 0..w {
+        for x in 0..w {
+            let (dx, dy) = (x as f32 + 0.5 - cx, cy - (y as f32 + 0.5));
+            let r = dx.hypot(dy);
+            if r > r0 + 1.0 {
+                continue;
+            }
+            let mut u = 225.0 - dy.atan2(dx).to_degrees();
+            if u < 0.0 {
+                u += 360.0;
+            }
+            let f = u / 270.0;
+            let on_dial = f <= 1.0;
+            let edge = (r0 - r + 0.5).clamp(0.0, 1.0);
+            let (mut c, mut a) = (CARD_BG, 0.88 * edge);
+            let mut over = |col: u32, cov: f32| {
+                if cov > 0.0 {
+                    let mix = |sh: u32| ((((c >> sh) & 0xff) as f32 * (1.0 - cov) + ((col >> sh) & 0xff) as f32 * cov) as u32) << sh;
+                    c = mix(16) | mix(8) | mix(0);
+                    a = a + (1.0 - a) * cov;
+                }
+            };
+            let band = |lo: f32, hi: f32| ((r - lo + 0.5).min(hi - r + 0.5)).clamp(0.0, 1.0);
+            over(if on_dial { dial_colour(f) } else { BORDER }, band(r0 - s(4.0), r0 - s(1.5)) * edge);
+            if on_dial {
+                over(if f <= needle { dial_colour(f) } else { SURFACE }, band(r0 * 0.83, r0 * 0.88));
+                let along = |stp: f32| {
+                    let t = f * top / stp;
+                    (t - t.round()).abs() * stp / top * 270f32.to_radians() * r
+                };
+                let tick = |stp: f32, inner: f32, half: f32| (half + 0.5 - along(stp)).clamp(0.0, 1.0) * band(r0 * inner, r0 * 0.88);
+                over(0xf4f0f0, tick(step, 0.74, s(1.4)));
+                over(TEXT_MID, tick(step / 2.0, 0.79, s(0.8)));
+            }
+            let tc = (cover[(y * w + x) as usize] >> 8 & 0xff) as f32 / 255.0;
+            over(if dx.abs() < r0 * 0.38 && dy < -r0 * 0.05 { TEXT_HI } else { TEXT_MID }, tc);
+            let (vx, vy) = (nx - cx, -(ny - cy));
+            let len2 = (vx * vx + vy * vy).max(1.0);
+            let t = ((dx * vx + dy * vy) / len2).clamp(-0.12, 1.0);
+            let d = (dx - vx * t).hypot(dy - vy * t);
+            over(CORAL, (s(2.2) + 0.5 - d).clamp(0.0, 1.0));
+            over(MINT, (s(7.0) + 0.5 - r).clamp(0.0, 1.0));
+            let a8 = (a.clamp(0.0, 1.0) * 255.0) as u32;
+            let pm = |sh: u32| (((c >> sh) & 0xff) * a8 / 255) << sh;
+            px[(y * w + x) as usize] = a8 << 24 | pm(16) | pm(8) | pm(0);
+        }
+    }
+    Some((w, w, px))
+}
+
+fn render_welcome(client_w: i32, client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
+    unsafe {
+        // Floor scale a bit higher so 720p stays readable; cap for 4K.
+        let k = (client_h as f32 / 1080.0).clamp(0.85, 2.2);
+        let s = |v: i32| (v as f32 * k).round() as i32;
+        let sh = s(14);
+        let cw = ((client_w as f32 * 0.46).round() as i32).clamp(s(480), s(720));
+        let pad = s(28);
+        let title_h = s(44);
+        let row_h = s(34);
+        let foot_h = s(40);
+        let gap = s(10);
+        let lines: [(String, String); 7] = [
+            (key_name(KEY_OPEN.load(Ordering::Relaxed)), tr("Open / close the menu").into()),
+            (key_name(KEY_ACT.load(Ordering::Relaxed)), tr("Do what a prompt offers").into()),
+            (key_name(crate::hotkey::KEY_FP.load(Ordering::Relaxed)), tr("First person").into()),
+            (tr("Controller").into(), tr("R1 + D-pad left opens the menu").into()),
+            (tr("Alt + Mouse").into(), tr("Hold Alt in the menu to move and click").into()),
+            (tr("Tab").into(), tr("Search every section").into()),
+            (tr("Arrows").into(), tr("Move · Enter runs · Backspace goes back").into()),
+        ];
+        let body = title_h + gap + row_h * lines.len() as i32 + gap + foot_h;
+        let ch = pad * 2 + body;
+        let (w, h) = (cw + sh * 2, ch + sh * 2);
+        let screen = GetDC(std::ptr::null_mut());
+        let dc = CreateCompatibleDC(screen);
+        if dc.is_null() {
+            ReleaseDC(std::ptr::null_mut(), screen);
+            return None;
+        }
+        let mut bi: BITMAPINFO = std::mem::zeroed();
+        bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+        bi.bmiHeader.biWidth = w;
+        bi.bmiHeader.biHeight = -h;
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        let mut bits = std::ptr::null_mut();
+        let bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
+        if bmp.is_null() || bits.is_null() {
+            DeleteDC(dc);
+            ReleaseDC(std::ptr::null_mut(), screen);
+            return None;
+        }
+        let old = SelectObject(dc, bmp);
+        let px = std::slice::from_raw_parts_mut(bits as *mut u32, (w * h) as usize);
+        px.fill(0);
+        let mut a_map = vec![0u8; (w * h) as usize];
+        let card = RECT { left: sh, top: sh, right: sh + cw, bottom: sh + ch };
+        paint_card(px, &mut a_map, w, h, card, s(16) as f32, CARD_BG, 0.94, BORDER, 0.88, sh as f32 * 0.9);
+        paint_rrect(
+            px,
+            &mut a_map,
+            w,
+            h,
+            RECT { left: sh + s(14), top: sh + pad, right: sh + s(18), bottom: sh + pad + title_h - s(8) },
+            2.0,
+            MINT,
+            1.0,
+        );
+        let bgr = |c: u32| ((c & 0xff) << 16) | (c & 0xff00) | ((c >> 16) & 0xff);
+        SetBkMode(dc, TRANSPARENT as i32);
+        let font = |size: i32, weight: i32| {
+            CreateFontW(-s(size), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET as u32, 0, 0, CLEARTYPE_QUALITY as u32, 0, wide(crate::lang::font("Segoe UI")).as_ptr())
+        };
+        let (f_title, f_key, f_body, f_foot) = (font(22, 700), font(16, 700), font(16, 550), font(15, 600));
+        let old_font = SelectObject(dc, f_title);
+        let draw_text = |t: &str, mut r: RECT, col: u32, f: HFONT, fmt: u32| {
+            let t = wide(t);
+            SelectObject(dc, f);
+            SetTextColor(dc, bgr(col));
+            DrawTextW(dc, t.as_ptr(), (t.len() - 1) as i32, &mut r, fmt | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+        };
+        let left = sh + pad;
+        let right = sh + cw - pad;
+        let mut y = sh + pad;
+        draw_text(tr("First-Time Help"), RECT { left: left + s(14), top: y, right, bottom: y + title_h }, TEXT_HI, f_title, DT_LEFT);
+        y += title_h + gap;
+        let key_w = s(150);
+        for (key, tip) in &lines {
+            let key_label = if key.is_empty() || key == "Off" { "—" } else { key.as_str() };
+            draw_text(key_label, RECT { left, top: y, right: left + key_w, bottom: y + row_h }, MINT, f_key, DT_LEFT);
+            draw_text(tip, RECT { left: left + key_w + s(12), top: y, right, bottom: y + row_h }, TEXT_HI, f_body, DT_LEFT);
+            y += row_h;
+        }
+        y += gap;
+        draw_text(tr("Press Enter to close"), RECT { left, top: y, right, bottom: y + foot_h }, TEXT_MID, f_foot, DT_CENTER);
+        GdiFlush();
+        SelectObject(dc, old_font);
+        DeleteObject(f_title);
+        DeleteObject(f_key);
+        DeleteObject(f_body);
+        DeleteObject(f_foot);
+        for (p, &a) in px.iter_mut().zip(&a_map) {
+            let m = |sh: u32| (((*p >> sh) & 0xff) * a as u32 / 255) << sh;
+            *p = ((a as u32) << 24) | m(16) | m(8) | m(0);
+        }
+        let out = px.to_vec();
+        SelectObject(dc, old);
+        DeleteObject(bmp);
+        DeleteDC(dc);
+        ReleaseDC(std::ptr::null_mut(), screen);
+        Some((w, h, out))
+    }
+}
+
+unsafe fn draw(h: HWND, origin: POINT, client_w: i32, client_h: i32) {
+    unsafe {
+        let open = MENU.lock().unwrap_or_else(|p| p.into_inner()).open;
+        let welcome = welcome_open();
+        // Clean Recording blanks trainer chrome while the menu is closed. Opening
+        // the menu (F11) still works so you can turn Clean Recording off.
+        // First-Time Help and the loading toast still show (onboarding / ready signal).
+        if crate::director::clean_on() && !open && !welcome && !loading_active() {
+            let screen = GetDC(std::ptr::null_mut());
+            let size = SIZE { cx: 1, cy: 1 };
+            let dst = POINT { x: origin.x, y: origin.y };
+            let src = POINT { x: 0, y: 0 };
+            let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 0, AlphaFormat: AC_SRC_ALPHA as u8 };
+            UpdateLayeredWindow(h, screen, &dst, &size, std::ptr::null_mut(), &src, 0, &blend, ULW_ALPHA);
+            ReleaseDC(std::ptr::null_mut(), screen);
+            return;
+        }
+        let banner = if open || welcome { None } else { closed_banner() };
+        let loading = !welcome && !open && loading_active();
+        let gauge = (!open && !welcome && banner.is_none()).then(crate::toggles::gauge).flatten();
+        let frame = if welcome {
+            render_welcome(client_w, client_h)
+        } else if open {
+            render(client_h)
+        } else if let Some((t, keys)) = banner {
+            render_prompt(client_h, &t, keys)
+        } else {
+            gauge.and_then(|(v, top)| render_gauge(client_h, v, top))
+        };
+        let Some((w, hh, pixels)) = frame else { return };
+        let screen = GetDC(std::ptr::null_mut());
+        let Some((dc, bits)) = dib_for(screen, w, hh) else {
+            ReleaseDC(std::ptr::null_mut(), screen);
+            return;
+        };
+        std::ptr::copy_nonoverlapping(pixels.as_ptr(), bits, pixels.len());
+        let m = (client_h as f32 / 1080.0 * 28.0) as i32;
+        let dst = if welcome {
+            POINT { x: origin.x + (client_w - w) / 2, y: origin.y + (client_h - hh) / 2 }
+        } else {
+            let c = CORNER.load(Ordering::Relaxed) % 4;
+            // Loading toast always bottom-left (like prompts); gauge stays bottom-right.
+            let c = if loading { 2 } else if gauge.is_some() { 3 } else { c };
+            POINT {
+                x: if c & 1 == 1 { origin.x + client_w - w - m } else { origin.x + m },
+                y: if c & 2 == 2 { origin.y + client_h - hh - m } else { origin.y + m },
+            }
+        };
+        let size = SIZE { cx: w, cy: hh };
+        let src = POINT { x: 0, y: 0 };
+        let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
+        UpdateLayeredWindow(h, screen, &dst, &size, dc, &src, 0, &blend, ULW_ALPHA);
+        ReleaseDC(std::ptr::null_mut(), screen);
+    }
+}
+
+/// The card's back buffer, kept between frames while its size does not
+/// change: one DIB section instead of one per frame.
+struct Dib {
+    dc: HDC,
+    bmp: HGDIOBJ,
+    old: HGDIOBJ,
+    bits: *mut std::ffi::c_void,
+    w: i32,
+    h: i32,
+}
+thread_local! {
+    static DIB: std::cell::RefCell<Option<Dib>> = const { std::cell::RefCell::new(None) };
+}
+
+unsafe fn dib_for(screen: HDC, w: i32, h: i32) -> Option<(HDC, *mut u32)> {
+    unsafe {
+        if w <= 0 || h <= 0 {
+            return None;
+        }
+        if let Some((dc, bits)) = DIB.with(|d| d.borrow().as_ref().filter(|d| d.w == w && d.h == h).map(|d| (d.dc, d.bits as *mut u32))) {
+            return Some((dc, bits));
+        }
+        dib_release();
+        let dc = CreateCompatibleDC(screen);
+        if dc.is_null() {
+            return None;
+        }
+        let mut bi: BITMAPINFO = std::mem::zeroed();
+        bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+        bi.bmiHeader.biWidth = w;
+        bi.bmiHeader.biHeight = -h;
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        let mut bits = std::ptr::null_mut();
+        let bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
+        if bmp.is_null() || bits.is_null() {
+            DeleteDC(dc);
+            return None;
+        }
+        let old = SelectObject(dc, bmp);
+        DIB.with(|d| *d.borrow_mut() = Some(Dib { dc, bmp, old, bits, w, h }));
+        Some((dc, bits as *mut u32))
+    }
+}
+
+fn dib_release() {
+    DIB.with(|d| {
+        if let Some(old) = d.borrow_mut().take() {
+            unsafe {
+                SelectObject(old.dc, old.old);
+                DeleteObject(old.bmp);
+                DeleteDC(old.dc);
+            }
+        }
+    });
+}
+
+pub fn snapshot(name: &str, client_h: i32) -> String {
+    let Some((w, h, px)) = render(client_h) else { return "render failed".into() };
+    let mut rgb = Vec::with_capacity(px.len() * 3);
+    for p in px {
+        let a = p >> 24;
+        let c = |sh: u32| (((p >> sh) & 0xff) + 0x50 * (255 - a) / 255) as u8;
+        rgb.extend([c(16), c(8), c(0)]);
+    }
+    let Some(out) = crate::log::beside(&format!("{name}.png")) else { return "no log folder".into() };
+    crate::shot::save(&out, w as usize, h as usize, &rgb);
+    out.display().to_string()
+}
+
+pub fn search_remote(text: &str) -> String {
+    let mut m = MENU.lock().unwrap();
+    remote_results(&mut m, text)
+}
+
+fn remote_results(m: &mut Menu, text: &str) -> String {
+    if m.sel.is_empty() {
+        m.sel = vec![0];
+    }
+    if m.open {
+        start_search(m);
+    } else {
+        m.index = build_index(m);
+    }
+    set_search(m, text.to_string());
+    let s = m.search.as_ref().unwrap();
+    let out: Vec<String> = s
+        .hits
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &h)| {
+            let label = if let Some(k) = s.cat {
+                m.cats[k as usize].get(h)?.name.clone()
+            } else {
+                let f = m.index.get(h)?;
+                format!("{}  \u{00b7} {}", row_label(m, &f.row), section_name(f.section))
+            };
+            Some(format!("{}{label}", if i == s.sel { "> " } else { "" }))
+        })
+        .collect();
+    if !m.open {
+        m.search = None;
+    }
+    if out.is_empty() { tr("Nothing matches. Try wanted, car, teleport").into() } else { out.join(" | ") }
+}
+
+pub fn pad_back() {
+    let mut m = MENU.lock().unwrap_or_else(|p| p.into_inner());
+    if !m.open {
+        return;
+    }
+    if m.capturing.is_some() || m.search.is_some() || m.renaming.is_some() {
+        drop(m);
+        remote("esc");
+        return;
+    }
+    let root = m.sel.len() <= 1 && m.at.is_none() && m.var.is_none() && m.var_group.is_none() && m.cars.is_none() && !m.slots && !m.saved && m.pick.is_none() && !m.in_recent;
+    if root {
+        m.open = false;
+        OPEN.store(false, Ordering::Relaxed);
+        end_search(&mut m);
+    } else {
+        drop(m);
+        remote("back");
+    }
+}
+
+pub fn remote(what: &str) -> String {
+    let key = match what {
+        "open" | "close" => {
+            let mut m = MENU.lock().unwrap_or_else(|p| p.into_inner());
+            m.open = what == "open";
+            OPEN.store(m.open, Ordering::Relaxed);
+            end_search(&mut m);
+            if m.open && !m.loaded {
+                let kept = m.vehicles_scanned.then(|| std::mem::take(&mut m.cats[Kind::Vehicle as usize]));
+                drop(m);
+                let mut cats = load_catalogs();
+                let (vehicles, from_scan) = vehicle_catalog(kept);
+                cats[Kind::Vehicle as usize] = vehicles;
+                let mut m = MENU.lock().unwrap_or_else(|p| p.into_inner());
+                if m.vehicles_scanned && !m.cats[Kind::Vehicle as usize].is_empty() {
+                    cats[Kind::Vehicle as usize] = std::mem::take(&mut m.cats[Kind::Vehicle as usize]);
+                }
+                m.vehicles_scanned |= from_scan;
+                m.cats = cats;
+                m.loaded = true;
+                if m.rows.is_empty() {
+                    m.sel = vec![0];
+                }
+                rebuild(&mut m);
+                return what.into();
+            }
+            if m.rows.is_empty() {
+                m.sel = vec![0];
+                rebuild(&mut m);
+            }
+            return what.into();
+        }
+        "prompt" => {
+            *PROMPT.lock().unwrap() = Some(("Car on its side", Some(1), 36, std::time::Instant::now()));
+            return "prompt shown".into();
+        }
+        "rows" => {
+            let m = MENU.lock().unwrap();
+            let sel = *m.sel.last().unwrap_or(&0);
+            return m.rows.iter().enumerate().map(|(i, r)| format!("{}{}", if i == sel { "> " } else { "" }, row_label(&m, r))).collect::<Vec<_>>().join(" | ");
+        }
+        "up" => Key::Move(1),
+        "down" => Key::Move(2),
+        "back" => Key::Move(6),
+        "left" => Key::Move(3),
+        "right" => Key::Move(4),
+        "enter" => Key::Move(4),
+        "run" => Key::Move(5),
+        "tab" => Key::Tab,
+        "esc" => Key::Esc,
+        "bksp" => Key::Bksp,
+        "pgup" => Key::Jump(-10),
+        "pgdn" => Key::Jump(10),
+        "home" => Key::Jump(i32::MIN),
+        "end" => Key::Jump(i32::MAX),
+        _ => return "menu open|close|up|down|left|right|back|enter|run|tab|esc|bksp|pgup|pgdn|home|end|rows|prompt|search <text>|shot [name] [height]".into(),
+    };
+    KEYS.lock().unwrap().push_back(key);
+    what.into()
+}
+
+fn aim_cursor(h: HWND, on: bool) {
+    unsafe {
+        let cur = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
+        let passes = cur & WS_EX_TRANSPARENT != 0;
+        if on == passes {
+            let next = if on { cur & !WS_EX_TRANSPARENT } else { cur | WS_EX_TRANSPARENT };
+            SetWindowLongPtrW(h, GWL_EXSTYLE, next as isize);
+            SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        }
+        static SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if on {
+            while ShowCursor(1) < 0 {}
+            SetCursor(LoadCursorW(std::ptr::null_mut(), IDC_ARROW));
+            SHOWN.store(true, Ordering::Relaxed);
+        } else if SHOWN.swap(false, Ordering::Relaxed) {
+            *POINTER.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            while ShowCursor(0) >= 0 {}
+        }
+    }
+}
+
+unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    crate::guard("menu window", || unsafe { wndproc_inner(h, msg, wp, lp) })
+}
+
+unsafe fn wndproc_inner(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    unsafe {
+        match msg {
+            WM_MOUSEMOVE => {
+                let p = (lp as i16 as i32, (lp >> 16) as i16 as i32);
+                *POINTER.lock().unwrap_or_else(|e| e.into_inner()) = Some(p);
+                0
+            }
+            WM_LBUTTONDOWN => {
+                let p = (lp as i16 as i32, (lp >> 16) as i16 as i32);
+                *POINTER.lock().unwrap_or_else(|e| e.into_inner()) = Some(p);
+                *CLICK.lock().unwrap_or_else(|e| e.into_inner()) = Some(p);
+                0
+            }
+            WM_SETCURSOR => {
+                SetCursor(LoadCursorW(std::ptr::null_mut(), IDC_ARROW));
+                1
+            }
+            WM_TIMER => {
+                if STOP_UI.load(Ordering::SeqCst) {
+                    DestroyWindow(h);
+                    return 0;
+                }
+                let menu_open = MENU.lock().unwrap_or_else(|p| p.into_inner()).open && crate::game_focused();
+                let welcome = welcome_open() && crate::game_focused();
+                let alt = (GetAsyncKeyState(0x12) as u16) & 0x8000 != 0;
+                aim_cursor(h, menu_open && alt && alt_mouse_on());
+                // The card redraws at 60 fps; the closed overlays (a prompt,
+                // the speed gauge) keep the quiet 50 ms tick.
+                let fast = menu_open || welcome;
+                if fast != FAST_UI.load(Ordering::Relaxed) {
+                    FAST_UI.store(fast, Ordering::Relaxed);
+                    SetTimer(h, 1, if fast { 16 } else { 50 }, None);
+                }
+                let open = (menu_open || welcome || closed_banner().is_some() || crate::toggles::gauge().is_some()) && crate::game_focused();
+                if open && let Some(gw) = crate::shot::game_window() {
+                    let mut r: RECT = std::mem::zeroed();
+                    GetClientRect(gw, &mut r);
+                    if IsIconic(gw) == 0 && r.right > 0 && r.bottom > 0 {
+                        let mut o = POINT { x: 0, y: 0 };
+                        ClientToScreen(gw, &mut o);
+                        SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
+                        draw(h, o, r.right, r.bottom);
+                        ShowWindow(h, SW_SHOWNOACTIVATE);
+                    } else {
+                        ShowWindow(h, SW_HIDE);
+                    }
+                } else {
+                    ShowWindow(h, SW_HIDE);
+                }
+                0
+            }
+            WM_CLOSE => {
+                DestroyWindow(h);
+                0
+            }
+            WM_DESTROY => {
+                KillTimer(h, 1);
+                dib_release();
+                PostQuitMessage(0);
+                0
+            }
+            _ => DefWindowProcW(h, msg, wp, lp),
+        }
+    }
+}
+
+pub fn install() {
+    STOP_UI.store(false, Ordering::SeqCst);
+    UI_DONE.store(false, Ordering::SeqCst);
+    HWND_.store(0, Ordering::SeqCst);
+    HOOK_TID.store(0, Ordering::SeqCst);
+    SESSION_READY.store(false, Ordering::Relaxed);
+    WORLD_LOADING.store(false, Ordering::Relaxed);
+    WELCOME.store(false, Ordering::Relaxed);
+    *FORCE_LOADING_UNTIL.lock().unwrap_or_else(|p| p.into_inner()) = None;
+
+    let ht = std::thread::spawn(|| {
+        crate::guard("menu keyboard hook", || unsafe {
+            let mut msg: MSG = std::mem::zeroed();
+            PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_NOREMOVE);
+            let inst = GetModuleHandleW(std::ptr::null());
+            let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), inst, 0);
+            if hook.is_null() {
+                log!("menu: keyboard hook not set: menu keys also reach the game");
+                HOOK_TID.store(u32::MAX, Ordering::SeqCst);
+                return;
+            }
+            HOOK_TID.store(windows_sys::Win32::System::Threading::GetCurrentThreadId(), Ordering::SeqCst);
+            while !STOP_UI.load(Ordering::SeqCst) && GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+                DispatchMessageW(&msg);
+            }
+            UnhookWindowsHookEx(hook);
+            HOOK_TID.store(u32::MAX, Ordering::SeqCst);
+        });
+    });
+    *HOOK_THREAD.lock().unwrap_or_else(|p| p.into_inner()) = Some(ht);
+
+    let t = std::thread::spawn(|| {
+        crate::guard("menu overlay", || unsafe {
+            let inst = GetModuleHandleW(std::ptr::null());
+            let class = wide(CLASS);
+            let wc = WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: inst, lpszClassName: class.as_ptr(), ..std::mem::zeroed() };
+            RegisterClassW(&wc);
+            let ex = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
+            let h = CreateWindowExW(ex, class.as_ptr(), class.as_ptr(), WS_POPUP, 0, 0, 640, 480, std::ptr::null_mut(), std::ptr::null_mut(), inst, std::ptr::null());
+            if h.is_null() {
+                UnregisterClassW(class.as_ptr(), inst);
+                UI_DONE.store(true, Ordering::SeqCst);
+                return log!("menu: overlay window not created");
+            }
+            SetTimer(h, 1, 50, None);
+            HWND_.store(h as usize, Ordering::SeqCst);
+            hide_overlay(h, streamer_on());
+            if STOP_UI.load(Ordering::SeqCst) {
+                DestroyWindow(h);
+            } else {
+                let mut msg: MSG = std::mem::zeroed();
+                while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+                    DispatchMessageW(&msg);
+                }
+            }
+            HWND_.store(0, Ordering::SeqCst);
+            UI_DONE.store(true, Ordering::SeqCst);
+            OPEN.store(false, Ordering::Relaxed);
+            TYPING.store(false, Ordering::Relaxed);
+            UnregisterClassW(class.as_ptr(), inst);
+        });
+    });
+    *THREAD.lock().unwrap_or_else(|p| p.into_inner()) = Some(t);
+    log!("menu ready (F11 opens, Arrows/Numpad navigate, Tab searches)");
+}
+
+pub fn remove() {
+    STOP_UI.store(true, Ordering::SeqCst);
+    if let Some(t) = THREAD.lock().unwrap_or_else(|p| p.into_inner()).take() {
+        for _ in 0..200 {
+            if UI_DONE.load(Ordering::SeqCst) {
+                break;
+            }
+            let h = HWND_.load(Ordering::SeqCst);
+            if h != 0 {
+                if HWND_.compare_exchange(h, 0, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+                    unsafe { PostMessageW(h as HWND, WM_CLOSE, 0, 0) };
+                }
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let _ = t.join();
+    }
+    if let Some(ht) = HOOK_THREAD.lock().unwrap_or_else(|p| p.into_inner()).take() {
+        for _ in 0..200 {
+            let tid = HOOK_TID.load(Ordering::SeqCst);
+            if tid == u32::MAX {
+                break;
+            }
+            if tid != 0 {
+                unsafe { PostThreadMessageW(tid, WM_QUIT, 0, 0) };
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let _ = ht.join();
+    }
+    if let Some(vt) = VEH_SCAN_THREAD.lock().unwrap_or_else(|p| p.into_inner()).take() {
+        let _ = vt.join();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Render menu pages offscreen to PNGs (no game needed):
+    /// `MK_SHOT_DIR=docs/screenshots cargo test --release menu_pngs -- --ignored`
+    #[test]
+    #[ignore]
+    fn menu_pngs() {
+        let dir = std::path::PathBuf::from(std::env::var("MK_SHOT_DIR").unwrap_or(".".into()));
+        crate::lang::set_code(&std::env::var("MK_SHOT_LANG").unwrap_or_default());
+        let pages: &[(&str, Option<usize>, Row)] = &[
+            ("menu-root", None, Row::Section(0)),
+            ("menu-player", Some(0), Row::Action(26)),
+            ("menu-vehicles", Some(1), Row::Section(15)),
+            ("menu-police", Some(2), Row::Action(23)),
+            ("menu-teleport", Some(3), Row::Action(9)),
+            ("menu-weapons", Some(4), Row::Section(31)),
+            ("menu-money", Some(5), Row::Action(13)),
+            ("menu-world", Some(6), Row::Section(25)),
+            ("menu-people", Some(7), Row::Action(64)),
+            ("menu-character", Some(8), Row::Action(76)),
+            ("menu-settings", Some(9), Row::Section(26)),
+            ("menu-radio", Some(10), Row::Action(117)),
+            ("menu-protections", Some(11), Row::Action(TOGGLE + 19)),
+            ("menu-movement", Some(12), Row::Action(43)),
+            ("menu-garage", Some(15), Row::Action(71)),
+            ("menu-esp", Some(25), Row::Action(55)),
+            ("menu-hotkeys", Some(26), Row::Action(92)),
+            ("menu-atmosphere", Some(28), Row::Action(141)),
+            ("menu-library", Some(30), Row::Action(127)),
+        ];
+        let shot = |name: &str| {
+            let (w, h, px) = render(1080).unwrap();
+            let rgb: Vec<u8> = px.iter().flat_map(|p| {
+                let a = p >> 24;
+                let c = |sh: u32| (((p >> sh) & 0xff) + 0x50 * (255 - a) / 255) as u8;
+                [c(16), c(8), c(0)]
+            }).collect();
+            assert!(crate::shot::save(&dir.join(format!("{name}.png")), w as usize, h as usize, &rgb));
+        };
+        for &(name, section, ref row) in pages {
+            go_to(&mut MENU.lock().unwrap(), section, row.clone());
+            shot(name);
+        }
+        {
+            let mut m = MENU.lock().unwrap();
+            go_to(&mut m, Some(0), Row::Action(26));
+            start_search(&mut m);
+            set_search(&mut m, "heal".into());
+        }
+        shot("menu-search");
+    }
+
+    fn veh(name: &str, hash: u64) -> Entry {
+        Entry { name: name.into(), hash, size: 4.0, path: vec!["Supercars & Exotics".into(), name.into()] }
+    }
+
+    #[test]
+    fn catalog_search_returns_catalog_names_in_rank_order() {
+        let mut m = Menu { open: true, at: Some(Kind::Vehicle), ..Menu::default() };
+        let mut by_group = veh("Test A", 1);
+        by_group.path[0] = "Élite".into();
+        m.cats[Kind::Vehicle as usize] = vec![by_group, veh("Élite B", 2)];
+        assert_eq!(remote_results(&mut m, "élite"), "> Élite B | Test A");
+        assert!(m.index.is_empty());
+        end_search(&mut m);
+        m.at = None;
+        m.open = false;
+        assert!(remote_results(&mut m, "No Rain").contains("Rain"));
+        assert!(m.search.is_none());
+    }
+
+    #[test]
+    fn vehicle_catalog_uses_the_scan_not_a_file() {
+        let scanned = vec![veh("Plane aabbccdd", 0x9132)];
+        let (list, ready) = vehicle_catalog(Some(scanned));
+        assert!(ready);
+        assert_eq!(list[0].name, "Plane aabbccdd");
+        let (list, ready) = vehicle_catalog(None);
+        // With `shipped`, the DLL already holds a named catalog; without it, empty means scan first.
+        #[cfg(feature = "shipped")]
+        {
+            assert!(ready);
+            assert!(!list.is_empty());
+        }
+        #[cfg(not(feature = "shipped"))]
+        {
+            assert!(!ready);
+            assert!(list.is_empty());
+        }
+    }
+
+    #[test]
+    fn sections_nest_and_keep_every_row() {
+        let old = [26, 29, 51, 28, TOGGLE + 3, TOGGLE + 16, 164, TOGGLE + 33, TOGGLE + 29, TOGGLE + 35, TOGGLE + 36, TOGGLE + 23, 43, 83, 84, 76, 77, 78, TOGGLE + 38, TOGGLE + 39, 81, 82, 50, 65, 79, TOGGLE + 19, TOGGLE + 20, TOGGLE + 4, TOGGLE + 1, TOGGLE + 18, TOGGLE + 2, 49, 27, TOGGLE, TOGGLE + 10, TOGGLE + 37, TOGGLE + 24, 23, 24, 25, TOGGLE + 9, TOGGLE + 17, 52, TOGGLE + 26, 64, 45, 46, 44, 63, 47, 66, 48, 61, 57, 58, 59, 54, 2, 10, 3, 40, 67, 68, 69, 70, TOGGLE + 31, 4, 11, 71, 72, 22, 34, 20, 21, 32, 30, 36, 37, 38, TOGGLE + 21, TOGGLE + 11, TOGGLE + 12, TOGGLE + 7, TOGGLE + 13, 39, 19, 33, 14, 15, 18, 16, 17, 12, 55, 56, 41, TOGGLE + 22, 31, TOGGLE + 15, TOGGLE + 14, TOGGLE + 5, TOGGLE + 6, TOGGLE + 34, 75, 73, 74, 0, 1, 53, 62, TOGGLE + 28, TOGGLE + 27, 9, 5, 6, 7, 13, TOGGLE + 30, 35, 60];
+        let all: Vec<usize> = SECTIONS.iter().flat_map(|x| x.2.iter().copied()).collect();
+        assert!([85, 86, 87, 88, 89, 92, 93, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 111, 112, 113, 114, 115, 116, 183, 161, 162, 163, 164, TOGGLE + 40, TOGGLE + 41].iter().all(|i| all.contains(i)));
+        assert!(old.iter().all(|i| *i == TOGGLE + crate::toggles::NO_RAIN || all.contains(i)));
+        assert!(!all.contains(&(TOGGLE + crate::toggles::NO_RAIN)));
+        assert_eq!(all.iter().filter(|&&i| i == 141).count(), 1);
+        assert!((0..TOP).all(|k| parent(k).is_none()));
+        assert!((TOP..SECTIONS.len()).all(|k| all.iter().filter(|&&i| i == SUB + k).count() == 1 && chain(k)[0] < TOP));
+        assert_eq!(chain(16), [1, 16]);
+        assert_eq!(SECTIONS[16].0, "Tuning & Repair");
+        assert_eq!((SECTIONS[MONEY].0, SECTIONS[26].0, parent(26)), ("Money", "Hotkeys", Some(9)));
+        assert_eq!((SECTIONS[1].0, SECTIONS[2].0), ("Vehicles", "Police"));
+        assert_eq!((SECTIONS[9].0, SECTIONS[10].0, parent(10)), ("Settings", "Radio", None));
+        assert_eq!((SECTIONS[28].0, chain(28)), ("Atmosphere", vec![6, 28]));
+        assert_eq!((SECTIONS[29].0, chain(29)), ("Playback", vec![10, 29]));
+        assert_eq!((SECTIONS[30].0, chain(30)), ("Library", vec![10, 30]));
+        assert_eq!((SECTIONS[36].0, chain(36)), ("Stations", vec![10, 36]));
+        assert_eq!(OLD_SECTIONS.len(), 28);
+        assert_eq!(OLD_RADIO.len(), 3);
+        // 131 was Music Only (retired); reused for session-only Repeat.
+        assert!((117..=132).all(|i| all.contains(&i)));
+        assert!([181, 182].iter().all(|i| all.contains(i)));
+        assert!(all.contains(&150));
+        assert!((133..=137).all(|i| all.contains(&i)));
+        assert!((138..=144).all(|i| all.contains(&i)));
+        assert!((145..=149).all(|i| all.contains(&i)));
+        assert!((153..=160).all(|i| all.contains(&i)));
+        assert!((165..=178).all(|i| all.contains(&i)));
+        assert_eq!(chain(27), [8, 27]);
+        assert_eq!(SECTIONS[27].0, "Condition");
+        assert_eq!((SECTIONS[31].0, chain(31)), ("Loadouts", vec![4, 31]));
+        assert_eq!((SECTIONS[32].0, chain(32)), ("NPC Inspector", vec![7, 32]));
+        assert_eq!((SECTIONS[33].0, chain(33)), ("Scenarios", vec![7, 33]));
+        assert_eq!((SECTIONS[34].0, chain(34)), ("Locations", vec![3, 34]));
+        assert_eq!((SECTIONS[35].0, chain(35)), ("Clothes Catalog", vec![8, 20, 35]));
+        assert!([43, TOGGLE + 5, TOGGLE + 6, TOGGLE + 43, 41, 55, 56, 46, 66, 83, 84, 52, 31, 12, 64].iter().all(|i| all.contains(i) || *i == 42));
+        assert!([50, 65, 79].iter().all(|i| SECTIONS[8].2.contains(i)));
+        assert!([50, 65, 79].iter().all(|i| !SECTIONS[MONEY].2.contains(i)));
+        assert_eq!((step1(0, 4, true), step1(0, 4, false), step1(4, 4, true), step1(1, 4, false), step1(3, 4, false)), (1, 4, 1, 4, 2));
+        assert!(slider(29).is_none() && slider(31) == Some((None, 4)));
+    }
+
+    #[test]
+    fn keys_cycle_and_skip_the_other() {
+        use std::sync::atomic::AtomicU32;
+        let (a, b) = (AtomicU32::new(0x7a), AtomicU32::new(0x7b));
+        assert_eq!(super::next_key(&a, &b), 0x70);
+        assert_eq!(super::next_key(&b, &a), 0x71);
+        assert_eq!(super::key_name(0x7b), "F12");
+        let (opt, taken) = (AtomicU32::new(0x7b), AtomicU32::new(0x70));
+        assert_eq!(super::step_key(&opt, &[&opt, &taken], true, true), 0);
+        assert_eq!(super::step_key(&opt, &[&opt, &taken], true, true), 0x71);
+        assert_eq!(super::step_key(&opt, &[&opt, &taken], true, false), 0);
+    }
+
+    #[test]
+    fn search_matches_words_synonyms_and_sections() {
+        let rows = [("clear wanted level and heat", "police"), ("god mode", "player"), ("spawn a vehicle", "vehicles"), ("fix car", "car tuning"), ("to map waypoint", "teleport")];
+        let find = |q: &str| search_hits(rows.iter().copied(), q);
+        assert_eq!(find("WANTED"), [0]);
+        assert_eq!(find("wanted clear"), [0]);
+        assert_eq!(find("police"), [0]);
+        assert_eq!(find("car"), [2, 3]);
+        assert_eq!(find("tp"), [4]);
+        assert_eq!(find("teleport"), [4]);
+        assert!(find("xyzzy").is_empty());
+        assert!(find("  ").is_empty());
+        assert_eq!(jump(3, 20, 10), 13);
+        assert_eq!(jump(3, 20, -10), 0);
+        assert_eq!(jump(3, 20, i32::MAX), 19);
+        assert_eq!(jump(3, 20, i32::MIN), 0);
+    }
+
+    fn english_keys() -> std::collections::BTreeSet<String> {
+        use crate::{esp, inspector, jiggle, people, scenarios, toggles};
+        let mut v: Vec<&str> = Vec::new();
+        v.extend(SECTIONS.iter().flat_map(|s| [s.0, s.1]));
+        v.extend(ROOT.iter().copied().filter(|r| !["Jason", "Lucia"].contains(r)));
+        v.extend(toggles::NAMES);
+        v.extend(VAR_GROUPS.iter().chain(&CORNERS).chain(&jiggle::NAMES).chain(&jiggle::PART).chain(&people::NEAR_ACTIONS));
+        v.extend(inspector::ACTIONS.iter().copied());
+        v.extend(["Assault", "Close Quarters", "Marksman", "Heavy"]);
+        v.extend(crate::clothes::GENDERS.iter().copied());
+        v.extend(scenarios::GROUPS.iter().copied().filter(|g| !["Jason", "Lucia", "Vehicles"].contains(g)));
+        v.extend(TIMES.iter().map(|t| t.1).chain(DIRTS.iter().map(|d| d.0)).chain(FLY_KEYS.iter().map(|f| f.1)));
+        v.extend(
+            toggles::WEATHERS
+                .iter()
+                .map(|w| w.0)
+                .chain(toggles::VIGNETTES.iter().map(|w| w.0))
+                .chain(toggles::FLY.iter().map(|w| w.0))
+                .chain(esp::MODES.iter().map(|m| m.0))
+                .chain(esp::BOX_STYLES.iter().copied())
+                .chain(esp::LOOT_STYLES.iter().copied())
+                .chain(esp::THEMES.iter().copied())
+                .chain(esp::SHAPES.iter().copied())
+                .chain(esp::LABEL_MODES.iter().copied())
+                .chain(crate::law::DIFFS.iter().map(|d| d.0))
+                .chain(crate::worldtime::FLOWS.iter().map(|f| f.0))
+                .chain(crate::worldtime::SEASONS.iter().map(|s| s.0))
+                .chain(crate::worldtime::RAINS.iter().map(|r| r.0))
+                .chain(crate::worldtime::WINDS.iter().map(|w| w.0))
+                .chain(crate::worldtime::SEAS.iter().map(|s| s.0))
+                .chain(crate::worldtime::MONTHS.iter().copied())
+                .chain(crate::condition::SWEATS.iter().map(|s| s.0))
+                .chain(crate::condition::SOAKS.iter().map(|s| s.0))
+                .chain(crate::condition::MOODS.iter().map(|m| m.0)),
+        );
+        {
+            let m = MENU.lock().unwrap();
+            let rows = (0..SECTIONS.len()).map(Row::Section).chain((0..TOGGLE + toggles::NAMES.len()).map(Row::Action));
+            for r in rows.chain([Row::Search, Row::Slot(0), Row::Saved(0), Row::Track(0), Row::TrackPage, Row::Pick(0, 0), Row::Pick(0, 1)]) {
+                v.push(help_en(&m, &r));
+            }
+            TRACKED.store(true, Ordering::Relaxed);
+            v.push(help_en(&m, &Row::Action(32)));
+            TRACKED.store(false, Ordering::Relaxed);
+        }
+        let retired = |s: &str| s.is_empty() || s.starts_with("Retired") || s.starts_with("(retired");
+        let mut keys: std::collections::BTreeSet<String> = v.into_iter().filter(|s| !retired(s)).map(String::from).collect();
+        for e in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).unwrap() {
+            let text = std::fs::read_to_string(e.unwrap().path()).unwrap_or_default();
+            let src: String = text.lines().filter(|l| !l.trim_start().starts_with("//")).flat_map(|l| [l, "
+"]).collect();
+            for (i, _) in src.match_indices("tr(\"") {
+                if src[..i].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                    continue;
+                }
+                let (mut s, mut it) = (String::new(), src[i + 4..].chars());
+                while let Some(c) = it.next() {
+                    match c {
+                        '"' => break,
+                        '\\' => s.extend(it.next()),
+                        c => s.push(c),
+                    }
+                }
+                keys.insert(s);
+            }
+        }
+        keys
+    }
+
+    #[test]
+    fn en_toml() {
+        let keys = english_keys();
+        assert!(keys.len() > 300 && keys.contains("God Mode") && keys.contains("Language") && keys.contains("Off"));
+        assert!(!keys.contains("Jason") && !keys.contains("Psycho") && !keys.contains("Mandy"), "game names are not ours to translate");
+        let q = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
+        let mut out = String::from(concat!(
+            "# MKTrainerVI localization table (generated from code; do not edit keys manually).\n",
+            "#\n",
+            "# Copy to <lang>.toml (e.g. zh-CN.toml, de.toml), set `language` to the native name,\n",
+            "# and translate the right-hand strings while leaving the left-hand keys unchanged.\n",
+            "# Missing or empty entries fall back to English. See README.md (Contributing) for details.\n",
+            "\n",
+            "language = \"English\"\n",
+            "# A Windows font for scripts Segoe UI lacks, e.g. \"Microsoft YaHei UI\" (Chinese), \"Yu Gothic UI\" (Japanese),\n",
+            "# \"Malgun Gothic\" (Korean). Leave it out for Latin, Cyrillic or Greek.\n",
+            "# font = \"\"\n",
+            "\n",
+            "[strings]\n",
+        ));
+        for k in &keys {
+            out += &format!("{} = {}\n", q(k), q(k));
+        }
+        let dir = std::env::var_os("MK_TRANSLATIONS")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../translations"));
+        let path = dir.join("en.toml");
+        if std::fs::read_to_string(&path).ok().as_deref() != Some(out.as_str()) {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(&path, &out).unwrap();
+            println!("{} written ({} strings): commit it", path.display(), keys.len());
+        }
+    }
+}
