@@ -1,0 +1,25 @@
+[package]
+name = "mktrainervi-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+embed = []
+# Ships vehicles.cache / ped-models / locations from resources/shipped.
+shipped = []
+# Local builds only. MK_VEHICLES is a model<TAB>name table outside the repo.
+# MK_VEHICLE_CACHE, when it points at a vehicles.cache.txt, embeds that catalog
+# into this DLL. Prefer `shipped` for release packages.
+local_vehicles = []
+
+[dependencies]
+windows-sys.workspace = true
+
+[build-dependencies]
+png = "0.17"
+toml = "0.9"

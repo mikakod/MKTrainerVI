@@ -1,0 +1,46 @@
+# Build outputs
+/target/
+**/target/
+/dist/
+__pycache__/
+*.pyc
+*.pyo
+
+# Binaries / packages
+*.dll
+*.exe
+*.pdb
+*.exp
+*.lib
+*.rpf
+*.zip
+*.7z
+*.obj
+*.o
+*.a
+
+# Local packaging scratch
+/snapshot-build/
+snapshot-build*/
+*.tmp
+*.cache.tmp
+
+# IDE / OS
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.swp
+*~
+Thumbs.db
+Desktop.ini
+.DS_Store
+.cursor/
+agent-transcripts/
+
+# Secrets
+.env
+.env.*
+*.pem
+*.key

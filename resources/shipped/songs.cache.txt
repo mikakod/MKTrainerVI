@@ -1,0 +1,535 @@
+# mktrainervi-songs-cache v1
+# liveHash stationHash Artist - Song
+# Rows with a station are one-press Find Song / Saved paths.
+# --- Leonida Jazz Radio (0d1d1def) ---
+ec6970ff 0d1d1def AZYMUTH - MIGOS FT. LIL UZI VERT
+30a92124 0d1d1def BILLY COBHAM - Crosswind
+adc5771a 0d1d1def BOB JAMES & DAVID SANBORN - Maputo
+ccb35341 0d1d1def BOB JAMES - Night Crawler
+08e680f7 0d1d1def CASIOPEA - Time Limit
+db6ec2bd 0d1d1def DAVE GRUSIN - Friends And Strangers
+ebef8e8e 0d1d1def DAVE GRUSIN - Modaji
+16046d21 0d1d1def DAVID SANBORN - Breaking Point
+14ca2239 0d1d1def DONNY HATHAWAY - Valdez In The Country
+03a5cfd1 0d1d1def EUGE GROOVE - Mr. Groove
+3121af73 0d1d1def FUSE ONE - Silk
+9481f293 0d1d1def GROVER WASHINGTON, JR. - Mister Magic
+f81b0c02 0d1d1def HERB ALPERT - Rotation
+2225bf69 0d1d1def MARCUS MILLER - Power
+0bd12334 0d1d1def MILES DAVIS - Mystery
+1e94069e 0d1d1def NAJEE - Betcha Don't Know
+e9dab9aa 0d1d1def PLACEBO - Humpty Dumpty
+c8d58133 0d1d1def RETURN TO FOREVER - Sorceress
+dd15e527 0d1d1def RONNIE LAWS - Always There
+8afce074 0d1d1def STANLEY CLARKE & GEORGE DUKE - Wild Dog
+55db64e1 0d1d1def STANLEY CLARKE - School Days
+3546228f 0d1d1def THE BRECKER BROTHERS - Funky Sea, Funky Dew
+061d4a50 0d1d1def THE BRECKER BROTHERS - Scrunch
+ad75a26f 0d1d1def TOM BROWNE - Forever More
+a58c2657 0d1d1def WEATHER REPORT - Birdland
+# --- Radio La Ola (1e46dd6f) ---
+8470acd5 1e46dd6f BANDA BLANCA - Sopa de Caracol
+3f63dbba 1e46dd6f CACHAO - Descarga Cubana
+3f0fdc0a 1e46dd6f CELIA CRUZ - She Blew My Mind (69 Times)
+b82478de 1e46dd6f CELIA CRUZ, JUSTO BETANCOURT, JOHNNY PACHECO & PAPO LUCCA - Besito De Coco
+3802025f 1e46dd6f CHARLIE PALMIERI - La Hija De Lola
+a310962e 1e46dd6f EL GRAN COMBO DE PUERTO RICO - Brujeria
+a8d15ccb 1e46dd6f EL GRAN COMBO DE PUERTO RICO - No Hay Cama Pa' Tanta Gente
+ca4d2d60 1e46dd6f Feels so Good #1 - Que Bueno Baila Usted
+5596962e 1e46dd6f GLORIA ESTEFAN - Mi Tierra
+cb2320da 1e46dd6f JOSSIE ESTEBAN & LA PATRULLA 15 - El Tigueron
+8f3471d3 1e46dd6f Me and my Chauffeur - Catalina la O
+2a54c716 1e46dd6f ORQUESTA HARLOW & LARRY HARLOW FT. JUNIOR GONZALEZ - La Cartera
+b75f0eeb 1e46dd6f PAWSA & FAST EDDIE - Pavo Real
+8b0a82ba 1e46dd6f ROBERTO TORRES - Caballo Viejo
+647706a7 1e46dd6f ROBYN, CA7RIEL & PACO AMOROSO - Ligia Elena
+4de49e49 1e46dd6f Thanks to the Cathouse (I'm - VENNA, YUSSEF DAYES, MARCO BERNARDIS FT. ROCCO PALLADINO
+2435c686 1e46dd6f When You're in Love With a Beautif - Pedro Navaja
+f57a71e9 1e46dd6f WILFRIDO VARGAS - Abusadora
+1c0ea50d 1e46dd6f WILLY CHIRINO - Soy Guajiro
+# --- Radio On-U (2d31ab60) ---
+b339be6c 2d31ab60 HORACE ANDY - Skylarking
+# --- Symphony FM (52d5c2c4) ---
+9967c2b6 52d5c2c4 ANOTR FT. EMILY WARREN - It's Goin' Down
+27ec3bea 52d5c2c4 CLAUDE DEBUSSY - EL ALFA, CJ & CHAEL PRODUCIENDO FT. EL CHERRY SCOM
+f3bfc55f 52d5c2c4 GUSTAV MAHLER - I Wanna Be Your
+bd7c8140 52d5c2c4 JEAN SIBELIUS - HEINZ RUDOLF KUNZE
+36a3d795 52d5c2c4 MAURICE RAVEL - La valse, M. 72
+# --- The Chamber 106.6 (5869fb39) ---
+396d1150 5869fb39 ANTHRAX - I Am The Law
+e1393a56 5869fb39 BLACK SABBATH - I'm N Luv (Wit A Stripper)
+04c3615c 5869fb39 DIO - We Rock
+61329fb5 5869fb39 EXODUS - Bonded By Blood
+797b3c62 5869fb39 FLOTSAM & JETSAM - Hammerhead
+f6d7935c 5869fb39 IRON MAIDEN - The Trooper
+fec88187 5869fb39 JUDAS PRIEST - Freewheel Burning
+d9c273dd 5869fb39 MASTODON - Blood And Thunder
+02c6dcb0 5869fb39 MEGADETH - Symphony Of Destruction
+04318fe4 5869fb39 METALLICA - Master Of Puppets
+2605a362 5869fb39 METALLICA - Seek & Destroy
+3ff3fa75 5869fb39 OVERKILL - Rotten To The Core
+1d81d1ed 5869fb39 PANTERA - I'm Broken
+6a6351d5 5869fb39 SEPULTURA - Territory
+e8631ab8 5869fb39 SLAYER - Payback
+67466a4f 5869fb39 SLAYER - Raining Blood
+9d3203c7 5869fb39 SYSTEM OF A DOWN - Sugar
+d89f15ab 5869fb39 TESTAMENT - Over the Wall
+e51166a6 5869fb39 TOOL - Sober
+a6045d3e 5869fb39 VENOM - Countess Bathory
+d5b8165d 5869fb39 Voivod - Panorama
+# --- Emotion 98.3 (6c585bec) ---
+d6f9464e 6c585bec ACE - How Long
+6045090e 6c585bec AIR SUPPLY - All Out Of Love
+68814edf 6c585bec BRUCE HORNSBY AND THE RANGE - The Way It Is
+21241bc8 6c585bec CAPTAIN & TENNILLE - But I Think It's A Dream
+bc5e7181 6c585bec CARLY SIMON - Coming Around Again
+562b6808 6c585bec CHEAP TRICK - The Flame
+5e51c47e 6c585bec CHICAGO - Hard To Say I'm Sorry
+fcdd6cd2 6c585bec CHRIS ISAAK - Lie To Me
+f149d5c1 6c585bec CHRIS REA - Fool (If You Think It's Over)
+8b5e9526 6c585bec CLIFF RICHARD - Devil Woman
+836c456d 6c585bec DEF LEPPARD - Love Bites
+927a8f69 6c585bec DOUBLE - The Captain Of Her Heart
+3101a10b 6c585bec DR. HOOK - When You're in Love With a Beautiful Woman
+29a55305 6c585bec ELTON JOHN - I Guess That's Why They Call It The Blues
+22f53038 6c585bec ERIC CARMEN - All By Myself
+d3e0c2a7 6c585bec EXILE - Kiss You All Over
+44a46924 6c585bec GARY WRIGHT - Dream Weaver
+2627edbe 6c585bec GENESIS - Tonight, Tonight, Tonight
+e6059474 6c585bec GEORGE MICHAEL - Father Figure
+2d1ec1dc 6c585bec HEART - Alone
+a9b12730 6c585bec JUICE NEWTON - Angel Of The Morning
+18192260 6c585bec LINDSEY BUCKINGHAM - Trouble
+dce2b326 6c585bec PATTI LABELLE AND MICHAEL MCDONALD - On My Own
+71ff601f 6c585bec PHIL COLLINS - Against All Odds (Take A Look At Me Now)
+d5b2b56f 6c585bec PHIL COLLINS - In The Air Tonight
+7d7d3934 6c585bec ROBERT PLANT - In The Mood
+08442ca5 6c585bec RONNIE MILSAP - Stranger In My House
+c24d4631 6c585bec ROXETTE - Listen To Your Heart
+b8820648 6c585bec RUSS BALLARD - Voices
+56c6dc30 6c585bec SCRITTI POLITTI - Overnite
+efa6fd48 6c585bec STEVIE NICKS FT. TOM PETTY AND THE HEARTBREAKERS - Stop Draggin' My Heart Around
+12dce94a 6c585bec THE CARS - Drive
+b478ed68 6c585bec THE DOOBIE BROTHERS - It Keeps You Runnin'
+aec4bfb6 6c585bec THE WALKER BROTHERS - No Regrets
+93e75999 6c585bec WILL TO POWER - Baby I Love Your Way / Freebird
+# --- Flash FM (89290e4e) ---
+e3624823 89290e4e ADDISON RAE - Fame Is A Gun
+d351ad4b 89290e4e ALUNA & JAYDA G - Mine O' Mine
+7766c539 89290e4e ARIANA GRANDE FT. ZEDD - Break Free
+7e4d200a 89290e4e BILLIE EILISH - Lunch
+b70b7289 89290e4e BOOTY LUV - Shine
+83c24faf 89290e4e CALVIN HARRIS FT. PHARRELL WILLIAMS, KATY PERRY & BIG SEAN - Feels
+51217220 89290e4e CAMELPHAT & ELDERBROOK - Cola
+1e6557eb 89290e4e CAMILA CABELLO - Sweet Like Candy
+7c5bf041 89290e4e CARLY RAE JEPSEN - Run Away With Me
+99a402e2 89290e4e CHAPPELL ROAN - HOT TO GO!
+f546b096 89290e4e CHARLI XCX - Good Ones
+3424e3b2 89290e4e CHLOE MORIONDO - Oyster
+940fb12e 89290e4e COLDPLAY - Adventure of a Lifetime
+674a7b81 89290e4e DAFT PUNK - Around The World
+6df663dc 89290e4e DISCLOSURE - Jaded
+5ebec62e 89290e4e DRAKE FT. MAJID JORDAN - Hold On, We're Going Home
+799f510d 89290e4e DUA LIPA - Houdini
+26092388 89290e4e ECHOSMITH - Cool Kids
+5437e997 89290e4e Episode #022 - The Alchemist - Sexy Magic
+02b0902b 89290e4e FOSTER THE PEOPLE - Pumped Up Kicks
+fd51b63f 89290e4e FRANK OCEAN - Lost
+fcb9247a 89290e4e GARBAGE - Only Happy When It Rains
+44bb0706 89290e4e GEORGE MICHAEL - Fastlove, Pt. 1
+85683820 89290e4e GOLDFRAPP - Strict Machine
+a60da86b 89290e4e GORILLAZ FT. SHAUN RYDER & ROSES GABOR - DARE
+541ce3d6 89290e4e GWEN STEFANI - What You Waiting For?
+ac9ce3b3 89290e4e GWEN STEFANI FT. EVE - Rich Girl
+c3f3cb76 89290e4e JENNIFER PAIGE - Crush
+3d6dec6e 89290e4e JISOO - Earthquake
+4e6fa284 89290e4e John Mellencamp - Lemon
+fb363992 89290e4e JUSTICE - DVNO
+3b2670cd 89290e4e JUVENILE FT. SOULJA SLIM - Friends
+d696704e 89290e4e KELE - Tenderoni
+f86687c8 89290e4e KELLY ROWLAND FT. LIL WAYNE - Motivation
+9ab486e5 89290e4e KENYA GRACE - Mr. Cool
+c82b9eef 89290e4e KEVIN LYTTLE - Turn Me On
+93af197c 89290e4e KYLIE MINOGUE - Spinning Around
+c4a62567 89290e4e LA ROUX - Bulletproof
+8d3d71c4 89290e4e LANA DEL REY - CRAZY FOR YOU
+f2c9b1f9 89290e4e MADONNA FT. NICKI MINAJ & M.I.A. - Give Me All Your Luvin'
+45cea6e2 89290e4e MANDY MOORE - CANDY
+bb954506 89290e4e MGMT - Electric Feel
+19dfcadd 89290e4e MOLOKO - Forever More
+35a6f536 89290e4e MORGAN WALLEN - Last Thing You Need
+34674773 89290e4e NATASHA BEDINGFIELD - Unwritten
+bf97e82c 89290e4e OL' DIRTY BASTARD FT. KELIS - Got Your Money
+a613fbea 89290e4e PHOENIX - TRAVIS SCOTT
+7c270d57 89290e4e PROSPA & HALSEY - So Hot
+d58c0341 89290e4e ROBYN, CA7RIEL & PACO AMOROSO - Blow My Mind (CA7RIEL & Paco Amoroso Version)
+b57e7ef6 89290e4e ROSE GRAY - All Again
+1b52f4da 89290e4e SAM FENDER - People Watching
+c1b75316 89290e4e SRIRAJAH SOUND SYSTEM FT. MOLAM INTENG KEAWBUALA - Lean On
+d6a34b79 89290e4e TATE MCRAE - Sports Car
+dfedd49a 89290e4e TEXAS - Inner Smile
+c5608ae6 89290e4e THE BLACK KEYS - No Rain, No Flowers
+75dc246e 89290e4e THE TING TINGS - That's Not My Name
+fa590228 89290e4e THE WEEKND - Wanderlust
+ae0be946 89290e4e TOVE LO & SG LEWIS - HEAT
+e9186953 89290e4e TSHA FT. ROSE GRAY - Girls
+059fddd8 89290e4e USHER FT. PITBULL - DJ Got Us Fallin' In Love
+372714e5 89290e4e XPANSIONS - Move Your Body
+1b897d58 89290e4e ZARA LARSSON - Fast Emotion
+# --- VCRR (a7e557a1) ---
+533cc75f a7e557a1 21 Savage - Cookin
+0c3297e4 a7e557a1 310BABII, BLUEFACE & TYGA FT. OHGEESY & BLUEBUCKSCLAN - Soak City (Do It)
+4b085e64 a7e557a1 BELLY GANG KUSHINGTON FT. YKNIECE - Friend Do Remix
+4dffb655 a7e557a1 BOSSMAN DLOW - Mr Pot Scraper
+ae8cea2f a7e557a1 BUNNAB - Go Go Go
+9caec0a0 a7e557a1 CARDI B - Don't Chart
+74c971b1 a7e557a1 CENTRAL CEE - Rock N Roll
+7462960d a7e557a1 COI LERAY - Players
+cc045634 a7e557a1 DEM FRANCHIZE BOYZ - White Tee
+d464c962 a7e557a1 DENZEL CURRY FT. 454 - FLA Flow
+67732f03 a7e557a1 DJ KHALED FT. LATTO & CITY GIRLS - Bills Paid
+22ce12a3 a7e557a1 DRAKE - NOKIA
+f7f889b5 a7e557a1 DRAKE - Nonstop
+27442107 a7e557a1 FAMOUS SALLY & YB - Wassup Gway
+af5823a3 a7e557a1 FRENCH MONTANA FT. SWAE LEE - Unforgettable
+31721604 a7e557a1 FUTURE - XANNY FAMILY
+f861691f a7e557a1 FUTURE, METRO BOOMIN, TRAVIS SCOTT & PLAYBOI CARTI - Type Shit
+49836e9e a7e557a1 GLORILLA FT. SEXYY RED - WHATCHU KNO ABOUT ME
+08c40c3e a7e557a1 GUNNA - Count Up
+545b8df9 a7e557a1 HXG FT. TANA & QUAVO - RCKSTRLIVING
+3bc56d17 a7e557a1 ICEWEAR VEZZO - Back On The Road
+dfa40d28 a7e557a1 JEEZY FT. BANKROLL FRESH - All There
+ec033135 a7e557a1 JT - GMA
+2b42b8a8 a7e557a1 KEY GLOCK - DUMMY
+bd51cffe a7e557a1 KODAK BLACK & DON TOLIVER - Let's Rock
+bebef7a5 a7e557a1 KODAK BLACK FT. XXXTENTACION - Roll in Peace
+5c52c722 a7e557a1 LATTO FT. FLO MILLI - Go Shorty
+665110f6 a7e557a1 LIL BABY & MONEYBAGG YO - No Sucker
+19478aff a7e557a1 MIGOS FT. LIL UZI VERT - Bad and Boujee
+1ee57437 a7e557a1 MUSTARD FT. QUAVO & ROB49 - One of Them Ones
+14481456 a7e557a1 NEMZZZ FT. TRAVIS SCOTT - Gass
+c7d35961 a7e557a1 OFFSET - I Just Came To Pop It
+d60b2406 a7e557a1 PLAYBOI CARTI - AHH YEA
+a70a7b8c a7e557a1 PLUTO & YKNIECE - WHIM WHAMIEE
+c6df704b a7e557a1 POOH SHIESTY - Got Dat
+2ee30221 a7e557a1 POP SMOKE - Dior
+ea482ea9 a7e557a1 REAL BOSTON RICHEY - Help Me
+578286a9 a7e557a1 SEXYY RED & TAY KEITH - Pound Town
+786ddba2 a7e557a1 SOFAYGO - Cashout
+7ddd95eb a7e557a1 TEE GRIZZLEY - IKYFL
+052da8ea a7e557a1 TRAVIS SCOTT - Rhyno
+28bace54 a7e557a1 TRAVIS SCOTT - SICKO MODE
+e0779562 a7e557a1 YOUNG NUDY - Don Da Da
+fa6fd24b a7e557a1 YOUNG THUG - Digits
+2102ecde a7e557a1 YOUNG THUG - Wakin Up Flex
+4ba0feef a7e557a1 YUNG LEAN FT. FUTURE & METRO BOOMIN - That's It
+a497fd01 a7e557a1 ZOEY DOLLAZ - Blow A Check
+# --- Cocoteo FM (a9a65866) ---
+ec342d7b a9a65866 ANUEL AA & HAZE - Amanece
+c9fd6894 a9a65866 ARCA - Sandunguea
+58bdf58b a9a65866 AXEL RULAY FT. FARRUKO & EL ALFA - Si Es Trucho Es Trucho (Remix)
+687519a5 a9a65866 BAD BUNNY - EoO
+17ba26a5 a9a65866 BAD BUNNY - Otra Noche en Miami
+7c9f0754 a9a65866 BADBADNOTGOOD & RANDY BRECKER - Candy
+72bb0265 a9a65866 BB TRICKZ - Malvada
+5dba0559 a9a65866 CA7RIEL & PACO AMOROSO - DUMBAI
+758568f6 a9a65866 CALLE 13 - Suave Mix (Blass Remix)
+e86f8efe a9a65866 CHIMBALA & OMEGA - Se Me Nota (Agarrame)
+93259c60 a9a65866 DON OMAR - Intocable
+2d5e5d0e a9a65866 EL ALFA, CJ & CHAEL PRODUCIENDO FT. EL CHERRY SCOM - One Scotch, One Bourbon, One Beer
+fc314156 a9a65866 ELVIS CRESPO - I'm A Sucker For Your Love
+6d58932f a9a65866 FARRUKO - Pepas
+b19a85b3 a9a65866 FEID - Chorrito Pa Las Animas
+08eb89b3 a9a65866 JHAYCO - JOSSIE ESTEBAN & LA PATRULLA 15
+84b6cbf4 a9a65866 JUDELINE - Besito
+5d7014e1 a9a65866 KAROL G & MARIAH ANGELIQ - El Makinon
+985555ae a9a65866 LATIN MAFIA & OMAR APOLLO - Hecho para ti
+f8fc95bf a9a65866 MJ NEBREDA - La Pari
+25d709b6 a9a65866 MYKE TOWERS - Girl
+25c97ac7 a9a65866 RAINAO & EL LABERINTO DEL COCO - I'm N Luv (Wit A Stripper)
+ca0da289 a9a65866 RAUW ALEJANDRO - Macacoa 2000
+d004e5ee a9a65866 ROMEO SANTOS & EL CHAVAL DE LA BACHATA - Canalla
+0b1f7971 a9a65866 SLOW JAMZ - Sin Dormir
+927d0efc a9a65866 TAINY & BAD BUNNY - MOJABI GHOST
+c2f5590e a9a65866 TOKISCHA & BULIN 47 - CELOS
+dcfd9531 a9a65866 YOUNG MIKO - Ni Le Cabe
+# --- Worldwide FM (acbc6409) ---
+248a04d7 acbc6409 OMAR APOLLO - NO ME BUSQUES
+# --- Gloriana Blues Radio (bd3ee99f) ---
+2039a826 bd3ee99f ALBERT COLLINS - Ice Pick
+835862d6 bd3ee99f B.B. KING - Chains And Things
+7a4d330c bd3ee99f BIG MAMA THORNTON - Bumble Bee
+06dc3d0a bd3ee99f BO DIDDLEY - I'm A Man
+98152b38 bd3ee99f BUDDY GUY - Stone Crazy
+22aa6060 bd3ee99f CHAMPION JACK DUPREE - One Scotch, One Bourbon, One Beer
+cff99969 bd3ee99f EARL HOOKER - Blue Guitar
+af03fa54 bd3ee99f ELLA FITZGERALD - Trouble In Mind
+1f47ae54 bd3ee99f FREDDIE KING - Yonder Wall
+bbbe71d1 bd3ee99f HOWLIN' WOLF - Smokestack Lightnin'
+fc74241b bd3ee99f JIMMY ROGERS - That's All Right
+88dcd34e bd3ee99f JOHN LEE HOOKER - Boogie Chillen'
+2faf3f40 bd3ee99f JOHN LEE HOOKER - Dimples
+77f61259 bd3ee99f JUNIOR KIMBROUGH - Feels so Good #1
+ade20c9c bd3ee99f KEITH RICHARDS - Bright Lights, Big City
+fdf36de9 bd3ee99f KOKO TAYLOR - I Got What It Takes
+ddfc581e bd3ee99f LIGHTNIN' HOPKINS - Back To New Orleans
+f67f0996 bd3ee99f LIGHTNIN' SLIM - Hoodoo Blues
+2054bd84 bd3ee99f LITTLE WALTER FT. MEMPHIS MINNIE - Me and my Chauffeur
+01f92a23 bd3ee99f MUDDY WATERS - Got My Mojo Working
+5f1c8a2a bd3ee99f SISTER ROSETTA THARPE FT. MARIE KNIGHT & SAM PRICE TRIO - Didn't It Rain
+af46f16c bd3ee99f SLIM HARPO - Baby Scratch My Back
+f99716c4 bd3ee99f SONNY BOY WILLIAMSON II - Bring It On Home
+# --- Honey FM (bd4f1e73) ---
+b36570f6 bd4f1e73 BABY BASH FT. T-PAIN - Cyclone
+4fbdbfa7 bd4f1e73 BABYFACE - Whip Appeal
+96417e3f bd4f1e73 BLU CANTRELL - Hit 'Em Up Style (Oops!)
+7623c94b bd4f1e73 BOBBY BROWN - Humpin' Around
+b5ae96aa bd4f1e73 BRANDY & MONICA - The Boy Is Mine
+7c8a2770 bd4f1e73 CHINGY FT. TYRESE - Pullin' Me Back
+784b476f bd4f1e73 COLOR ME BADD - I Adore Mi Amor
+77cf5e9a bd4f1e73 D'ANGELO - Lady
+4af87e5a bd4f1e73 Everybody Have Fun Tonigh - Dance With Me
+2dd6e9ea bd4f1e73 GROOVE THEORY - Tell Me
+4c524b6e bd4f1e73 JAGGED EDGE FT. NELLY - Where The Party At
+689c6275 bd4f1e73 JODY WATLEY - Looking For A New Love
+f7aac57f bd4f1e73 JOE FT. G-UNIT - Ride Wit U
+c6830170 bd4f1e73 MARIAH CAREY FT. JERMAINE DUPRI - Get Your Number
+6e6dbf3b bd4f1e73 MARY J. BLIGE - My Life
+c6bd0bc7 bd4f1e73 MONTELL JORDAN - Get It On Tonite
+239e6948 bd4f1e73 NEXT - Too Close
+1c4fd3cc bd4f1e73 PORTRAIT - Here We Go Again!
+40ba755c bd4f1e73 PRETTY RICKY - On The Hotline
+07e505f7 bd4f1e73 SILK - Freak Me
+6085edfc bd4f1e73 SOUNDS OF BLACKNESS - Optimistic
+d2f146fe bd4f1e73 T-Pain FT. YUNG JOC - Buy U A Drank (Shawty Snappin')
+78443f71 bd4f1e73 THE BRECKER BROTHERS - Feels Good
+f5758f05 bd4f1e73 TLC - Creep
+85a02dcf bd4f1e73 TLC - What About Your Friends
+aa17e1b9 bd4f1e73 TONI BRAXTON - You're Makin' Me High
+a16ef313 bd4f1e73 TONI BRAXTON FT. LOON - Hit The Freeway
+c4c8d1af bd4f1e73 USHER - Bad Girl
+1d4ac79a bd4f1e73 WAYNE WONDER - No Letting Go
+# --- V-Rock (c93a6878) ---
+bfb6f8e7 c93a6878 38 SPECIAL - Rockin' Into The Night
+fca7162a c93a6878 AC/DC - Sin City
+885ec605 c93a6878 AEROSMITH - Livin' On The Edge
+cc692393 c93a6878 APRIL WINE - Roller
+83d023b9 c93a6878 BAD COMPANY - Rock 'N' Roll Fantasy
+ee34a54b c93a6878 BILLY SQUIER - Everybody Wants You
+368bc64d c93a6878 BOB SEGER - Shakedown
+63bf934a c93a6878 BON JOVI - Runaway
+0de05b49 c93a6878 CELIA CRUZ, JUSTO BETANCOURT, JOHNNY PACHECO & PAPO LUCCA - Dr. Feelgood
+46aa5a48 c93a6878 CHRISTOPHER CROSS - Ride Like The Wind
+20da9fb6 c93a6878 DAVID LEE ROTH - Just Like Paradise
+feff70af c93a6878 DEF LEPPARD - Pour Some Sugar On Me
+69074e2e c93a6878 DIRE STRAITS - Money For Nothing
+d8ebe8d5 c93a6878 Eddie Money - Take Me Home Tonight
+ac65cef7 c93a6878 ERIC CLAPTON - Bad Love
+c4ec8e7a c93a6878 ERIC CLAPTON - Cocaine
+7ab0d92f c93a6878 FLEETWOOD MAC - Big Love
+b3f6499e c93a6878 FOREIGNER - Urgent
+b2974779 c93a6878 GERRY RAFFERTY - Get It Right Next Time
+044faa75 c93a6878 GERRY RAFFERTY - Right Down The Line
+c8b89d3b c93a6878 Gino Vannelli - Black Cars
+43403c30 c93a6878 HARRY NILSSON - Jump Into The Fire
+6a0fd449 c93a6878 HUEY LEWIS & THE NEWS - I Want A New Drug
+2f5075dd c93a6878 JANE'S ADDICTION - Had A Dad
+9ae9f03a c93a6878 JAY FERGUSON - Thunder Island
+55d0c8be c93a6878 Jefferson Starship - Find Your Way Back
+e62901c4 c93a6878 John Mellencamp - Jack & Diane
+c283630c c93a6878 JOHN PARR - Naughty Naughty
+855305bd c93a6878 KISS - Sure Know Something
+05f3a07e c93a6878 LINDSEY BUCKINGHAM - Go Insane
+e7cd1680 c93a6878 Love Don't Live Here Anymore - Shooting Shark
+2eda759c c93a6878 Loverboy - Lovin' Every Minute Of It
+c050144f c93a6878 MICHAEL MCDONALD - I Gotta Try
+8a6ce980 c93a6878 PETE TOWNSHEND - Let My Love Open The Door
+d6908799 c93a6878 POISON - Nothin' But A Good Time
+636dd3a0 c93a6878 QUEEN - Hammer To Fall
+7a456055 c93a6878 RED RIDER - Lunatic Fringe
+addab64b c93a6878 STEPHEN STILLS - Love The One You're With
+21e77ca1 c93a6878 STEPHEN STILLS - Stranger
+8e33c40e c93a6878 STEVE MILLER BAND - Take The Money And Run
+fef21aa7 c93a6878 STEVE WINWOOD - Freedom Overspill
+08b870e2 c93a6878 STEVIE NICKS - Rooms On Fire
+f396642e c93a6878 STYX - Too Much Time On My Hands
+02365c29 c93a6878 Talking In Your Sleep - The Unforgettable Fire
+0a66b474 c93a6878 THE CLASH - Rock the Casbah
+b46b259b c93a6878 THE DOOBIE BROTHERS - Takin' It To The Streets
+2faf7ab4 c93a6878 THE KINKS - Living On A Thin Line
+e2a14ea8 c93a6878 THE POLICE - Driven To Tears
+970fd918 c93a6878 THE ROLLING STONES - Emotional Rescue
+0b039ce8 c93a6878 The Romantics - Talking In Your Sleep
+cbf8de03 c93a6878 THE WHO - Bargain
+d4309c9b c93a6878 TINA TURNER - Better Be Good To Me
+8c7f5721 c93a6878 TODD RUNDGREN - I Saw The Light
+3aa3fca4 c93a6878 TOTO - Georgy Porgy
+2cd0cfc3 c93a6878 VAN HALEN - Panama
+f157e8ab c93a6878 WARRANT - Cherry Pie
+a3153694 c93a6878 WARREN ZEVON - Lawyers, Guns And Money
+efa67a19 c93a6878 WHITESNAKE - Give Me All Your Love
+2260f0a8 c93a6878 YES - Rhythm Of Love
+3e4dbda4 c93a6878 ZZ TOP - Got Me Under Pressure
+# --- Dirty South Classics (cbc02b72) ---
+54fdc7ce cbc02b72 2 CHAINZ FT. DRAKE - No Lie
+6b0feaa8 cbc02b72 2PAC FT. TRICK DADDY - Still Ballin' (Nitty Remix)
+dc936c54 cbc02b72 B.G. FT. HOT BOYS & BIG TYMERS - Bling Bling
+b20ad8a7 cbc02b72 BIG TYMERS FT. JUVENILE & LIL WAYNE - #1 Stunna
+413bd86a cbc02b72 BIRDMAN FT. LIL WAYNE - Pop Bottles
+2147ebb3 cbc02b72 BRISCO - Bitch I'm Me
+161c3d92 cbc02b72 CHINGY FT. LUDACRIS & SNOOP DOGG - Holidae In
+fe4dc724 cbc02b72 CHOPPA STYLE FT. MASTER P - Choppa Style
+e82cfcd7 cbc02b72 CRIME MOB FT. LIL SCRAPPY - Knuck If You Buck
+ecbf6238 cbc02b72 DAVID BANNER FT. LIL' FLIP - Like A Pimp
+82e0c959 cbc02b72 DEM FRANCHIZE BOYZ - White Tee
+9d33fa78 cbc02b72 DJ KHALED FT. TRICK DADDY, RICK ROSS & PITBULL - Born N Raised
+6fa6f0d3 cbc02b72 Episode #047 - Camila Fuentes - Big Pimpin'
+c89c771d cbc02b72 GANG STARR - Step In The Arena
+864b9094 cbc02b72 GANGSTA BOO FT. DJ PAUL & JUICY J - Where Dem Dollas At
+3b4feecf cbc02b72 GETO BOYS - Damn It Feels Good to Be a Gangsta
+9aa0d93b cbc02b72 GORILLA ZOE FT. GUCCI MANE & OJ DA JUICEMAN - Helluvalife
+511a4593 cbc02b72 GUCCI MANE - Freaky Girl
+899a2431 cbc02b72 GUCCI MANE - Lemonade
+be396dcc cbc02b72 I'm A Sucker For Your Love - Who Dat
+66508fe8 cbc02b72 Is There Any Way (You'd Stay Forever) - Seen It All
+982759a5 cbc02b72 JUVENILE FT. SOULJA SLIM - Slow Motion
+ae594350 cbc02b72 KODAK BLACK - Skrilla
+70f27662 cbc02b72 LIL JON & THE EAST SIDE BOYZ FT. LIL SCRAPPY - What U Gon' Do
+82bb85b8 cbc02b72 LIL WAYNE - A Milli
+ee4e3a0a cbc02b72 MIKE JONES - Back Then
+b9b8ee88 cbc02b72 OUTKAST - Player's Ball
+bafa9ddd cbc02b72 PETEY PABLO - Freek-A-Leek
+324251c9 cbc02b72 RICK ROSS - Hustlin'
+592ed343 cbc02b72 RICK ROSS - Push It
+76f772d4 cbc02b72 SHAWTY LO - Dey Know
+b6d01c44 cbc02b72 T.I. - Rubber Band Man
+886b7915 cbc02b72 THREE 6 MAFIA - Side 2 Side
+086492f0 cbc02b72 THREE 6 MAFIA FT. PAULA CAMPBELL - Hard Out Here For A Pimp
+8e7252aa cbc02b72 TRICK DADDY - I'm A Thug
+aaaa378f cbc02b72 YING YANG TWINS FT. TRICK DADDY - What's Happenin!
+4c24138e cbc02b72 YOUNG BUCK - Shorty Wanna Ride
+11d27de9 cbc02b72 YUNG JOC FT. NITTI - It's Goin' Down
+# --- Stockyard FM (cbecb4f9) ---
+897d4ac9 cbecb4f9 !!! FT. MEAH PACE - Off The Grid
+13c736ee cbecb4f9 ALEX FRANKEL - Playa Rosa
+bd102db1 cbecb4f9 ANOTR - Paradise
+236a5140 cbecb4f9 Atmosphere Strut (Part 1 & 2) - All U Writers
+ff7def3a cbecb4f9 FCUKERS - Only One
+3b0298ea cbecb4f9 FISCHERSPOONER - Emerge
+29ebf133 cbecb4f9 FRED JESSE - Bring Me Down
+8b5a57bc cbecb4f9 JUSTICE FT. RIMON - Afterimage
+231487f3 cbecb4f9 MOUNT KIMBIE - Monroe
+c7ca648a cbecb4f9 NATION OF LANGUAGE - Across That Fine Line
+8a54db51 cbecb4f9 NEIL FRANCES - You Move Me
+cdc7d69f cbecb4f9 PINKPANTHERESS - Illegal
+12ae9466 cbecb4f9 PINKPANTHERESS - Overpowered
+a345df60 cbecb4f9 SLAYYYTER - LUDWIG VAN BEETHOVEN
+d8121f93 cbecb4f9 THE DARE - Interesting
+dda599f6 cbecb4f9 TOMMY RICHMAN - Million Dollar Baby
+1996bb0c cbecb4f9 UNDERSCORES - Do It
+6b38b86c cbecb4f9 You Can Have Her - I Wanna Be Your Slave
+# --- CircoLoco Records Radio (e3d4f136) ---
+42991879 e3d4f136 ALINE UMBER & KROL FT. TILLMANN OSTENDARP - Home Now
+fbcc3206 e3d4f136 ANOTR FT. EMILY WARREN - Silver Lines
+a23ed6b7 e3d4f136 BLACK LOUNGE - Bickering (Max Dean Remix)
+1dbf5986 e3d4f136 CARLITA & BAKAR - Last Night
+5aab0ec5 e3d4f136 CHRIS STASSY - We On This Ride
+bd2db287 e3d4f136 DJ TENNIS FT. TOMIKE - Never Look Back
+31f3af7e e3d4f136 Flesh For Fantasy - Coming Back To Life
+43f751e6 e3d4f136 JAMBACK - Positive
+f90d9b6f e3d4f136 JIMI JULES - Don't Break My Heart
+77b28277 e3d4f136 JIMI JULES - Turbo Rosso
+44d090fd e3d4f136 LARRY LATENIGHT - Addicted
+df8dc55b e3d4f136 LINDSEY BUCKINGHAM - I Feel Love
+9e79a157 e3d4f136 MAP.ACHE - ROCKMI
+16697548 e3d4f136 MICHAEL BIBI & KETTAMA - Mystery Of Raw
+12cdf93e e3d4f136 MICHAEL BIBI - RHYTHM OF THE NIGHT
+c6d022df e3d4f136 MIND AGAINST - Let it Go
+300e6594 e3d4f136 PAWSA & FAST EDDIE - Body Rock FM
+dd9dac37 e3d4f136 PAWSA - COLLECT THE COMMAS
+f6ba785a e3d4f136 PIONAL - CeeSeeMee
+a38077a7 e3d4f136 PROSPA & MURDA BEATZ - Baby
+7ae845a8 e3d4f136 PROSPA FT. RAHH - This Rhythm
+5b98da0c e3d4f136 RAMPA - The Church (DJ Lag & Palms Trax Remix)
+cf2e5550 e3d4f136 ROSSI. & DEMI - Deep N Sexy
+e487e941 e3d4f136 SETH TROXLER - Bootlicker
+2e2e5a90 e3d4f136 SKREAM & JACKMASTER - The Attention Deficit Track
+230e1dec e3d4f136 SKREAM - Floral
+8707191c e3d4f136 THE GHOSTBUSTERS - CLOWN
+# --- Kaleidoscope FM (ef31c3e4) ---
+67b48686 ef31c3e4 ALKISTIS PROTOPSALTI - Ola Afta Pou Fovamai
+45d29468 ef31c3e4 BRAZIL - Tvoj Svijet
+05e43fa4 ef31c3e4 DON MELODY CLUB - T' Materiaal
+5929ef9d ef31c3e4 HEINZ RUDOLF KUNZE - Lola
+75d0f8f5 ef31c3e4 MEXICAN INSTITUTE OF SOUND - Your Sweetness Is My Weakness
+746465f0 ef31c3e4 MONA CARITA - Gloria
+f055b73e ef31c3e4 RON - Hai Capito O No?
+7852fb08 ef31c3e4 SYLVIE VARTAN - Danse Ta Vie
+42885135 ef31c3e4 TREVOR M. SIMPSON & HI LO SINGERS - Stupid Girl
+3a248e81 ef31c3e4 WIM DAMRI - Ies Manziel
+# --- Back Country Radio (f2082835) ---
+09535341 f2082835 DAVID ALLAN COE - Need a Little Time Off for Bad Behavior
+d57df41e f2082835 GEORGE JONES & JOHNNY PAYCHECK - You Can Have Her
+3871cf7a f2082835 GEORGE STRAIT - The Fireman
+5dcd93e1 f2082835 GLEN CAMPBELL - Rhinestone Cowboy
+51673eef f2082835 HANK WILLIAMS JR. & WAYLON JENNINGS - The Conversation
+6a5d46f5 f2082835 HANK WILLIAMS JR. - A Country Boy Can Survive
+2e786dc5 f2082835 HANK WILLIAMS JR. - I've Been Down
+8f09a67f f2082835 JERRY REED - When You're Hot, You're Hot
+62e35cf2 f2082835 JESSI COLTER - Is There Any Way (You'd Stay Forever)
+3c788e76 f2082835 JOE DIFFIE - Pickup Man
+10dc22ed f2082835 JOHNNY PAYCHECK - Someone To Give My Love To
+9dd059c2 f2082835 LORETTA LYNN - Don't Come Home A-Drinkin' (With Lovin' On Your Mind)
+3ac5ed7b f2082835 MEL MCDANIEL - Louisiana Saturday Night
+25bc582e f2082835 MERLE HAGGARD - Stop The World And Let Me Off
+f3cd1206 f2082835 ROSANNE CASH - Tennessee Flat Top Box
+cb1dd5e1 f2082835 TAMMY WYNETTE - Talkin' To Myself Again
+b4e42fa9 f2082835 THE BELLAMY BROTHERS - Let Your Love Flow
+17b88bb5 f2082835 THE JUDDS - Love Is Alive
+06f77d45 f2082835 THE KENTUCKY HEADHUNTERS - Walk Softly On This Heart Of Mine
+91b53687 f2082835 TONY JOE WHITE - Polk Salad Annie
+ff250c0d f2082835 WAYLON JENNINGS & WILLIE NELSON - Just To Satisfy You
+c2deddec f2082835 WAYLON JENNINGS - Gold Dust Woman
+1bbf48d2 f2082835 WAYLON JENNINGS - Thanks to the Cathouse (I'm in the Doghouse With You)
+ee251418 f2082835 WAYLON JENNINGS - Waymore's Blues
+# --- AfroBank FM (f3992334) ---
+8e8bcde4 f3992334 ALAFIA - Assanssan
+03939be8 f3992334 ALASKA - Accuse
+586b12c3 f3992334 ASAKE - Joha
+b0432f0f f3992334 AYRA STARR - SEX BILLS BASS THRILLS
+1857b393 f3992334 BURNA BOY - Bigger
+ea8eefe7 f3992334 BURNA BOY FT. SEYI VIBEZ - Giza
+eeab569e f3992334 CIZA, THUKUTHELA & JAZZWRLD - Isaka (6am)
+d9af49b7 f3992334 DE MOGUL SA FT. MS MO & MAKHENSA - Oe Batla Kae
+2d0acf30 f3992334 DJ LAG & ROBOT BOII FT. KAMO MPHELA - Shay'sana
+347109f4 f3992334 DJ MORUTI - Milandu Bhe
+89cfc992 f3992334 DOPENATION - KAKALIKA
+a78407e2 f3992334 EPARAPO FT. DELE SOSIMI - From London To Lagos (Bayaka Remix)
+4eaf720e f3992334 FIREBOY DML - Yawa
+1c5fa59e f3992334 HUGH MASEKELA - Run No More (A Vuo Mo)
+3ee071c2 f3992334 KIKI GYAN - Keep On Dancing
+28f70085 f3992334 MANU DIBANGO - Goro City
+e7f0ec5f f3992334 NO11 & AYJAY BOBO FT. MONOCHROME - How Far
+34bb62a1 f3992334 NTOMBI NDABA - Tomorrow
+5fc440d0 f3992334 OFEGE - Burning Jungle
+8740b9b9 f3992334 OMAH LAY - Holy Ghost
+8554c100 f3992334 ORLANDO JULIUS - Disco Hi-Life
+ab5ea645 f3992334 PAT THOMAS FT. EBO TAYLOR - Gye Wani
+e3c55542 f3992334 PHYNO & BURNA BOY - Do I (Remix)
+7fc36b02 f3992334 THE WALKER BROTHERS - Bi Magni
+6d3c7cd8 f3992334 TONY ALLEN & THE AFRO MESSENGERS - No Discrimination
+87ef26db f3992334 UNCLE WAFFLES FT. ROYAL MUSIQ, OHP SAGE & PCEE - Wadibusa
+56a803fe f3992334 When the Lights Go Out - Sarama
+3b0774a7 f3992334 WILLIAM ONYEABOR - Fantastic Man
+c6e29b0f f3992334 YORUBA SINGERS - Black Pepper
+90a9afa7 f3992334 ZAYLEVELTEN - Guap Up
+# --- Vice City FM (f7aa5da0) ---
+58752922 f7aa5da0 ABC - Vanity Kills
+679e284e f7aa5da0 ALEXANDER O'NEAL - Fake
+08fedc02 f7aa5da0 BELOUIS SOME - Imagination
+5d1c4c4e f7aa5da0 BILLY IDOL - Flesh For Fantasy
+914c527a f7aa5da0 BILLY OCEAN - Loverboy
+e8c37827 f7aa5da0 Bryan Ferry - Kiss And Tell
+bd1bdbbf f7aa5da0 CHINA CRISIS - Working With Fire And Steel
+e179f5d0 f7aa5da0 CULTURE CLUB - Miss Me Blind
+17c56d85 f7aa5da0 CURIOSITY KILLED THE CAT - Name And Number

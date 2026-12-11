@@ -1,0 +1,461 @@
+"""Package a single-DLL MKTrainerVI release (embedded core + catalogs).
+
+Default: builds a publishable Public release from this repository, embedding
+resources/shipped (vehicles, peds, locations, clothes, scenarios, songs.cache /
+radio_songs). Optional --data still embeds the full external prop/livery lists.
+--vehicles overrides the shipped vehicle cache with a specific file.
+
+Usage:
+  python tools/package.py
+  python tools/package.py --channel private --no-install
+  python tools/package.py --channel private --workdir MKTrainer-Private
+  python tools/package.py --channel public --workdir MKTrainer-Public
+
+The release folder and zip include LICENSE, NOTICE, THIRD_PARTY_NOTICES.md, and
+a source link. Public packaging never installs into mods folders and refuses a
+tree that still contains private-feature leftovers.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime
+import importlib.util
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import time
+
+SOURCE_URL = "https://github.com/mikakod/MKTrainerVI-Public"
+
+LISTS = [
+    "names.txt",
+    "names2.txt",
+    "props.txt",
+    "property-names.tsv",
+    "liveries.tsv",
+    "unique-variants.tsv",
+    "vehicle-presets.tsv",
+    "ped-models.tsv",
+    "weapon-models.txt",
+]
+
+
+def local_mods_folders() -> list[pathlib.Path]:
+    """Launcher mods folders under %LOCALAPPDATA%; no machine-specific paths."""
+    local = os.environ.get("LOCALAPPDATA")
+    if not local:
+        return []
+    return [
+        pathlib.Path(local) / name / "mods"
+        for name in ("darner", "larp", "victory")
+    ]
+
+
+def _load_private_features(tools_dir: pathlib.Path):
+    path = tools_dir / "private_features.py"
+    if not path.is_file():
+        # A standalone Public tree has no private-feature registry.
+        return None
+    spec = importlib.util.spec_from_file_location("private_features", path)
+    mod = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def scan_private_leftovers(tree: pathlib.Path, tools_dir: pathlib.Path) -> list[str]:
+    pf = _load_private_features(tools_dir)
+    if pf is None:
+        return []
+    needles = pf.all_leftover_needles()
+    bad: list[str] = []
+    for p in tree.rglob("*"):
+        if not p.is_file():
+            continue
+        if any(part in {".git", "target", "__pycache__"} for part in p.parts):
+            continue
+        if p.suffix.lower() not in {".rs", ".toml", ".md", ".txt", ".py", ".cmd"}:
+            continue
+        # Packaging/sync driver text may mention private features by name.
+        if p.name in {
+            "private_features.py",
+            "sync_repos.py",
+            "sync_public.py",
+            "package_repos.py",
+            "package.py",
+        }:
+            continue
+        try:
+            t = p.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        for n in needles:
+            if n in t:
+                bad.append(f"{p.relative_to(tree)}: {n}")
+    for name in pf.private_source_basenames():
+        hit = next(tree.rglob(name), None)
+        if hit is not None and hit.is_file():
+            bad.append(f"{hit.relative_to(tree)}: private source file present")
+    return bad
+
+
+def install_dll(src: pathlib.Path, dest: pathlib.Path) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        shutil.copy(src, dest)
+        print(f"copied to {dest}")
+        return
+    except OSError as e:
+        print(
+            f"{dest} is in use ({e}); the running game keeps this copy until it restarts",
+            file=sys.stderr,
+        )
+    old = dest.with_name("mktrainervi.dll.old")
+    try:
+        old.unlink(missing_ok=True)
+    except OSError:
+        pass
+    try:
+        dest.rename(old)
+    except OSError as e:
+        print(
+            f"could not move {dest} aside ({e}). Waiting until it can be replaced. "
+            "Close the game. Ctrl+C leaves the zip built.",
+            file=sys.stderr,
+        )
+        while True:
+            time.sleep(2)
+            try:
+                shutil.copy(src, dest)
+                print(f"copied to {dest}")
+                return
+            except OSError:
+                pass
+    shutil.copy(src, dest)
+    try:
+        old.unlink(missing_ok=True)
+    except OSError:
+        pass
+    print(f"copied to {dest}")
+
+
+def readme_body(*, shipped: bool, vehicles: bool) -> str:
+    note = ""
+    spawn = (
+        "  Start the game and press F11. The first time you open Spawn Vehicle, the\n"
+        "  game is scanned and the result is saved in mods\\mktrainervi\\vehicles.cache.txt."
+    )
+    if shipped or vehicles:
+        note = (
+            "This build includes vehicle, ped, place, clothes, scenario, and radio song\n"
+            "catalogs. Spawn Vehicle, People, Locations, and Find Song open with those\n"
+            "lists; you do not have to discover everything in-game first.\n\n"
+        )
+        spawn = "  Start the game and press F11. Spawn / Find Song already include the shipped catalogs."
+    return (
+        "MKTrainerVI - In-Game Trainer Menu\n"
+        f"Source: {SOURCE_URL}\n"
+        "License: GPL-3.0-or-later (see LICENSE in this folder)\n"
+        "Third-party notices and license texts: THIRD_PARTY_NOTICES.md\n\n"
+        + note
+        + """See changelog.txt for what changed in this version.
+
+Quick Install:
+  Close the game. Put mktrainervi.dll next to MKTrainer-Setup.cmd and run it.
+  It copies the DLL into every launcher mods folder it finds:
+    %LOCALAPPDATA%\\darner\\mods\\
+    %LOCALAPPDATA%\\larp\\mods\\
+    %LOCALAPPDATA%\\victory\\mods\\
+    %DARNER_HOME%\\mods\\   (only if DARNER_HOME is set and that folder exists)
+  It creates mods when the launcher folder is there and mods is not.
+"""
+        + spawn
+        + """
+  MKTrainer-Remove.cmd removes the DLL and keeps mods\\mktrainervi\\ (settings,
+  the log, and that cache). It does not remove a DLL you copied into a portable
+  Larp mods folder.
+
+MKTrainer-Setup.cmd only copies the DLL. If it does not (no launcher folder, the
+game still has the file open, or the script stops for any other reason), copy
+mktrainervi.dll into the mods folder yourself. That copy is a complete install.
+The launcher loads the DLL directly.
+
+Manual Install (one copy; Larp loads each folder it searches):
+  - Darner:  %DARNER_HOME%\\mods\\ when DARNER_HOME is set, otherwise
+             %LOCALAPPDATA%\\darner\\mods\\
+  - Larp:    <Larp>\\mods\\ (beside the launcher, or beside bin) or
+             %LOCALAPPDATA%\\larp\\mods\\
+  - VIctory and forks that keep its folder: %LOCALAPPDATA%\\victory\\mods\\
+
+Controls (menu closed, game focused; saved under Settings > Hotkeys):
+  F11   Open / close menu. With a prompt up, opening lands on that action.
+  F6    Do what the closed-menu prompt offers.
+  F5    Toggle first person.
+  Off   Noclip, Heal, Repair Car, Teleport to Waypoint, Clear Wanted, Autopilot (bind them yourself).
+  Pad   Controller is on by default (Settings > Controller turns it off).
+        R1/RB + D-pad left opens the menu. D-pad moves, D-pad right and Cross/A run,
+        Circle/B goes back, Triangle/Y searches, L1/LB + D-pad up or down jumps ten rows,
+        R1/RB + D-pad down is first person.
+
+Menu (arrows, or numpad 8/2/4/6/5 for up/down/left/right/enter):
+  Up/Down     Previous / next row
+  Left        Back. On a slider, previous value. On a hotkey row, previous F-key.
+  Right       Open or run. On a slider, next value. On a hotkey row, next F-key.
+              Saved Position: save over it. Saved Person: save the closest over it.
+  Enter       Same as Right, except a hotkey row starts capture.
+              Saved Position: go there (empty slot saves here). Saved Person: spawn.
+  Bksp        Back, without changing a slider or hotkey.
+  PgUp/PgDn   Jump 10 rows. Home/End: first/last row.
+  Tab         Search this catalog, or every section. On a filled Saved Position, rename.
+  Esc         Leave search, cancel rename, or cancel hotkey capture.
+  Mouse       Hold Alt, then left-click a row (same as Enter) or Back.
+
+Search: letters, digits, space (40). Bksp deletes, or leaves when empty. Enter runs.
+Rename: letters, digits, space (24). Enter or Right saves. Esc cancels.
+
+Noclip, jetpack, and free camera (menu closed; speed starts at Normal):
+  W/S forward/back, A/D strafe, Space up, Ctrl down, Shift x3.
+  PgUp or RB alone: faster. PgDn or LB alone: slower.
+  Jetpack is off in a vehicle and while noclip is on. Free camera is slower and the mouse aims.
+
+Highlights:
+  - Player           God Mode, Heal, Armor, stamina, focus, Super Sprint, Super Strength, No Ragdoll,
+                     Protections, Movement (Noclip, speed, return, jetpack), Camera & HUD
+  - Vehicles         Fix, Flip, Spawn Vehicle (class groups from the game, search, Recents), Bring, Lock,
+                     Garage, Tuning & Repair, Customization, Controls (speedometer), Delete Last / All
+  - Police           Clear Wanted, Wanted +1, Never Wanted, Police/Everyone Ignore, Suspect Stars
+  - Teleport         Waypoint, Objective, Nuke, Locations, 10 named Saved Positions
+  - Weapons          Give Weapons, Loadouts, Infinite Ammo, No Reload, Special Ammo, Weapons Anywhere
+  - Money            Give Cash, Wallet & Bank, relationship, criminal profiles
+  - World            ESP (Gold emission loot, light-blue animals, grey NPCs, box styles, themes,
+                     proportions, labels, range), Weather, Time, Slow Motion, Population, Props, Story skips
+  - People           Spawn Person x1/x10/x20, Recents, Spawn Enemies, Delete Spawned People, Saved People,
+                     Guards, NPC Inspector, Scenarios
+  - Character        Switch Jason/Lucia, Switch Model (nearest/Vicki/Mandy), Clothes, Clothes Catalog,
+                     Body physics & shape, Condition
+  - Settings         Controller, Prompts, Alt + Mouse, Streamer Mode, Menu Position, Language,
+                     Hotkeys (any key/combo via Enter, or F1-F12 via Left/Right; includes Repair Car),
+                     Reset Everything, Unload MKTrainerVI
+
+Note: Back up your saves before experimenting. MKTrainerVI checks the game build (1.0.2.1) and
+stays inactive on unsupported executables.
+"""
+    )
+
+
+def package(
+    *,
+    workdir: pathlib.Path,
+    out: pathlib.Path,
+    channel: str = "public",
+    shipped: bool = True,
+    data: pathlib.Path | None = None,
+    vehicles: pathlib.Path | None = None,
+    vehicle_names: pathlib.Path | None = None,
+    install: bool | None = None,
+    mods: list[pathlib.Path] | None = None,
+    workspace_tools: pathlib.Path | None = None,
+) -> pathlib.Path:
+    """Build one release folder + zip. Returns path to mktrainervi.dll."""
+    workdir = workdir.resolve()
+    channel = channel.lower().strip()
+    if channel not in {"private", "public"}:
+        raise SystemExit(f"channel must be private or public, got {channel!r}")
+
+    tools_dir = workspace_tools or (workdir / "tools")
+    if not (workdir / "Cargo.toml").is_file():
+        raise SystemExit(f"{workdir}: missing Cargo.toml")
+
+    if channel == "public":
+        # Prefer the workspace registry (mirrors omit private_features.py).
+        ws_tools = pathlib.Path(__file__).resolve().parent
+        scan_tools = ws_tools if (ws_tools / "private_features.py").is_file() else tools_dir
+        bad = scan_private_leftovers(workdir, scan_tools)
+        if bad:
+            print("PUBLIC PACKAGE BLOCKED — private-feature leftovers:", file=sys.stderr)
+            for b in bad:
+                print(" ", b, file=sys.stderr)
+            raise SystemExit(1)
+
+    if data is None and vehicles is None and not shipped:
+        raise SystemExit("pass --shipped (default), --data, or --vehicles")
+    if data is not None:
+        missing = [f for f in LISTS if not (data / f).is_file()]
+        if missing:
+            raise SystemExit(f"{data}: missing {', '.join(missing)}")
+    names = vehicle_names or (workdir / "resources" / "shipped" / "vehicles.names.txt")
+    if vehicles is not None:
+        if not vehicles.is_file():
+            raise SystemExit(f"{vehicles}: not a file")
+        if not names.is_file():
+            raise SystemExit(f"{names}: not a file (pass --vehicle-names)")
+
+    if install is None:
+        install = channel == "private"
+
+    target = workdir / "target" / f"package-{channel}"
+    if vehicles is not None and data is None:
+        target = workdir / "target" / f"package-{channel}-vehicles"
+
+    env = dict(os.environ)
+    features: list[str] = []
+    if shipped:
+        features.append("shipped")
+    if data is not None:
+        env["MK_DATA"] = str(data.resolve())
+        features.append("embed")
+    if vehicles is not None:
+        env["MK_VEHICLE_CACHE"] = str(vehicles.resolve())
+        env["MK_VEHICLES"] = str(names.resolve())
+        features.append("local_vehicles")
+
+    def cargo(*args, **extra):
+        subprocess.run(
+            ["cargo", "build", "--release", "--target-dir", str(target), *args],
+            cwd=workdir,
+            check=True,
+            env=dict(env, **extra),
+        )
+
+    print(f"package [{channel}] from {workdir}")
+    cargo("-p", "mktrainervi-core", "--no-default-features", "--features", ",".join(features))
+    core = target / "release" / "mktrainervi_core.dll"
+    cargo("-p", "mktrainervi", "--features", "embed", MK_CORE=str(core))
+
+    ver = "0.0.0"
+    for line in (workdir / "Cargo.toml").read_text(encoding="utf-8").splitlines():
+        if line.startswith('version = "'):
+            ver = line.split('"', 2)[1]
+            break
+    git = subprocess.run(
+        ["git", "rev-parse", "--short", "HEAD"],
+        cwd=workdir,
+        capture_output=True,
+        text=True,
+    )
+    commit = git.stdout.strip() if git.returncode == 0 else ""
+    date = datetime.date.today().isoformat()
+    # Shipped vehicle/ped catalogs are the normal release; no special folder suffix.
+    if shipped or vehicles is not None:
+        name = f"MKTrainerV{ver}"
+    else:
+        name = f"mktrainervi-{date}-{commit}" if commit else f"mktrainervi-{date}"
+
+    out = out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    d = out / name
+    shutil.rmtree(d, ignore_errors=True)
+    d.mkdir(parents=True)
+    shutil.copy(target / "release" / "mktrainervi.dll", d / "mktrainervi.dll")
+    for extra in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
+        src = workdir / extra
+        if not src.is_file():
+            raise SystemExit(f"{src}: missing (the release must carry its license and notices)")
+        shutil.copy2(src, d / extra)
+    notice = workdir / "NOTICE"
+    if notice.is_file():
+        shutil.copy2(notice, d / "NOTICE")
+    (d / "README.txt").write_text(
+        readme_body(shipped=shipped, vehicles=vehicles is not None),
+        encoding="utf-8",
+        newline="\n",
+    )
+    CRLF = "\r\n"
+    for script in ("MKTrainer-Setup.cmd", "MKTrainer-Remove.cmd"):
+        src = workdir / "tools" / script
+        if not src.is_file():
+            raise SystemExit(f"{src}: missing")
+        lines = src.read_text(encoding="utf-8").splitlines()
+        (d / script).write_bytes((CRLF.join(lines) + CRLF).encode("ascii"))
+    changes = workdir / "changelog.txt"
+    if not changes.is_file():
+        raise SystemExit("changelog.txt is missing")
+    (d / "changelog.txt").write_bytes(
+        (CRLF.join(changes.read_text(encoding="utf-8").splitlines()) + CRLF).encode("utf-8")
+    )
+    # Channel marker for humans / automation.
+    (d / "CHANNEL.txt").write_text(
+        f"{channel}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    zip_path = shutil.make_archive(str(out / name), "zip", d)
+    dll = d / "mktrainervi.dll"
+    print(f"{dll} ({dll.stat().st_size // 1024} KB), {zip_path}")
+
+    if install:
+        if channel != "private":
+            raise SystemExit("refusing to auto-install a non-private package into mods folders")
+        for folder in mods if mods is not None else local_mods_folders():
+            if not folder.as_posix().strip("/"):
+                continue
+            install_dll(dll, folder / "mktrainervi.dll")
+    return dll
+
+
+def main(argv: list[str] | None = None) -> int:
+    repo = pathlib.Path(__file__).resolve().parents[1]
+    ap = argparse.ArgumentParser(description="Package a single-DLL MKTrainerVI release.")
+    ap.add_argument("--data", type=pathlib.Path, help="directory containing the external data lists")
+    ap.add_argument("--vehicles", type=pathlib.Path, help="override: vehicles.cache.txt to embed")
+    ap.add_argument("--vehicle-names", type=pathlib.Path, help="model<TAB>name table used with --vehicles")
+    ap.add_argument("--shipped", action="store_true", default=True, help="embed resources/shipped (default)")
+    ap.add_argument("--no-shipped", action="store_false", dest="shipped", help="do not embed shipped catalogs")
+    ap.add_argument(
+        "--channel",
+        choices=("private", "public"),
+        default="public",
+        help="public (default, no private features, never installs) or private (full dev tree)",
+    )
+    ap.add_argument(
+        "--workdir",
+        type=pathlib.Path,
+        default=None,
+        help="trainer tree to build (default: this repository's root)",
+    )
+    ap.add_argument(
+        "--install",
+        action="store_true",
+        default=None,
+        help="copy DLL into local mods folders (default: on for private, off for public)",
+    )
+    ap.add_argument("--no-install", action="store_true", help="do not copy DLL into mods folders")
+    ap.add_argument(
+        "out",
+        nargs="?",
+        type=pathlib.Path,
+        default=None,
+        help="output directory (default: dist under this repository)",
+    )
+    a = ap.parse_args(argv)
+
+    if a.workdir is None:
+        a.workdir = repo
+    if a.out is None:
+        a.out = repo / "dist"
+    install: bool | None
+    if a.no_install:
+        install = False
+    elif a.install:
+        install = True
+    else:
+        install = None
+
+    package(
+        workdir=a.workdir,
+        out=a.out,
+        channel=a.channel,
+        shipped=a.shipped,
+        data=a.data,
+        vehicles=a.vehicles,
+        vehicle_names=a.vehicle_names,
+        install=install,
+        workspace_tools=pathlib.Path(__file__).resolve().parent,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
