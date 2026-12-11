@@ -1,5 +1,8 @@
 MKTrainerVI
 
+0.0.21
+- Added First Person in Vehicles under Player > Camera & HUD: first person engages when you enter a vehicle and your previous camera returns when you leave. Off by default.
+
 0.0.20
 - Removed the right-stick first-person shortcut. First person still works with R1/RB + D-pad down or the First Person hotkey.
 

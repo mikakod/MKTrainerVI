@@ -10,7 +10,7 @@ fn current() -> String {
     let b = |f: &AtomicBool| u8::from(f.load(Ordering::Relaxed));
     format!(
         "toggles={:x}\npeople={}\ntraffic={}\nweather={}\nesp_mode={}\nesp_range={}\nesp_box={}\nesp_loot={}\nesp_theme={}\nesp_shape={}\nesp_labels={}\ncrime_lock={}\ngod={}\nammo={}\nstamina={}\nnever_wanted={}\nmenu_corner={}\nfly_speed={}\nguards={}\nbody_physics={}\nbody_physics2={}\nkey_open={:x}\nkey_act={:x}\nvignette={}\nlang={}\nlang_chosen=1\nwelcome_seen={}\nkey_fp={:x}\nkey_noclip={:x}\nkey_heal={:x}\nkey_repair={:x}\nkey_waypoint={:x}\nkey_wanted={:x}\nkey_autopilot={:x}\nkey_god={:x}\nkey_never_wanted={:x}\nkey_escape={:x}\nkey_weapons={:x}\nkey_summon={:x}\nkey_esp={:x}\nkey_next_song={:x}\nkey_prev_song={:x}\npad_on={}\nprompts={}\nalt_mouse={}\nstreamer={}\nlaw_diff={}\nlaw_cops={}\nworld_flow={}\nworld_season={}\nworld_rain={}\nworld_wind={}\nworld_sea={}\ncondition_sweat={}\ncondition_soak={}\ncondition_mood={}\ncondition_breath={}\nrun_speed={}\nclean_rec={}\n",
-        crate::toggles::bits() & !(1 << crate::toggles::NOCLIP | 1 << crate::toggles::FREECAM | 1 << crate::toggles::JETPACK),
+        crate::toggles::saved_bits(),
         crate::toggles::LEVEL[0].load(Ordering::Relaxed),
         crate::toggles::LEVEL[1].load(Ordering::Relaxed),
         crate::toggles::WEATHER.load(Ordering::Relaxed),

@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-pub const NAMES: [&str; 44] = [
+pub const NAMES: [&str; 45] = [
     "No Reload",
     "No Ragdoll",
     "No Fall Damage",
@@ -51,6 +51,7 @@ pub const NAMES: [&str; 44] = [
     "Killable Story NPCs",
     "Remove Letterbox",
     "Vignette",
+    "First Person in Vehicles",
 ];
 const AMMO: usize = 0;
 const RAGDOLL: usize = 1;
@@ -96,6 +97,7 @@ pub const RIOT: usize = 40;
 pub const ANYONE_DIES: usize = 41;
 const NO_BARS: usize = 42;
 pub const VIGNETTE_BIT: usize = 43;
+pub const AUTO_FPP: usize = 44;
 pub static DEV_OFF: AtomicU32 = AtomicU32::new(0);
 pub const DEV_SPEEDO: u32 = 1;
 pub const DEV_ALPHA: u32 = 2;
@@ -120,6 +122,8 @@ const SEE_THROUGH_ALPHA: u64 = 110;
 pub static SPEED: AtomicU32 = AtomicU32::new(0x7fc0_0000);
 static TOP_SPEED: AtomicU32 = AtomicU32::new(0);
 static GAME_FIRST_PERSON: AtomicBool = AtomicBool::new(false);
+static AUTO_IN_VEHICLE: AtomicBool = AtomicBool::new(false);
+static AUTO_FPP_HELD: AtomicBool = AtomicBool::new(false);
 const GET_VEHICLE_ESTIMATED_MAX_SPEED: u64 = 0x6EAD_60F4_01AD_0CBB;
 const IS_FIRST_PERSON_CAMERA_ACTIVE: u64 = 0xE391_F2AC_5DB3_E2CB;
 const CAM_SETTINGS: u64 = 0x0507_3C20;
@@ -367,6 +371,16 @@ pub fn bits() -> u64 {
     ON.load(Ordering::Relaxed)
 }
 
+/// Toggle bits safe to persist: transient camera/flight modes stay off, and
+/// First Person is not saved while the vehicle auto-toggle owns it.
+pub fn saved_bits() -> u64 {
+    let mut b = bits() & !(1 << NOCLIP | 1 << FREECAM | 1 << JETPACK);
+    if AUTO_FPP_HELD.load(Ordering::Relaxed) {
+        b &= !(1 << FIRST_PERSON);
+    }
+    b
+}
+
 pub(crate) fn clear_transient() {
     ON.fetch_and(!(1 << NOCLIP | 1 << FREECAM | 1 << JETPACK), Ordering::Relaxed);
 }
@@ -429,6 +443,22 @@ fn apply(i: usize, c: &Ctx, first: bool, slow: bool) {
                 let m = (0..3).find(|&m| native(IS_IN_GAMEPLAY_CAM_VIEW_MODE, &[m]).is_some_and(|r| r[0] & 0xff != 0));
                 VIEW_MODE.store(m.unwrap_or(1) as u32, Ordering::Relaxed);
                 FIRST_PERSON_ON.store(true, Ordering::Relaxed);
+            }
+        }
+        AUTO_FPP => {
+            let in_vehicle = c.veh.is_some();
+            let was_in_vehicle = AUTO_IN_VEHICLE.swap(in_vehicle, Ordering::Relaxed);
+            let (engage, release, held) = auto_fpp_step(in_vehicle, was_in_vehicle, is_on(FIRST_PERSON), AUTO_FPP_HELD.load(Ordering::Relaxed));
+            if engage {
+                // Mark the hold before the bit is set: a settings save must
+                // never persist an auto-owned First Person bit.
+                AUTO_FPP_HELD.store(true, Ordering::Relaxed);
+                ON.fetch_or(1 << FIRST_PERSON, Ordering::Relaxed);
+            } else if release {
+                ON.fetch_and(!(1 << FIRST_PERSON), Ordering::Relaxed);
+                AUTO_FPP_HELD.store(false, Ordering::Relaxed);
+            } else {
+                AUTO_FPP_HELD.store(held, Ordering::Relaxed);
             }
         }
         FOCUS => ent(SET_SPECIAL_ABILITY_METER, c.ped, &[0, f(1.0)]),
@@ -515,6 +545,22 @@ fn apply(i: usize, c: &Ctx, first: bool, slow: bool) {
             }
         }),
         _ => {}
+    }
+}
+
+/// Carry First Person across a vehicle enter/leave edge. Returns whether to
+/// engage or release the camera and whether the auto-toggle still owns it.
+fn auto_fpp_step(in_vehicle: bool, was_in_vehicle: bool, fp_on: bool, held: bool) -> (bool, bool, bool) {
+    if in_vehicle && !was_in_vehicle && !fp_on {
+        (true, false, true)
+    } else if !in_vehicle && was_in_vehicle && held {
+        (false, true, false)
+    } else if in_vehicle && held && !fp_on {
+        // The player turned First Person off by hand while driving;
+        // leaving the vehicle should not fight them.
+        (false, false, false)
+    } else {
+        (false, false, held)
     }
 }
 
@@ -818,6 +864,13 @@ fn restore(i: usize, c: &Ctx) {
             FIRST_PERSON_ON.store(false, Ordering::Relaxed);
             native(CLEAR_GAMEPLAY_CAM_SCRIPT_STATE, &[]);
             native(SET_GAMEPLAY_CAM_BASE_VIEW_MODE, &[u64::from(VIEW_MODE.load(Ordering::Relaxed))]);
+        }
+        AUTO_FPP => {
+            if AUTO_FPP_HELD.load(Ordering::Relaxed) {
+                ON.fetch_and(!(1 << FIRST_PERSON), Ordering::Relaxed);
+                AUTO_FPP_HELD.store(false, Ordering::Relaxed);
+            }
+            AUTO_IN_VEHICLE.store(false, Ordering::Relaxed);
         }
         SPEEDO => SPEED.store(f32::NAN.to_bits(), Ordering::Relaxed),
         SEE_THROUGH => ent(RESET_ENTITY_ALPHA, c.ped, &[]),
@@ -1198,6 +1251,8 @@ pub fn restore_run(g: &crate::locate::Game) {
 pub fn shutdown() {
     SHUTTING_DOWN.store(true, Ordering::SeqCst);
     FIRST_PERSON_ON.store(false, Ordering::SeqCst);
+    AUTO_FPP_HELD.store(false, Ordering::SeqCst);
+    AUTO_IN_VEHICLE.store(false, Ordering::SeqCst);
     let g = *RUN_GAME.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(g) = g {
         restore_run(&g);
@@ -1435,5 +1490,21 @@ mod tests {
         assert_eq!((VIGNETTES[5].0, f(pink), f(pink + 12)), ("Pink", 1.0, 0.6));
         assert_eq!((VIGNETTES[1].0, f(PRESETS + 16 + 12)), ("Off", 0.0));
         assert!(c.len() <= 0x1000);
+    }
+
+    #[test]
+    fn auto_fpp_follows_vehicle_edges() {
+        use super::auto_fpp_step;
+        // Entering with First Person off takes it and remembers the hold.
+        assert_eq!(auto_fpp_step(true, false, false, false), (true, false, true));
+        // Entering with First Person already on leaves it alone.
+        assert_eq!(auto_fpp_step(true, false, true, false), (false, false, false));
+        // Leaving gives the camera back only when the toggle owned it.
+        assert_eq!(auto_fpp_step(false, true, true, true), (false, true, false));
+        assert_eq!(auto_fpp_step(false, true, true, false), (false, false, false));
+        // Turning First Person off by hand while driving ends the hold.
+        assert_eq!(auto_fpp_step(true, true, false, true), (false, false, false));
+        assert_eq!(auto_fpp_step(true, true, true, true), (false, false, true));
+        assert_eq!(auto_fpp_step(false, false, false, false), (false, false, false));
     }
 }
