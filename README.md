@@ -1,4 +1,4 @@
-<h1 align="center">MKTrainerVI</h1>
+<h1 align="center">MKTrainerVI - WIP</h1>
 
 <p align="center">
   <img src="https://img.shields.io/badge/LAUNCHERS-DARNER%20%C2%B7%20LARP%20%C2%B7%20VICTORY-17a398?style=for-the-badge" alt="Darner, Larp, and VIctory">
