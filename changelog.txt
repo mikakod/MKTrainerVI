@@ -1,5 +1,10 @@
 MKTrainerVI
 
+0.0.22
+- Controller: fixed the menu opening, closing, or navigating by itself on some pads and layers. Held buttons now read steadily, and a held open combo no longer re-fires.
+- Alt + Mouse now works on Vodka, Larp, and Darner: the cursor moves freely and left-click runs the row or Back.
+- On Vodka, Larp, and Darner, First Person and Prompt Action start on F3 / F4 so they no longer clash with the layer's own F5 / F6 keys. A bind still on the old default moves over; your own binds are kept.
+
 0.0.21
 - Added First Person in Vehicles under Player > Camera & HUD: first person engages when you enter a vehicle and your previous camera returns when you leave. Off by default.
 

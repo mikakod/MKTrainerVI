@@ -86,23 +86,27 @@ Want to add your language? See [Menu Translations](#menu-translations) under Con
 
 ## Installation
 
-Supports **Darner**, **Larp**, and **VIctory** (including forks that keep VIctory's mods folder). Always back up your saves first, no matter what mod you're loading. Close the game before copying; a running game locks the DLL.
+Supports **Darner**, **Larp**, **VIctory** (including forks that keep VIctory's mods folder), and **Vodka**. Always back up your saves first, no matter what mod you're loading. Close the game before copying; a running game locks the DLL.
 
 The packaged download is one file, `mktrainervi.dll`. The core is inside it. A `cargo build --release` build is two files; see [Development builds](#development-builds) below. `MKTrainer-Setup.cmd` only copies the loader.
 
 ### Option A: Automated (`MKTrainer-Setup.cmd`)
 
 1. Put `mktrainervi.dll`, `MKTrainer-Setup.cmd`, and `MKTrainer-Remove.cmd` in the same folder.
-2. Double-click `MKTrainer-Setup.cmd`. It copies `mktrainervi.dll` into **every** launcher folder it finds, and creates `mods` when the launcher folder exists but `mods` does not:
-   - `%LOCALAPPDATA%\darner\mods\`
+2. Double-click `MKTrainer-Setup.cmd`. It looks for the launchers already installed on this PC and copies the DLL into each one it finds:
    - `%LOCALAPPDATA%\larp\mods\`
-   - `%LOCALAPPDATA%\victory\mods\`
-   - `%DARNER_HOME%\mods\`, only when `DARNER_HOME` is set and that folder already exists
+   - `%LOCALAPPDATA%\darner\mods\`, and it turns Darner's mods folder on (see below)
+   - `%LOCALAPPDATA%\victory\mods\` and `revictory`-style forks
+   - the folder Vodka's launcher names, when Vodka is installed
+
+   A launcher that was never started is skipped: the script never creates a launcher folder. It does create the `mods` folder inside a launcher it found. For a portable copy that lives elsewhere, name its folder: `MKTrainer-Setup.cmd "E:\path\Larp"`.
 3. Start the game and press **F11**.
 
-`MKTrainer-Remove.cmd` deletes `mktrainervi.dll` from those same folders. It leaves `mods\mktrainervi\` (your `settings.txt`, `mktrainervi.log`, and `vehicles.cache.txt`). It does not delete a DLL you copied into a portable Larp `mods` folder.
+Recent Darner (v2026-12-11 and newer) loads `mods\` by default; `DARNER_NO_MODS=1` disables it. Older builds (around v2026.12.08) only load `mods\` when `DARNER_MODS=1` is in `darner-settings.txt`. The setup script adds that line for the older builds (harmless on newer ones), keeps every other setting, and saves the file from before the change once as `darner-settings.txt.mktrainervi-backup`. Saves, data, caches and logs are left alone.
 
-`MKTrainer-Setup.cmd` only copies `mktrainervi.dll` into a mods folder. If that copy does not happen — no launcher folder was found, the game still has the file open, or the script stops for any other reason — copy the DLL yourself with the table below. A DLL in the right mods folder is a complete install. The launcher loads that file directly.
+`MKTrainer-Remove.cmd` deletes `mktrainervi.dll` from those same folders. It leaves `mods\mktrainervi\` (your `settings.txt`, `mktrainervi.log`, and `vehicles.cache.txt`) and leaves `darner-settings.txt` alone, switch included, because other Darner mods rely on it. It also accepts one portable Larp folder: `MKTrainer-Remove.cmd "E:\path\Larp"`.
+
+`MKTrainer-Setup.cmd` only copies `mktrainervi.dll` into a mods folder (and flips Darner's mods switch). If that copy does not happen — the game still has the file open, a folder is read-only, or the launcher lives somewhere the script did not look — copy the DLL yourself with the table below. A DLL in the right mods folder is a complete install. The launcher loads that file directly. Each folder gets an `[OK]` or `[!]` line, and the script exits non-zero if any copy failed or Darner's switch could not be set.
 
 ### Option B: Manual copy
 
@@ -110,9 +114,10 @@ One copy is enough. Larp loads a DLL from each folder it searches, so do not lea
 
 | Launcher | Where the DLL goes |
 |---|---|
-| **Darner** | `%DARNER_HOME%\mods\mktrainervi.dll` when `DARNER_HOME` is set. Otherwise `%LOCALAPPDATA%\darner\mods\mktrainervi.dll`. |
-| **Larp** | `<Larp>\mods\mktrainervi.dll` (the `mods` folder beside the launcher, or beside `bin` when the exe is in `bin`). Larp also loads `%LOCALAPPDATA%\larp\mods\mktrainervi.dll`. |
-| **VIctory** and forks that keep its folder | `%LOCALAPPDATA%\victory\mods\mktrainervi.dll` |
+| **Darner** | `%DARNER_HOME%\mods\mktrainervi.dll` when `DARNER_HOME` is set, otherwise the folder picked in its F1 menu or `%LOCALAPPDATA%\darner\mods\mktrainervi.dll`. Recent Darner loads mods by default; on older builds add `DARNER_MODS=1` to that home's `darner-settings.txt`. |
+| **Larp** | `<Larp>\mods\mktrainervi.dll` (the `mods` folder beside the launcher, or beside `bin` when the exe is in `bin`). A portable Larp only reads its own `mods`; the default `%LOCALAPPDATA%\larp\mods\mktrainervi.dll` is used when that launcher home exists. |
+| **VIctory** and forks that keep its folder | `%LOCALAPPDATA%\victory\mods\mktrainervi.dll` (or `%LOCALAPPDATA%\revictory\mods\`, and so on) |
+| **Vodka** | `<folder named in %APPDATA%\app.skuza.vodka\launcher-config.json as paths.larpExe>\mods\mktrainervi.dll` |
 
 ### Development builds
 
@@ -134,11 +139,13 @@ Binds are saved in `mods\mktrainervi\settings.txt` and restored on the next laun
 
 Rebind these under **Settings > Hotkeys**. **Enter** starts capture: press a key, or hold **Ctrl**, **Shift**, or **Alt** with it. **Left** / **Right** step through **F1**–**F12**. **Esc** cancels capture. **Bksp** clears an optional bind. Menu Toggle and Prompt Action cannot be cleared.
 
+> **On Vodka, Larp, and Darner** those layers keep **F5**–**F10** for their own hotkeys (on-foot mode, cursor lock, first person, auto-center, perf HUD, settings). So there the trainer starts **First Person on F3** and **Prompt Action on F4** instead of F5/F6, and a bind still on the old F5/F6 default moves over automatically. Menu Toggle stays **F11**. Any key you set yourself is always honored.
+
 | Action | Default | What it does |
 |---|---|---|
 | **Menu Toggle** | **F11** | Opens or closes the menu. If a prompt is on screen, opening the menu lands on that action. |
-| **Prompt Action** | **F6** | Does what the closed-menu prompt offers (flipped car, locked car, tracker, wanted level). |
-| **First Person** | **F5** | Toggles the first-person camera. The **First Person in Vehicles** toggle can engage it automatically in cars. |
+| **Prompt Action** | **F6** (F4 on Vodka/Larp/Darner) | Does what the closed-menu prompt offers (flipped car, locked car, tracker, wanted level). |
+| **First Person** | **F5** (F3 on Vodka/Larp/Darner) | Toggles the first-person camera. The **First Person in Vehicles** toggle can engage it automatically in cars. |
 | **Noclip** | **Off** | Toggles noclip. No key until you bind one. |
 | **Heal** | **Off** | Full health. No key until you bind one. |
 | **Repair Car** | **Off** | Repairs the car you are in or next to. No key until you bind one. |
@@ -188,7 +195,7 @@ Arrow keys and the numpad share one layout. Numpad 8 / 2 / 4 / 6 / 5 match Up / 
 | **Home** / **End** | First row / last row. |
 | **Tab** | Search. Inside Spawn Vehicle or a People catalog, search that list. On any other page, search every section. On an occupied Saved Position, rename it. |
 | **Esc** | Leave search, cancel a rename, or cancel hotkey capture. |
-| **Alt + Mouse** | Hold **Alt** to move over a row and left-click to run it (same as Enter). Left-click **Back**. Toggle under Settings (on by default). |
+| **Alt + Mouse** | Hold **Alt** to move over a row and left-click to run it (same as Enter). Left-click **Back**. Toggle under Settings (on by default). On Vodka/Larp/Darner the trainer briefly asks the layer to free the cursor (its own F6 cursor-lock toggle) while you hold Alt, then hands it back — so the mouse is not pinned to the center and the camera does not drift. |
 
 ### Search and rename
 
@@ -248,7 +255,10 @@ That writes `dist\MKTrainerV<version>.zip` and its folder. Use `python tools\pac
 ## Troubleshooting
 
 - **Menu does not appear:** The game executable has to be build `1.0.2.1`. The log is `mods\mktrainervi\mktrainervi.log` when that folder exists, otherwise `mods\mktrainervi.log`, and it records whether the core attached.
-- **`MKTrainer-Setup.cmd` finds nothing:** It only looks for `%LOCALAPPDATA%\darner`, `%LOCALAPPDATA%\larp`, `%LOCALAPPDATA%\victory`, and an existing `%DARNER_HOME%`. For a portable Larp that has never created the AppData folder, copy `mktrainervi.dll` to `<Larp>\mods\`.
+- **Controller opens/closes the menu by itself or does random inputs:** Fixed — the pad's last report is now held between reads instead of dropping to nothing on every poll, so a held combo no longer re-fires. This mostly affected pads read only through raw HID (for example a Victrix Pro BFG in PlayStation mode on Vodka, which has no generic-HID module of its own). If it still happens, turn **Settings > Controller** off and back on, and check the log's `pad: … gamepad interface(s) open` line.
+- **Phone opens by itself while using a controller (Vodka):** That is the layer, not the trainer: Vodka turns DualSense/DS4 **touchpad swipes into D-pad-Up**, which opens the in-game phone. Set `LARP_DS_TOUCHPAD=0` (or `map`) in Vodka's environment to stop it, or avoid brushing the touchpad. The trainer cannot change this without patching the layer.
+- **Alt + Mouse cursor or clicks (Vodka/Larp/Darner):** Those layers capture the mouse in mouse-and-keyboard mode. While you hold Alt in the open menu the trainer asks the layer to free the cursor (its own F6 cursor-lock toggle) and restores it on release, and it reads clicks directly so they run the row or Back even where the overlay does not receive mouse messages. Make sure **Settings > Alt + Mouse** is on. Vodka's `NativeAim=0` recenter mode is the one case not covered (the default `NativeAim=1` is); pressing the layer's own F6 also frees the cursor manually.
+- **`MKTrainer-Setup.cmd` finds nothing:** It only installs into launchers that are already on the PC, and a launcher that was never started leaves no folder to find. Start your launcher once, close it, then run the script again. It looks at `%LOCALAPPDATA%\larp`, `%LOCALAPPDATA%\darner`, `%LOCALAPPDATA%\*victory`, Vodka's launcher config, and the folder the script sits in. For a portable Larp that lives elsewhere, pass its folder: `MKTrainer-Setup.cmd "E:\path\Larp"`. A copy that fails (game running, permissions) is shown as `[!]` and the script exits non-zero.
 - **Spawn Vehicle is empty:** Packaged builds ship a vehicle catalog. If the list is still empty, the game may be rejecting models on this build, or you are on a two-DLL dev build without `shipped`. A player-side `mods\mktrainervi\vehicles.cache.txt` overrides the embedded list; delete it to fall back to what the DLL ships.
 - **Two-DLL build shows an empty prop or building list:** Put the data lists in `mods\mktrainervi\` (the same folder as the log). A packaged DLL already contains the shipped catalogs; `tools\package.py --data <lists_folder>` adds the external prop and building lists.
 - **Radio shows hashes instead of names:** Station and track ids are read live. Packaged builds ship `radio_songs.txt` / `songs.cache.txt` for cold titles and playable paths. The trainer also learns titles from the station schedule as you listen (cached in `settings.txt` as `radiolivetitleN`, up to 512 songs). Optional `radio_names.txt` (`<hash> <name>` per line) beside the log adds more labels.
@@ -287,15 +297,13 @@ Submissions are licensed under the project's [GPL-3.0-or-later](LICENSE) license
 
 - MKTrainerVI invokes game script natives and script-thread hooks rather than patching gameplay state blindly; inline hooks verify expected bytes before attaching and deactivate individually on mismatch.
 - Built on several trainers and mod menus, including [WorldSmith](https://github.com/worldsmithh/WorldSmithTrainerVI) by worldsmithh, [Kerosene](https://github.com/ACDevkit/Kerosene) by ACDevkit, gtadb.org, and [openrage](https://github.com/ragetools/openrage) for its merged native table.
-- Source: <https://github.com/mikakod/MKTrainerVI-Public>.
+- Source: <https://github.com/mikakod/MKTrainerVI>.
 - Licensed under [GPL-3.0-or-later](LICENSE). Third-party notices and license texts are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - Copyright (C) 2026 mikakod and contributors.
 
 ## Support
 
 If you'd like to support future updates and more mods like this, you can buy me a coffee on [Ko-fi](https://ko-fi.com/mikakod)
-
-
 
 > **Using this code?** MKTrainerVI is created by **mikakod** and contributors and licensed under **GPL-3.0-or-later**. If you use or adapt it, keep the credits and notices — including **worldsmith by worldsmithh**, **Kerosene**, **openrage**, and **gtadb.org** — release your changes under the same license, and see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for details.
 

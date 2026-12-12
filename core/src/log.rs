@@ -52,7 +52,7 @@ fn contains_ci(hay: &str, needle: &str) -> bool {
 }
 
 fn worth_keeping(text: &str) -> bool {
-    ["error", "fail", "could not", "cannot", "refused", "panic", "timeout", "not found", "unsupported", "unknown build", "game build", "radio:"]
+    ["error", "fail", "could not", "cannot", "refused", "panic", "timeout", "not found", "unsupported", "unknown build", "game build", "radio:", "host:", "pad:"]
         .iter()
         .any(|w| contains_ci(text, w))
 }

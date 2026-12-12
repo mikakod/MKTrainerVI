@@ -125,6 +125,14 @@ pub const PAD_LT: u32 = 0x1_0000;
 pub const PAD_RT: u32 = 0x2_0000;
 
 const TRIGGER_ON: u8 = 60;
+/// A trigger has to fall below this to read as released. The gap keeps a
+/// resting finger (or a worn pot hovering near the threshold) from flickering
+/// the bit on and off, which would re-edge anything bound to it.
+const TRIGGER_OFF: u8 = 30;
+
+/// Per-slot trigger bits (LT, RT for slots 0-3), held between polls for the
+/// hysteresis above.
+static TRIG: AtomicU32 = AtomicU32::new(0);
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -177,19 +185,33 @@ pub(crate) fn pad_mask() -> u32 {
     // below picks up Xbox pads and Steam's virtual ones.
     let mut all = crate::gameinput::gamepad_mask() | crate::padmenu::hid_mask();
     let Some(get) = xinput() else { return all };
-    for slot in 0..4 {
+    let mut trig = TRIG.load(Ordering::Relaxed);
+    for slot in 0..4u32 {
+        let (lt, rt) = (1u32 << (slot * 2), 1u32 << (slot * 2 + 1));
         let mut st = State::default();
         if unsafe { get(slot, &mut st) } != 0 {
+            trig &= !(lt | rt);
             continue;
         }
         all |= u32::from(st.gamepad.buttons);
         if st.gamepad.left_trigger > TRIGGER_ON {
-            all |= PAD_LT;
+            trig |= lt;
+        } else if st.gamepad.left_trigger < TRIGGER_OFF {
+            trig &= !lt;
         }
         if st.gamepad.right_trigger > TRIGGER_ON {
+            trig |= rt;
+        } else if st.gamepad.right_trigger < TRIGGER_OFF {
+            trig &= !rt;
+        }
+        if trig & lt != 0 {
+            all |= PAD_LT;
+        }
+        if trig & rt != 0 {
             all |= PAD_RT;
         }
     }
+    TRIG.store(trig, Ordering::Relaxed);
     all
 }
 

@@ -205,10 +205,25 @@ pub fn load(g: &Game) {
         let mods = v & !0xffff;
         ((1..=0xfe).contains(&vk) && !crate::hotkey::is_modifier(vk) && (mods & !crate::hotkey::MOD_MASK) == 0).then_some(v)
     };
+    // Fresh installs on layers that keep F5/F6 for themselves start First
+    // Person on F3 and Prompt Action on F4; saved binds always win.
+    if get("key_fp").is_none() {
+        crate::hotkey::KEY_FP.store(crate::host::default_fp(), Ordering::Relaxed);
+    }
+    if get("key_act").is_none() {
+        crate::menu::KEY_ACT.store(crate::host::default_act(), Ordering::Relaxed);
+    }
     let cur_open = crate::menu::KEY_OPEN.load(Ordering::Relaxed);
     let cur_act = crate::menu::KEY_ACT.load(Ordering::Relaxed);
     let o = parse_bind("key_open", false).unwrap_or(cur_open);
-    let a = parse_bind("key_act", false).unwrap_or(cur_act);
+    let mut a = parse_bind("key_act", false).unwrap_or(cur_act);
+    // The known layers keep F6 for their own cursor-lock toggle. A Prompt
+    // Action still on the old shipped F6 default moves to F4 so the trainer
+    // and the layer do not both fire; a deliberately chosen bind stays.
+    if crate::host::mnk_layer() && a == 0x75 {
+        a = 0x73;
+        crate::log!("settings: Prompt Action F6 -> F4 ({} keeps F6 for itself)", crate::host::host().name());
+    }
     if o != a {
         crate::menu::KEY_OPEN.store(o, Ordering::Relaxed);
         crate::menu::KEY_ACT.store(a, Ordering::Relaxed);
@@ -238,6 +253,13 @@ pub fn load(g: &Game) {
     let mut need_fp_fallback = false;
     if explicit_fp {
         if let Some(k) = parse_bind("key_fp", true) {
+            // F5 is the layer's force-on-foot toggle; move the old default.
+            let k = if crate::host::mnk_layer() && k == 0x74 {
+                crate::log!("settings: First Person F5 -> F3 ({} keeps F5 for itself)", crate::host::host().name());
+                0x72
+            } else {
+                k
+            };
             if k == 0 {
                 crate::hotkey::KEY_FP.store(0, Ordering::Relaxed);
             } else if !used.contains(&k) {
