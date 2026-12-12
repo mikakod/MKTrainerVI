@@ -27,6 +27,7 @@ mod game;
 mod garage;
 mod gameinput;
 mod gamethread;
+mod host;
 mod hotkey;
 mod scriptthread;
 mod settings;
@@ -147,6 +148,7 @@ pub extern "C" fn mk_stop() {
         director::shutdown();
         runspeed::shutdown();
         padmenu::stop();
+        host::alt_mouse_assist(false);
         menu::remove();
         esp::remove();
         spawn::cancel();

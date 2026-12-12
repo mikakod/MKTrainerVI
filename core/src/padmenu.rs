@@ -112,11 +112,13 @@ fn run() {
     // D-pad state: the direction in charge, when it was last held, when the
     // next auto-repeat is due, and the last ten-row jump.
     let (mut dpad, mut dpad_at, mut repeat_at, mut page_at) = (0u32, Instant::now() - RELEASE, Instant::now(), Instant::now() - RELEASE);
+    // Buttons held when the open/close combo fired stay swallowed until they
+    // are released, so the combo's own D-pad left does not also navigate.
+    let mut stale = 0u32;
     let mut pad_count = usize::MAX;
     while wait(Duration::from_millis(15)) {
         if scanned.elapsed() > Duration::from_secs(2) {
-            close_pads(&mut pads);
-            pads = open_pads();
+            rescan(&mut pads);
             scanned = Instant::now();
             if pads.len() != pad_count {
                 // One line per plug / unplug, so "the trainer never saw the
@@ -130,14 +132,17 @@ fn run() {
             DRIVING.store(false, Ordering::Relaxed);
             prev = 0;
             dpad = 0;
+            stale = 0;
             continue;
         }
         let held = crate::hotkey::pad_mask();
-        let down = held & !prev;
+        stale &= held;
+        let down = held & !prev & !stale;
         prev = held;
         let now = Instant::now();
         let open = crate::menu::is_open();
         if held & PAD_RB != 0 && down & PAD_DPAD_LEFT != 0 {
+            stale = held;
             if open && driving() {
                 crate::menu::remote("close");
                 DRIVING.store(false, Ordering::Relaxed);
@@ -169,7 +174,7 @@ fn run() {
             }
             dpad = 0;
         } else {
-            let bits = held & (PAD_DPAD_UP | PAD_DPAD_DOWN | PAD_DPAD_LEFT | PAD_DPAD_RIGHT);
+            let bits = held & !stale & (PAD_DPAD_UP | PAD_DPAD_DOWN | PAD_DPAD_LEFT | PAD_DPAD_RIGHT);
             match dpad_dir(bits, dpad) {
                 Some(d) if d == dpad => {
                     dpad_at = now;
@@ -284,6 +289,7 @@ struct Axis {
 }
 
 struct Pad {
+    path: String,
     handle: HANDLE,
     event: HANDLE,
     pending: bool,
@@ -292,7 +298,18 @@ struct Pad {
     family: Family,
     buf: Vec<u8>,
     overlapped: OVERLAPPED,
+    /// The last decoded report, held until the next one arrives. A pad only
+    /// sends a report when its state changes (or at its own rate), so the
+    /// mask must stay at the last report between reads — requiring a report
+    /// to complete on the very tick we poll made held buttons flicker, which
+    /// re-edged the open combo and drove the menu by itself.
+    last: u32,
+    last_at: Instant,
 }
+
+/// A report older than this means the pad went quiet (unplugged, asleep);
+/// its bits stop counting. Same freshness window Kerosene uses.
+const STALE: Duration = Duration::from_millis(500);
 
 /// vid or pid out of an interface path ("vid_0e6f", "pid_0257").
 fn id_of(path: &str, key: &str) -> u16 {
@@ -302,7 +319,9 @@ fn id_of(path: &str, key: &str) -> u16 {
         .unwrap_or(0)
 }
 
-fn open_pads() -> Vec<Pad> {
+/// Every HID interface path present right now (gamepad or not; open_pad
+/// keeps only the gamepad collections).
+fn hid_paths() -> Vec<String> {
     let mut guid = windows_sys::core::GUID::from_u128(0);
     unsafe { HidD_GetHidGuid(&mut guid) };
     let list = unsafe { SetupDiGetClassDevsW(&guid, std::ptr::null(), std::ptr::null_mut(), DIGCF_PRESENT | DIGCF_DEVICEINTERFACE) };
@@ -329,12 +348,33 @@ fn open_pads() -> Vec<Pad> {
         }
         let path = unsafe { std::slice::from_raw_parts(detail[4..].as_ptr().cast::<u16>(), (detail.len() - 4) / 2) };
         let end = path.iter().position(|&c| c == 0).unwrap_or(path.len());
-        let text = String::from_utf16_lossy(&path[..end]).to_ascii_lowercase();
-        let Some(pad) = open_pad(&text) else { continue };
-        out.push(pad);
+        out.push(String::from_utf16_lossy(&path[..end]).to_ascii_lowercase());
     }
     unsafe { SetupDiDestroyDeviceInfoList(list) };
     out
+}
+
+/// Open newly arrived interfaces and close gone ones, keeping every pad that
+/// is still present — and its latched report — untouched. Closing and
+/// reopening everything on each rescan used to drop all held bits for a tick,
+/// which re-edged the open combo while it was held.
+fn rescan(pads: &mut Vec<Pad>) {
+    let paths = hid_paths();
+    pads.retain_mut(|p| {
+        if paths.iter().any(|t| *t == p.path) {
+            return true;
+        }
+        close_pad(p);
+        false
+    });
+    for text in paths {
+        if pads.iter().any(|p| p.path == text) {
+            continue;
+        }
+        if let Some(pad) = open_pad(&text) {
+            pads.push(pad);
+        }
+    }
 }
 
 /// Opens one interface and keeps it only if it is a gamepad collection.
@@ -380,6 +420,7 @@ fn open_pad(text: &str) -> Option<Pad> {
         return None;
     }
     Some(Pad {
+        path: text.to_string(),
         handle,
         event,
         pending: false,
@@ -388,6 +429,8 @@ fn open_pad(text: &str) -> Option<Pad> {
         family: family_of(id_of(text, "vid_"), id_of(text, "pid_")),
         buf: vec![0u8; caps.InputReportByteLength.max(1) as usize],
         overlapped: unsafe { std::mem::zeroed() },
+        last: 0,
+        last_at: Instant::now() - STALE,
     })
 }
 
@@ -401,21 +444,26 @@ fn find_axis(preparsed: PHIDP_PREPARSED_DATA, count: u16, page: u16, usage: u16)
     caps[..n as usize].iter().find(|vc| vc.UsagePage == page && !vc.IsRange && unsafe { vc.Anonymous.NotRange.Usage } == usage).map(|vc| Axis { page, usage, min: vc.LogicalMin, max: vc.LogicalMax })
 }
 
+fn close_pad(pad: &Pad) {
+    unsafe {
+        if pad.pending {
+            CancelIoEx(pad.handle, &pad.overlapped);
+        }
+        HidD_FreePreparsedData(pad.preparsed);
+        CloseHandle(pad.event);
+        CloseHandle(pad.handle);
+    }
+}
+
 fn close_pads(pads: &mut Vec<Pad>) {
     for pad in pads.drain(..) {
-        unsafe {
-            if pad.pending {
-                CancelIoEx(pad.handle, &pad.overlapped);
-            }
-            HidD_FreePreparsedData(pad.preparsed);
-            CloseHandle(pad.event);
-            CloseHandle(pad.handle);
-        }
+        close_pad(&pad);
     }
 }
 
 fn read_pads(pads: &mut [Pad]) -> u32 {
     let mut mask = 0u32;
+    let now = Instant::now();
     for pad in pads {
         if !pad.pending {
             pad.buf.iter_mut().for_each(|b| *b = 0);
@@ -430,10 +478,17 @@ fn read_pads(pads: &mut [Pad]) -> u32 {
             let mut n = 0u32;
             unsafe { GetOverlappedResult(pad.handle, &pad.overlapped, &mut n, 0) };
             pad.pending = false;
-            mask |= report_mask(pad, n);
+            pad.last = report_mask(pad, n);
+            pad.last_at = now;
         } else if !pad.pending {
             // A read that finished in place: the buffer holds a whole report.
-            mask |= report_mask(pad, pad.buf.len() as u32);
+            pad.last = report_mask(pad, pad.buf.len() as u32);
+            pad.last_at = now;
+        }
+        // Between reports the last one stays in charge; a pad that went quiet
+        // for half a second stops counting.
+        if now.duration_since(pad.last_at) < STALE {
+            mask |= pad.last;
         }
     }
     mask

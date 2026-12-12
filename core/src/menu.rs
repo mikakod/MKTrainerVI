@@ -4406,6 +4406,30 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
     crate::guard("menu window", || unsafe { wndproc_inner(h, msg, wp, lp) })
 }
 
+/// Alt + Mouse clicks are polled, not taken from the overlay's hit-testing. A
+/// per-pixel-alpha layered window does not reliably receive WM_LBUTTONDOWN
+/// under every presenter (Vodka), so while Alt is held we read the physical
+/// button and the cursor directly and map them onto the card. aim_cursor still
+/// makes the overlay non-transparent so the click is eaten here and does not
+/// also reach the game.
+static LBUTTON_WAS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn poll_aim_click(h: HWND) {
+    let mut pt = POINT { x: 0, y: 0 };
+    let mut r: RECT = unsafe { std::mem::zeroed() };
+    if unsafe { GetCursorPos(&mut pt) } == 0 || unsafe { GetWindowRect(h, &mut r) } == 0 {
+        return;
+    }
+    let local = (pt.x - r.left, pt.y - r.top);
+    *POINTER.lock().unwrap_or_else(|e| e.into_inner()) = Some(local);
+    let down = (unsafe { GetAsyncKeyState(0x01) } as u16) & 0x8000 != 0;
+    let was = LBUTTON_WAS.swap(down, Ordering::Relaxed);
+    if down && !was {
+        *CLICK.lock().unwrap_or_else(|e| e.into_inner()) = Some(local);
+        log!("host: alt+mouse click at ({}, {})", local.0, local.1);
+    }
+}
+
 unsafe fn wndproc_inner(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
         match msg {
@@ -4417,7 +4441,9 @@ unsafe fn wndproc_inner(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             WM_LBUTTONDOWN => {
                 let p = (lp as i16 as i32, (lp >> 16) as i16 as i32);
                 *POINTER.lock().unwrap_or_else(|e| e.into_inner()) = Some(p);
-                *CLICK.lock().unwrap_or_else(|e| e.into_inner()) = Some(p);
+                // The click itself is taken by poll_aim_click (physical button +
+                // cursor), which works under every presenter; eating the message
+                // here keeps it from also reaching the game.
                 0
             }
             WM_SETCURSOR => {
@@ -4432,7 +4458,9 @@ unsafe fn wndproc_inner(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 let menu_open = MENU.lock().unwrap_or_else(|p| p.into_inner()).open && crate::game_focused();
                 let welcome = welcome_open() && crate::game_focused();
                 let alt = (GetAsyncKeyState(0x12) as u16) & 0x8000 != 0;
-                aim_cursor(h, menu_open && alt && alt_mouse_on());
+                let aiming = menu_open && alt && alt_mouse_on();
+                aim_cursor(h, aiming);
+                crate::host::alt_mouse_assist(aiming);
                 // The card redraws at 60 fps; the closed overlays (a prompt,
                 // the speed gauge) keep the quiet 50 ms tick.
                 let fast = menu_open || welcome;
@@ -4455,6 +4483,13 @@ unsafe fn wndproc_inner(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     }
                 } else {
                     ShowWindow(h, SW_HIDE);
+                }
+                // Alt + Mouse: read the click and cursor directly so it works even
+                // where the layered overlay does not receive mouse messages.
+                if aiming {
+                    poll_aim_click(h);
+                } else {
+                    LBUTTON_WAS.store(false, Ordering::Relaxed);
                 }
                 0
             }

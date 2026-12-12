@@ -22,12 +22,13 @@ import datetime
 import importlib.util
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
 import time
 
-SOURCE_URL = "https://github.com/mikakod/MKTrainerVI-Public"
+SOURCE_URL = "https://github.com/mikakod/MKTrainerVI"
 
 LISTS = [
     "names.txt",
@@ -43,14 +44,74 @@ LISTS = [
 
 
 def local_mods_folders() -> list[pathlib.Path]:
-    """Launcher mods folders under %LOCALAPPDATA%; no machine-specific paths."""
+    """Mods folders of launchers that already exist; never creates a launcher home."""
     local = os.environ.get("LOCALAPPDATA")
     if not local:
         return []
-    return [
-        pathlib.Path(local) / name / "mods"
-        for name in ("darner", "larp", "victory")
-    ]
+    base = pathlib.Path(local)
+    homes = [base / "darner", base / "larp", *sorted(base.glob("*victory"))]
+    seen: set[pathlib.Path] = set()
+    out: list[pathlib.Path] = []
+    for home in homes:
+        if not home.is_dir():
+            continue
+        mods = home / "mods"
+        try:
+            key = mods.resolve()
+        except OSError:
+            key = mods
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(mods)
+    return out
+
+
+_DARNER_MODS_LINE = re.compile(r"^\s*DARNER_(NO_)?MODS\s*=")
+_DARNER_MODS_ON = re.compile(r"^\s*DARNER_MODS\s*=\s*1\s*$")
+_DARNER_NO_MODS = re.compile(r"^\s*DARNER_NO_MODS\s*=")
+_DARNER_V3 = re.compile(r"^DARNER_MENU_SETTINGS_VERSION=([3-9]|[1-9][0-9]+)\s*$")
+
+
+def darner_mods_on(home: pathlib.Path) -> bool:
+    """Turn an existing Darner home's mods folder on, the way Setup.cmd does.
+
+    Only runs when that home already looks like Darner (settings or .darner-root).
+    Keeps every other line and the file's line endings; backs the file up once.
+    """
+    settings = home / "darner-settings.txt"
+    if not settings.is_file() and not (home / ".darner-root").is_file():
+        return False
+    try:
+        text = (
+            settings.read_bytes().decode("utf-8", "surrogateescape")
+            if settings.is_file()
+            else ""
+        )
+    except OSError:
+        return False
+    lines = text.replace("\r\n", "\n").split("\n")
+    on = any(_DARNER_MODS_ON.match(line) for line in lines)
+    bad = any(_DARNER_NO_MODS.match(line) for line in lines)
+    if on and not bad:
+        return True
+    newline = "\r\n" if ("\r\n" in text or not text) else "\n"
+    keep = [line for line in lines if not _DARNER_MODS_LINE.match(line)]
+    while keep and not keep[-1].strip():
+        keep.pop()
+    if not text.strip():
+        keep.insert(0, "DARNER_MENU_SETTINGS_VERSION=3")
+    keep.append("DARNER_MODS=1")
+    backup = home / "darner-settings.txt.mktrainervi-backup"
+    try:
+        if settings.is_file() and not backup.exists():
+            shutil.copy2(settings, backup)
+        settings.write_bytes(
+            (newline.join(keep) + newline).encode("utf-8", "surrogateescape")
+        )
+    except OSError:
+        return False
+    return True
 
 
 def _load_private_features(tools_dir: pathlib.Path):
@@ -164,23 +225,33 @@ def readme_body(*, shipped: bool, vehicles: bool) -> str:
 
 Quick Install:
   Close the game. Put mktrainervi.dll next to MKTrainer-Setup.cmd and run it.
-  It copies the DLL into every launcher mods folder it finds:
-    %LOCALAPPDATA%\\darner\\mods\\
+  It looks for the launchers already installed on this PC and copies the DLL
+  into each one it finds:
     %LOCALAPPDATA%\\larp\\mods\\
+    %LOCALAPPDATA%\\darner\\mods\\      (also turns darner's mods folder on)
     %LOCALAPPDATA%\\victory\\mods\\
-    %DARNER_HOME%\\mods\\   (only if DARNER_HOME is set and that folder exists)
-  It creates mods when the launcher folder is there and mods is not.
+    the folder Vodka's launcher names, when Vodka is installed
+  A launcher that was never started is skipped: no launcher folder is created.
+  A portable copy is found when the script sits in it; for one that lives
+  elsewhere, name its folder:
+    MKTrainer-Setup.cmd "E:\\path\\Larp"
+  It creates the mods folder inside a launcher it found. Saves, data, caches and
+  logs are left alone. The one settings change is darner's mods switch:
+  DARNER_MODS=1 is added to darner-settings.txt, and the file from before that
+  change is kept once as darner-settings.txt.mktrainervi-backup.
 """
         + spawn
         + """
-  MKTrainer-Remove.cmd removes the DLL and keeps mods\\mktrainervi\\ (settings,
-  the log, and that cache). It does not remove a DLL you copied into a portable
-  Larp mods folder.
+  MKTrainer-Remove.cmd deletes the DLL from the same folders and keeps
+  mods\\mktrainervi\\ (settings, the log, and that cache). It accepts one
+  portable Larp folder too: MKTrainer-Remove.cmd "E:\\path\\Larp".
 
-MKTrainer-Setup.cmd only copies the DLL. If it does not (no launcher folder, the
-game still has the file open, or the script stops for any other reason), copy
-mktrainervi.dll into the mods folder yourself. That copy is a complete install.
-The launcher loads the DLL directly.
+MKTrainer-Setup.cmd only copies the DLL (and flips darner's mods switch). If it
+does not (the game still has the file open, a folder is read-only, or the
+launcher lives somewhere the script did not look), copy mktrainervi.dll into the
+mods folder yourself. That copy is a complete install. The launcher loads the
+DLL directly. Each folder gets an [OK] or [!] line, and the script exits
+non-zero if any copy failed or darner's switch could not be set.
 
 Manual Install (one copy; Larp loads each folder it searches):
   - Darner:  %DARNER_HOME%\\mods\\ when DARNER_HOME is set, otherwise
@@ -392,6 +463,8 @@ def package(
             if not folder.as_posix().strip("/"):
                 continue
             install_dll(dll, folder / "mktrainervi.dll")
+            if darner_mods_on(folder.parent):
+                print(f"darner: mods folder on ({folder.parent / 'darner-settings.txt'})")
     return dll
 
 
