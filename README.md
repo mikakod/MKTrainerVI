@@ -6,7 +6,7 @@
   <img src="https://img.shields.io/badge/UI-OBSIDIAN%20%26%20MINT-0e1117?style=for-the-badge" alt="Obsidian and Mint">
    <p align="center">
   <a href="https://ko-fi.com/mikakod">
-    <img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="ko-fi" />
+    <img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="If you'd like to support future updates and more mods like this, you can buy me a coffee on Ko-fi" />
   </a>
 </p>
 
@@ -290,6 +290,12 @@ Submissions are licensed under the project's [GPL-3.0-or-later](LICENSE) license
 - Source: <https://github.com/mikakod/MKTrainerVI-Public>.
 - Licensed under [GPL-3.0-or-later](LICENSE). Third-party notices and license texts are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - Copyright (C) 2026 mikakod and contributors.
+
+## Support
+
+If you'd like to support future updates and more mods like this, you can buy me a coffee on [Ko-fi](https://ko-fi.com/mikakod)
+
+
 
 > **Using this code?** MKTrainerVI is created by **mikakod** and contributors and licensed under **GPL-3.0-or-later**. If you use or adapt it, keep the credits and notices — including **worldsmith by worldsmithh**, **Kerosene**, **openrage**, and **gtadb.org** — release your changes under the same license, and see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for details.
 
