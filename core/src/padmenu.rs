@@ -1,16 +1,23 @@
 // Controller menu. The button layout matches WorldSmith by worldsmithh.
 // PlayStation pads use the same positions: R1 is RB, Cross is A, Circle is B, Triangle is Y.
 //
-// Every gamepad Windows knows is read here: any HID interface whose report
-// descriptor declares a Gamepad or Joystick collection is opened and decoded
-// through that descriptor (HidP_*), so pads do not have to be listed by vendor
-// id and report bytes do not need to be hard-coded. Sony-style, Xbox-style,
-// licensed (Victrix) and generic DirectInput pads all parse the same way.
-// Only the face buttons differ between controller families, and the menu
-// reads them by position. Xbox pads and Steam's virtual pads also arrive
-// through the XInput poll (hotkey.rs), and machines where Microsoft's
-// GameInput service runs get every OS-known pad through gameinput.rs; this
-// file is the fallback that needs nothing but the HID stack itself.
+// Every gamepad Windows (or Wine/Proton) knows is read here:
+//   - Sony DualSense / DualSense Edge (054c:0ce6, 054c:0df2) over USB (report 0x01)
+//     and Bluetooth (both boot report 0x01 and enhanced report 0x31, whose HID
+//     descriptor is vendor-defined 0xFF00 so HidP_GetUsages cannot decode it).
+//   - Sony DualShock 4 (054c:05c4, 054c:09cc, 054c:0ba0) over USB (report 0x01)
+//     and Bluetooth (both boot report 0x01 and enhanced report 0x11).
+//   - Nintendo Switch Pro / 8BitDo Switch mode (057e:2009) in both full report
+//     mode (0x30 / 0x21 / 0x31) and simple Bluetooth HID mode (0x3F).
+//   - Any other HID interface whose report descriptor declares a Gamepad or
+//     Joystick collection (licensed PS pads like Victrix Pro BFG, generic
+//     DirectInput pads, Nintendo pads, Wine/Proton virtual HID gamepads),
+//     decoded through its own HID descriptor (HidP_*).
+//
+// Handles are probed with zero access first and opened GENERIC_READ + shared
+// only, so the game/launcher's own reads, rumble, light bar, and adaptive
+// triggers are never disturbed. Xbox pads and Steam's virtual pads also arrive
+// through XInput (hotkey.rs), and machines with GameInput also feed gameinput.rs.
 
 use crate::hotkey::{PAD_A, PAD_B, PAD_BACK, PAD_DPAD_DOWN, PAD_DPAD_LEFT, PAD_DPAD_RIGHT, PAD_DPAD_UP, PAD_L3, PAD_LB, PAD_LT, PAD_R3, PAD_RB, PAD_RT, PAD_START, PAD_X, PAD_Y};
 use crate::log;
@@ -22,14 +29,15 @@ use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
     DIGCF_DEVICEINTERFACE, DIGCF_PRESENT, SP_DEVICE_INTERFACE_DATA, SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW, SetupDiGetDeviceInterfaceDetailW,
 };
 use windows_sys::Win32::Devices::HumanInterfaceDevice::{
-    HidD_FreePreparsedData, HidD_GetHidGuid, HidD_GetPreparsedData, HidP_GetCaps, HidP_GetUsageValue, HidP_GetUsages, HidP_GetValueCaps, HidP_Input, HIDP_CAPS, HIDP_STATUS_SUCCESS, HIDP_VALUE_CAPS, PHIDP_PREPARSED_DATA,
+    HIDD_ATTRIBUTES, HIDP_CAPS, HIDP_STATUS_SUCCESS, HIDP_VALUE_CAPS, HidD_FreePreparsedData, HidD_GetAttributes, HidD_GetHidGuid, HidD_GetPreparsedData, HidP_GetCaps, HidP_GetUsageValue, HidP_GetUsages, HidP_GetValueCaps, HidP_Input, PHIDP_PREPARSED_DATA,
 };
-use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0};
+use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_READ, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0};
 use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_FLAG_OVERLAPPED, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING};
 use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
-use windows_sys::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
+use windows_sys::Win32::System::Threading::{CreateEventW, ResetEvent, WaitForSingleObject};
 
 const ERROR_IO_PENDING: u32 = 997;
+const ERROR_IO_INCOMPLETE: u32 = 996;
 
 /// Usage page: Generic Desktop (sticks, hat, the Gamepad usage itself).
 const PAGE_GENERIC: u16 = 0x01;
@@ -263,18 +271,52 @@ enum Family {
     Nintendo,
 }
 
+/// Raw-report protocol for controllers whose enhanced Bluetooth (or full-mode)
+/// reports are vendor-defined in their HID descriptor and cannot be decoded
+/// through HidP_GetUsages alone. Everything else uses the generic HID parser.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Protocol {
+    DualSense,
+    Ds4,
+    SwitchPro,
+    Generic,
+}
+
+fn protocol_of(vid: u16, pid: u16) -> Protocol {
+    match (vid, pid) {
+        // Sony DualSense, DualSense Edge.
+        (0x054c, 0x0ce6 | 0x0df2) => Protocol::DualSense,
+        // Sony DualShock 4 v1, v2, and DS4 USB Wireless Adapter.
+        (0x054c, 0x05c4 | 0x09cc | 0x0ba0) => Protocol::Ds4,
+        // Nintendo Switch Pro Controller (and 8BitDo / third-party pads in Switch Pro mode).
+        (0x057e, 0x2009) => Protocol::SwitchPro,
+        _ => Protocol::Generic,
+    }
+}
+
+fn protocol_name(p: Protocol) -> &'static str {
+    match p {
+        Protocol::DualSense => "DualSense",
+        Protocol::Ds4 => "DualShock 4",
+        Protocol::SwitchPro => "Switch Pro",
+        Protocol::Generic => "HID gamepad",
+    }
+}
+
 fn family_of(vid: u16, pid: u16) -> Family {
     match vid {
         // Sony: DualShock 4 and DualSense, wired or Bluetooth.
         0x054c => Family::Ps,
-        // Licensed PS pads under their own vendor id, captured live: the
-        // Victrix Pro BFG Reloaded (PDP) in PS4 mode numbers its buttons
-        // Sony-style. Other PDP ids default to the Xbox order until one is
-        // confirmed the same way.
+        // Licensed PS pads under their own vendor id:
+        // - Victrix Pro BFG Reloaded (PDP) in PS4 mode (captured live)
+        // - Zeroplus / Brook PS4 adapters (0x0c12)
+        // - Nacon / BigBen PS4 controllers (0x146b)
+        // - Astro C40 TR (0x9886)
         0x0e6f if pid == 0x0257 => Family::Ps,
+        0x0c12 | 0x146b | 0x9886 => Family::Ps,
         // Nintendo pads: B A Y X around the face.
         0x057e => Family::Nintendo,
-        // Everything else, Xbox-style, is the DirectInput de-facto.
+        // Everything else, Xbox-style, is the DirectInput / Wine de-facto.
         _ => Family::XInput,
     }
 }
@@ -290,9 +332,13 @@ struct Axis {
 
 struct Pad {
     path: String,
+    vid: u16,
+    pid: u16,
+    protocol: Protocol,
     handle: HANDLE,
     event: HANDLE,
     pending: bool,
+    disconnected: bool,
     preparsed: PHIDP_PREPARSED_DATA,
     hat: Option<Axis>,
     family: Family,
@@ -310,6 +356,10 @@ struct Pad {
 /// A report older than this means the pad went quiet (unplugged, asleep);
 /// its bits stop counting. Same freshness window Kerosene uses.
 const STALE: Duration = Duration::from_millis(500);
+
+/// Maximum queued reports drained per pad per tick so high-rate pads (250-1000 Hz)
+/// never lag behind the HID driver's ring buffer.
+const MAX_DRAIN: usize = 32;
 
 /// vid or pid out of an interface path ("vid_0e6f", "pid_0257").
 fn id_of(path: &str, key: &str) -> u16 {
@@ -355,13 +405,12 @@ fn hid_paths() -> Vec<String> {
 }
 
 /// Open newly arrived interfaces and close gone ones, keeping every pad that
-/// is still present — and its latched report — untouched. Closing and
-/// reopening everything on each rescan used to drop all held bits for a tick,
-/// which re-edged the open combo while it was held.
-fn rescan(pads: &mut Vec<Pad>) {
+/// is still present — and its latched report — untouched. Stored behind Box
+/// so pending OVERLAPPED pointers stay pinned in memory across Vec resizes.
+fn rescan(pads: &mut Vec<Box<Pad>>) {
     let paths = hid_paths();
     pads.retain_mut(|p| {
-        if paths.iter().any(|t| *t == p.path) {
+        if !p.disconnected && paths.iter().any(|t| *t == p.path) {
             return true;
         }
         close_pad(p);
@@ -372,42 +421,50 @@ fn rescan(pads: &mut Vec<Pad>) {
             continue;
         }
         if let Some(pad) = open_pad(&text) {
+            log!(
+                "pad: opened {} ({:04x}:{:04x}, report {}B)",
+                protocol_name(pad.protocol),
+                pad.vid,
+                pad.pid,
+                pad.buf.len()
+            );
             pads.push(pad);
         }
     }
 }
 
-/// Opens one interface and keeps it only if it is a gamepad collection.
-fn open_pad(text: &str) -> Option<Pad> {
+/// Probes one HID interface with zero access first (safe on keyboards, mice,
+/// audio endpoints, and Wine/Proton), then opens it read-only + shared if it
+/// is a gamepad or joystick collection.
+fn open_pad(text: &str) -> Option<Box<Pad>> {
     let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-    let mut handle = unsafe { CreateFileW(wide.as_ptr(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, std::ptr::null(), OPEN_EXISTING, FILE_FLAG_OVERLAPPED, std::ptr::null_mut()) };
-    if handle.is_null() || handle == INVALID_HANDLE_VALUE {
-        // Another input stack (the game's own reads, GameInput, Steam) may
-        // hold the pad for rumble writes already; reading alone still works,
-        // and reading is all this menu does.
-        handle = unsafe { CreateFileW(wide.as_ptr(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, std::ptr::null(), OPEN_EXISTING, FILE_FLAG_OVERLAPPED, std::ptr::null_mut()) };
-    }
-    if handle.is_null() || handle == INVALID_HANDLE_VALUE {
+    let probe = unsafe { CreateFileW(wide.as_ptr(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, std::ptr::null(), OPEN_EXISTING, 0, std::ptr::null_mut()) };
+    if probe.is_null() || probe == INVALID_HANDLE_VALUE {
         return None;
     }
+    let mut attrs = HIDD_ATTRIBUTES { Size: std::mem::size_of::<HIDD_ATTRIBUTES>() as u32, VendorID: 0, ProductID: 0, VersionNumber: 0 };
+    let (vid, pid) = if unsafe { HidD_GetAttributes(probe, &mut attrs) } {
+        (attrs.VendorID, attrs.ProductID)
+    } else {
+        (id_of(text, "vid_"), id_of(text, "pid_"))
+    };
     let mut preparsed: PHIDP_PREPARSED_DATA = 0;
-    if !unsafe { HidD_GetPreparsedData(handle, &mut preparsed) } {
-        unsafe { CloseHandle(handle) };
+    if !unsafe { HidD_GetPreparsedData(probe, &mut preparsed) } {
+        unsafe { CloseHandle(probe) };
         return None;
     }
     let mut caps = HIDP_CAPS::default();
-    if unsafe { HidP_GetCaps(preparsed, &mut caps) } != HIDP_STATUS_SUCCESS {
-        unsafe {
-            HidD_FreePreparsedData(preparsed);
-            CloseHandle(handle);
-        }
+    let caps_ok = unsafe { HidP_GetCaps(preparsed, &mut caps) } == HIDP_STATUS_SUCCESS;
+    unsafe { CloseHandle(probe) };
+    if !caps_ok || caps.UsagePage != PAGE_GENERIC || (caps.Usage != USAGE_GAMEPAD && caps.Usage != USAGE_JOYSTICK) {
+        unsafe { HidD_FreePreparsedData(preparsed) };
         return None;
     }
-    if caps.UsagePage != PAGE_GENERIC || (caps.Usage != USAGE_GAMEPAD && caps.Usage != USAGE_JOYSTICK) {
-        unsafe {
-            HidD_FreePreparsedData(preparsed);
-            CloseHandle(handle);
-        }
+    // Open read-only and shared so the game/launcher's own reads, rumble,
+    // light bar, and adaptive triggers are never disturbed.
+    let handle = unsafe { CreateFileW(wide.as_ptr(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, std::ptr::null(), OPEN_EXISTING, FILE_FLAG_OVERLAPPED, std::ptr::null_mut()) };
+    if handle.is_null() || handle == INVALID_HANDLE_VALUE {
+        unsafe { HidD_FreePreparsedData(preparsed) };
         return None;
     }
     let hat = find_axis(preparsed, caps.NumberInputValueCaps, PAGE_GENERIC, USAGE_HAT);
@@ -419,19 +476,23 @@ fn open_pad(text: &str) -> Option<Pad> {
         }
         return None;
     }
-    Some(Pad {
+    Some(Box::new(Pad {
         path: text.to_string(),
+        vid,
+        pid,
+        protocol: protocol_of(vid, pid),
         handle,
         event,
         pending: false,
+        disconnected: false,
         preparsed,
         hat,
-        family: family_of(id_of(text, "vid_"), id_of(text, "pid_")),
+        family: family_of(vid, pid),
         buf: vec![0u8; caps.InputReportByteLength.max(1) as usize],
         overlapped: unsafe { std::mem::zeroed() },
         last: 0,
         last_at: Instant::now() - STALE,
-    })
+    }))
 }
 
 /// The first value cap matching a usage, with its logical range.
@@ -444,10 +505,13 @@ fn find_axis(preparsed: PHIDP_PREPARSED_DATA, count: u16, page: u16, usage: u16)
     caps[..n as usize].iter().find(|vc| vc.UsagePage == page && !vc.IsRange && unsafe { vc.Anonymous.NotRange.Usage } == usage).map(|vc| Axis { page, usage, min: vc.LogicalMin, max: vc.LogicalMax })
 }
 
-fn close_pad(pad: &Pad) {
+fn close_pad(pad: &mut Pad) {
     unsafe {
         if pad.pending {
             CancelIoEx(pad.handle, &pad.overlapped);
+            let mut got = 0u32;
+            GetOverlappedResult(pad.handle, &pad.overlapped, &mut got, 1);
+            pad.pending = false;
         }
         HidD_FreePreparsedData(pad.preparsed);
         CloseHandle(pad.event);
@@ -455,50 +519,212 @@ fn close_pad(pad: &Pad) {
     }
 }
 
-fn close_pads(pads: &mut Vec<Pad>) {
-    for pad in pads.drain(..) {
-        close_pad(&pad);
+fn close_pads(pads: &mut Vec<Box<Pad>>) {
+    for mut pad in pads.drain(..) {
+        close_pad(&mut pad);
     }
 }
 
-fn read_pads(pads: &mut [Pad]) -> u32 {
+fn read_pads(pads: &mut [Box<Pad>]) -> u32 {
     let mut mask = 0u32;
     let now = Instant::now();
     for pad in pads {
-        if !pad.pending {
-            pad.buf.iter_mut().for_each(|b| *b = 0);
+        if pad.disconnected {
+            continue;
+        }
+        // Drain up to MAX_DRAIN queued reports so high-polling pads (250-1000 Hz)
+        // always reflect the latest input rather than lagging in the HID queue.
+        for _ in 0..MAX_DRAIN {
+            if pad.pending {
+                if unsafe { WaitForSingleObject(pad.event, 0) } != WAIT_OBJECT_0 {
+                    break;
+                }
+                let mut n = 0u32;
+                let got = unsafe { GetOverlappedResult(pad.handle, &pad.overlapped, &mut n, 0) };
+                if got == 0 {
+                    if unsafe { windows_sys::Win32::Foundation::GetLastError() } == ERROR_IO_INCOMPLETE {
+                        break;
+                    }
+                    pad.pending = false;
+                    pad.disconnected = true;
+                    break;
+                }
+                pad.pending = false;
+                if let Some(m) = report_mask(pad, n) {
+                    pad.last = m;
+                    pad.last_at = now;
+                }
+            }
+            // Start the next overlapped read.
+            unsafe { ResetEvent(pad.event) };
             pad.overlapped = unsafe { std::mem::zeroed() };
             pad.overlapped.hEvent = pad.event;
-            let ok = unsafe { windows_sys::Win32::Storage::FileSystem::ReadFile(pad.handle, pad.buf.as_mut_ptr().cast(), pad.buf.len() as u32, std::ptr::null_mut(), &mut pad.overlapped) };
-            if ok == 0 && unsafe { windows_sys::Win32::Foundation::GetLastError() } == ERROR_IO_PENDING {
-                pad.pending = true;
-            }
-        }
-        if pad.pending && unsafe { WaitForSingleObject(pad.event, 0) } == WAIT_OBJECT_0 {
             let mut n = 0u32;
-            unsafe { GetOverlappedResult(pad.handle, &pad.overlapped, &mut n, 0) };
-            pad.pending = false;
-            pad.last = report_mask(pad, n);
-            pad.last_at = now;
-        } else if !pad.pending {
-            // A read that finished in place: the buffer holds a whole report.
-            pad.last = report_mask(pad, pad.buf.len() as u32);
-            pad.last_at = now;
+            let ok = unsafe { windows_sys::Win32::Storage::FileSystem::ReadFile(pad.handle, pad.buf.as_mut_ptr().cast(), pad.buf.len() as u32, &mut n, &mut pad.overlapped) };
+            if ok != 0 {
+                // Completed synchronously (another report was already queued).
+                let len = if n > 0 { n } else { pad.buf.len() as u32 };
+                if let Some(m) = report_mask(pad, len) {
+                    pad.last = m;
+                    pad.last_at = now;
+                }
+                continue;
+            }
+            let err = unsafe { windows_sys::Win32::Foundation::GetLastError() };
+            if err == ERROR_IO_PENDING {
+                pad.pending = true;
+                break;
+            }
+            // Device removed or handle invalidated; drop on next rescan.
+            pad.disconnected = true;
+            break;
         }
         // Between reports the last one stays in charge; a pad that went quiet
         // for half a second stops counting.
-        if now.duration_since(pad.last_at) < STALE {
+        if !pad.disconnected && now.duration_since(pad.last_at) < STALE {
             mask |= pad.last;
         }
     }
     mask
 }
 
-/// One report, decoded through the pad's own descriptor.
-fn report_mask(pad: &Pad, len: u32) -> u32 {
-    if len == 0 || len > pad.buf.len() as u32 {
-        return 0;
+/// Decodes one input report. Known protocols with vendor-defined Bluetooth
+/// reports (DualSense, DS4, Switch Pro) are parsed from raw bytes first,
+/// falling back to the generic HID descriptor parser (HidP_*) if the report
+/// ID is unrecognized (e.g. Wine/Proton translated HID).
+fn report_mask(pad: &Pad, len: u32) -> Option<u32> {
+    let n = len as usize;
+    if n == 0 || n > pad.buf.len() {
+        return None;
     }
+    let slice = &pad.buf[..n];
+    match pad.protocol {
+        Protocol::DualSense => {
+            if let Some(m) = parse_sony(true, pad.buf.len(), slice) {
+                return Some(m);
+            }
+        }
+        Protocol::Ds4 => {
+            if let Some(m) = parse_sony(false, pad.buf.len(), slice) {
+                return Some(m);
+            }
+        }
+        Protocol::SwitchPro => {
+            if let Some(m) = parse_switch_pro(slice) {
+                return Some(m);
+            }
+        }
+        Protocol::Generic => {}
+    }
+    Some(report_mask_hidp(pad, len))
+}
+
+/// Trigger threshold for raw Sony reports, matching XInput / GameInput (60 of 255).
+const RAW_TRIGGER_ON: u8 = 60;
+
+/// PlayStation button bytes (b0 = hat + face buttons, b1 = shoulders/triggers/menu/sticks).
+fn sony_buttons(b0: u8, b1: u8, lt: u8, rt: u8) -> u32 {
+    let mut m = hat_bits(u32::from(b0 & 0x0f));
+    if b0 & 0x10 != 0 { m |= PAD_X; }       // Square -> X
+    if b0 & 0x20 != 0 { m |= PAD_A; }       // Cross  -> A
+    if b0 & 0x40 != 0 { m |= PAD_B; }       // Circle -> B
+    if b0 & 0x80 != 0 { m |= PAD_Y; }       // Triangle -> Y
+    if b1 & 0x01 != 0 { m |= PAD_LB; }      // L1 -> LB
+    if b1 & 0x02 != 0 { m |= PAD_RB; }      // R1 -> RB
+    if b1 & 0x04 != 0 || lt > RAW_TRIGGER_ON { m |= PAD_LT; } // L2 -> LT
+    if b1 & 0x08 != 0 || rt > RAW_TRIGGER_ON { m |= PAD_RT; } // R2 -> RT
+    if b1 & 0x10 != 0 { m |= PAD_BACK; }    // Share / Create -> Back
+    if b1 & 0x20 != 0 { m |= PAD_START; }   // Options -> Start
+    if b1 & 0x40 != 0 { m |= PAD_L3; }
+    if b1 & 0x80 != 0 { m |= PAD_R3; }
+    m
+}
+
+/// Raw Sony DualSense / DualShock 4 report parser (USB and Bluetooth).
+///
+/// - DualSense USB (reportSize 64, report 0x01): payload at +1 -> l2=+4, r2=+5, b0=+7, b1=+8
+/// - DualSense BT full (report 0x31):            payload at +2 -> l2=+4, r2=+5, b0=+7, b1=+8
+/// - DualSense BT short (report 0x01, 78B):      DS4 layout at +1 -> b0=+4, b1=+5, l2=+7, r2=+8
+/// - DualShock 4 USB / BT short (report 0x01):   DS4 layout at +1 -> b0=+4, b1=+5, l2=+7, r2=+8
+/// - DualShock 4 BT full (report 0x11):          DS4 layout at +3 -> b0=+4, b1=+5, l2=+7, r2=+8
+fn parse_sony(is_dualsense: bool, report_size: usize, buf: &[u8]) -> Option<u32> {
+    if buf.len() < 10 {
+        return None;
+    }
+    match buf[0] {
+        0x01 => {
+            if is_dualsense && report_size == 64 && buf.len() >= 11 {
+                let p = &buf[1..];
+                Some(sony_buttons(p[7], p[8], p[4], p[5]))
+            } else {
+                let p = &buf[1..];
+                Some(sony_buttons(p[4], p[5], p[7], p[8]))
+            }
+        }
+        0x11 if !is_dualsense && buf.len() >= 12 => {
+            let p = &buf[3..];
+            Some(sony_buttons(p[4], p[5], p[7], p[8]))
+        }
+        0x31 if is_dualsense && buf.len() >= 12 => {
+            let p = &buf[2..];
+            Some(sony_buttons(p[7], p[8], p[4], p[5]))
+        }
+        _ => None,
+    }
+}
+
+/// Raw Nintendo Switch Pro / 8BitDo Switch-mode report parser.
+/// Maps face buttons by position (bottom B -> A, right A -> B, left Y -> X, top X -> Y).
+/// Handles both full reports (0x30 / 0x21 / 0x31) and simple Bluetooth HID reports (0x3F).
+fn parse_switch_pro(buf: &[u8]) -> Option<u32> {
+    if buf.len() < 12 {
+        return None;
+    }
+    match buf[0] {
+        0x30 | 0x21 | 0x31 => {
+            let (r, mid, l) = (buf[3], buf[4], buf[5]);
+            let mut m = 0u32;
+            if l & 0x02 != 0 { m |= PAD_DPAD_UP; }
+            if l & 0x01 != 0 { m |= PAD_DPAD_DOWN; }
+            if l & 0x08 != 0 { m |= PAD_DPAD_LEFT; }
+            if l & 0x04 != 0 { m |= PAD_DPAD_RIGHT; }
+            if r & 0x04 != 0 { m |= PAD_A; }       // B (bottom) -> A
+            if r & 0x08 != 0 { m |= PAD_B; }       // A (right)  -> B
+            if r & 0x01 != 0 { m |= PAD_X; }       // Y (left)   -> X
+            if r & 0x02 != 0 { m |= PAD_Y; }       // X (top)    -> Y
+            if l & 0x40 != 0 { m |= PAD_LB; }      // L
+            if r & 0x40 != 0 { m |= PAD_RB; }      // R
+            if l & 0x80 != 0 { m |= PAD_LT; }      // ZL
+            if r & 0x80 != 0 { m |= PAD_RT; }      // ZR
+            if mid & 0x01 != 0 { m |= PAD_BACK; }  // Minus
+            if mid & 0x02 != 0 { m |= PAD_START; } // Plus
+            if mid & 0x08 != 0 { m |= PAD_L3; }
+            if mid & 0x04 != 0 { m |= PAD_R3; }
+            Some(m)
+        }
+        0x3f => {
+            let (b1, b2) = (buf[1], buf[2]);
+            let mut m = hat_bits(u32::from(buf[3]));
+            if b1 & 0x01 != 0 { m |= PAD_A; }      // B -> A
+            if b1 & 0x02 != 0 { m |= PAD_B; }      // A -> B
+            if b1 & 0x04 != 0 { m |= PAD_X; }      // Y -> X
+            if b1 & 0x08 != 0 { m |= PAD_Y; }      // X -> Y
+            if b1 & 0x10 != 0 { m |= PAD_LB; }     // L
+            if b1 & 0x20 != 0 { m |= PAD_RB; }     // R
+            if b1 & 0x40 != 0 { m |= PAD_LT; }     // ZL
+            if b1 & 0x80 != 0 { m |= PAD_RT; }     // ZR
+            if b2 & 0x01 != 0 { m |= PAD_BACK; }   // Minus
+            if b2 & 0x02 != 0 { m |= PAD_START; }  // Plus
+            if b2 & 0x04 != 0 { m |= PAD_L3; }
+            if b2 & 0x08 != 0 { m |= PAD_R3; }
+            Some(m)
+        }
+        _ => None,
+    }
+}
+
+/// One report, decoded through the pad's own HID descriptor.
+fn report_mask_hidp(pad: &Pad, len: u32) -> u32 {
     let report = pad.buf.as_ptr();
     let mut mask = 0u32;
     // Buttons: the pressed list on the Button page.
@@ -514,7 +740,7 @@ fn report_mask(pad: &Pad, len: u32) -> u32 {
         let mut value = 0u32;
         let status = unsafe { HidP_GetUsageValue(HidP_Input, h.page, 0, h.usage, &mut value, pad.preparsed, report, len) };
         if status == HIDP_STATUS_SUCCESS {
-            mask |= hat_bits(value);
+            mask |= hat_bits_with_min(value, h.min);
         }
     }
     mask
@@ -560,6 +786,21 @@ fn hat_bits(hat: u32) -> u32 {
         6 => PAD_DPAD_LEFT,
         7 => PAD_DPAD_UP | PAD_DPAD_LEFT,
         _ => 0,
+    }
+}
+
+/// Normalizes a HID hat value using the descriptor's LogicalMin (0 on Sony/Xbox,
+/// 1 on many DirectInput / Logitech / Wine HID pads where 1..=8 is up..up-left
+/// and 0 or 9+ is released).
+fn hat_bits_with_min(value: u32, logical_min: i32) -> u32 {
+    if logical_min > 0 {
+        let min = logical_min as u32;
+        if value < min {
+            return 0;
+        }
+        hat_bits(value - min)
+    } else {
+        hat_bits(value)
     }
 }
 
@@ -636,6 +877,91 @@ mod tests {
         assert_eq!(dpad_dir(PAD_DPAD_RIGHT, PAD_DPAD_UP), Some(PAD_DPAD_RIGHT));
         assert_eq!(dpad_dir(0, PAD_DPAD_UP), None);
         assert_eq!(dpad_key(PAD_DPAD_DOWN), "down");
+    }
+
+    #[test]
+    fn hat_supports_one_based_logical_min() {
+        assert_eq!(hat_bits_with_min(0, 1), 0);
+        assert_eq!(hat_bits_with_min(1, 1), PAD_DPAD_UP);
+        assert_eq!(hat_bits_with_min(3, 1), PAD_DPAD_RIGHT);
+        assert_eq!(hat_bits_with_min(5, 1), PAD_DPAD_DOWN);
+        assert_eq!(hat_bits_with_min(7, 1), PAD_DPAD_LEFT);
+        assert_eq!(hat_bits_with_min(9, 1), 0);
+    }
+
+    #[test]
+    fn protocols_match_known_vid_pids() {
+        assert_eq!(protocol_of(0x054c, 0x0ce6), Protocol::DualSense);
+        assert_eq!(protocol_of(0x054c, 0x0df2), Protocol::DualSense);
+        assert_eq!(protocol_of(0x054c, 0x05c4), Protocol::Ds4);
+        assert_eq!(protocol_of(0x054c, 0x09cc), Protocol::Ds4);
+        assert_eq!(protocol_of(0x054c, 0x0ba0), Protocol::Ds4);
+        assert_eq!(protocol_of(0x057e, 0x2009), Protocol::SwitchPro);
+        assert_eq!(protocol_of(0x0e6f, 0x0257), Protocol::Generic);
+        assert_eq!(protocol_of(0x045e, 0x0b12), Protocol::Generic);
+    }
+
+    #[test]
+    fn dualsense_usb_and_bluetooth_reports_decode_open_combo_and_face_buttons() {
+        // DualSense USB (64B, report 0x01): payload at +1 -> b0 at [8], b1 at [9], l2 at [5], r2 at [6].
+        let mut usb = [0u8; 64];
+        usb[0] = 0x01;
+        usb[8] = 6 | 0x20; // D-pad left (6) + Cross (0x20 -> PAD_A)
+        usb[9] = 0x02;     // R1 (0x02 -> PAD_RB)
+        assert_eq!(parse_sony(true, 64, &usb), Some(PAD_DPAD_LEFT | PAD_A | PAD_RB));
+
+        // DualSense Bluetooth enhanced (78B, report 0x31): payload at +2 -> b0 at [9], b1 at [10], l2 at [6], r2 at [7].
+        let mut bt_full = [0u8; 78];
+        bt_full[0] = 0x31;
+        bt_full[6] = 200; // L2 analog > 60 -> PAD_LT
+        bt_full[9] = 6 | 0x40; // D-pad left (6) + Circle (0x40 -> PAD_B)
+        bt_full[10] = 0x02;    // R1 (0x02 -> PAD_RB)
+        assert_eq!(parse_sony(true, 78, &bt_full), Some(PAD_DPAD_LEFT | PAD_B | PAD_RB | PAD_LT));
+
+        // DualSense Bluetooth boot/short (78B, report 0x01): DS4 layout at +1 -> b0 at [5], b1 at [6].
+        let mut bt_short = [0u8; 78];
+        bt_short[0] = 0x01;
+        bt_short[5] = 0 | 0x80; // D-pad up (0) + Triangle (0x80 -> PAD_Y)
+        bt_short[6] = 0x01;     // L1 (0x01 -> PAD_LB)
+        assert_eq!(parse_sony(true, 78, &bt_short), Some(PAD_DPAD_UP | PAD_Y | PAD_LB));
+
+        // Unrecognized report ID returns None so HidP_* fallback can try it.
+        let unknown = [0x99u8; 64];
+        assert_eq!(parse_sony(true, 64, &unknown), None);
+    }
+
+    #[test]
+    fn ds4_usb_and_bluetooth_reports_decode() {
+        // DS4 USB (64B, report 0x01): payload at +1 -> b0 at [5], b1 at [6].
+        let mut usb = [0u8; 64];
+        usb[0] = 0x01;
+        usb[5] = 6 | 0x10; // D-pad left + Square (PAD_X)
+        usb[6] = 0x02;     // R1 (PAD_RB)
+        assert_eq!(parse_sony(false, 64, &usb), Some(PAD_DPAD_LEFT | PAD_X | PAD_RB));
+
+        // DS4 Bluetooth full (78B, report 0x11): payload at +3 -> b0 at [7], b1 at [8].
+        let mut bt = [0u8; 78];
+        bt[0] = 0x11;
+        bt[7] = 4 | 0x20; // D-pad down + Cross (PAD_A)
+        bt[8] = 0x02;     // R1 (PAD_RB)
+        assert_eq!(parse_sony(false, 78, &bt), Some(PAD_DPAD_DOWN | PAD_A | PAD_RB));
+    }
+
+    #[test]
+    fn switch_pro_full_and_simple_reports_decode_by_position() {
+        // Full mode (0x30): R + D-pad left + B (bottom -> A).
+        let mut full = [0u8; 49];
+        full[0] = 0x30;
+        full[3] = 0x40 | 0x04; // R (PAD_RB) + B (PAD_A)
+        full[5] = 0x08;        // D-pad left
+        assert_eq!(parse_switch_pro(&full), Some(PAD_RB | PAD_A | PAD_DPAD_LEFT));
+
+        // Simple BT mode (0x3F): R + D-pad left (hat 6) + X (top -> Y).
+        let mut simple = [0u8; 12];
+        simple[0] = 0x3f;
+        simple[1] = 0x20 | 0x08; // R (PAD_RB) + X (PAD_Y)
+        simple[3] = 6;           // D-pad left
+        assert_eq!(parse_switch_pro(&simple), Some(PAD_RB | PAD_Y | PAD_DPAD_LEFT));
     }
 
 }
