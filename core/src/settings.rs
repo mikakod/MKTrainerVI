@@ -9,7 +9,7 @@ static LAST: Mutex<String> = Mutex::new(String::new());
 fn current() -> String {
     let b = |f: &AtomicBool| u8::from(f.load(Ordering::Relaxed));
     format!(
-        "toggles={:x}\npeople={}\ntraffic={}\nweather={}\nesp_mode={}\nesp_range={}\nesp_box={}\nesp_loot={}\nesp_theme={}\nesp_shape={}\nesp_labels={}\ncrime_lock={}\ngod={}\nammo={}\nstamina={}\nnever_wanted={}\nmenu_corner={}\nfly_speed={}\nguards={}\nbody_physics={}\nbody_physics2={}\nkey_open={:x}\nkey_act={:x}\nvignette={}\nlang={}\nlang_chosen=1\nwelcome_seen={}\nkey_fp={:x}\nkey_noclip={:x}\nkey_heal={:x}\nkey_repair={:x}\nkey_waypoint={:x}\nkey_wanted={:x}\nkey_autopilot={:x}\nkey_god={:x}\nkey_never_wanted={:x}\nkey_escape={:x}\nkey_weapons={:x}\nkey_summon={:x}\nkey_esp={:x}\nkey_next_song={:x}\nkey_prev_song={:x}\npad_on={}\nprompts={}\nalt_mouse={}\nstreamer={}\nlaw_diff={}\nlaw_cops={}\nworld_flow={}\nworld_season={}\nworld_rain={}\nworld_wind={}\nworld_sea={}\ncondition_sweat={}\ncondition_soak={}\ncondition_mood={}\ncondition_breath={}\nrun_speed={}\nclean_rec={}\n",
+        "toggles={:x}\npeople={}\ntraffic={}\nweather={}\nesp_mode={}\nesp_range={}\nesp_box={}\nesp_loot={}\nesp_theme={}\nesp_shape={}\nesp_labels={}\ncrime_lock={}\ngod={}\nammo={}\nstamina={}\nnever_wanted={}\nmenu_corner={}\nmenu_theme={}\nfly_speed={}\nguards={}\nbody_physics={}\nbody_physics2={}\nkey_open={:x}\nkey_act={:x}\nvignette={}\nlang={}\nlang_chosen=1\nwelcome_seen={}\nkey_fp={:x}\nkey_noclip={:x}\nkey_heal={:x}\nkey_repair={:x}\nkey_waypoint={:x}\nkey_wanted={:x}\nkey_autopilot={:x}\nkey_god={:x}\nkey_never_wanted={:x}\nkey_escape={:x}\nkey_weapons={:x}\nkey_summon={:x}\nkey_esp={:x}\nkey_next_song={:x}\nkey_prev_song={:x}\npad_on={}\nprompts={}\nalt_mouse={}\nstreamer={}\nlaw_diff={}\nlaw_cops={}\nworld_flow={}\nworld_season={}\nworld_rain={}\nworld_wind={}\nworld_sea={}\ncondition_sweat={}\ncondition_soak={}\ncondition_mood={}\ncondition_breath={}\nrun_speed={}\nclean_rec={}\n",
         crate::toggles::saved_bits(),
         crate::toggles::LEVEL[0].load(Ordering::Relaxed),
         crate::toggles::LEVEL[1].load(Ordering::Relaxed),
@@ -27,6 +27,7 @@ fn current() -> String {
         b(&crate::player::STAMINA),
         b(&crate::wanted::NEVER),
         crate::menu::CORNER.load(Ordering::Relaxed),
+        crate::menu::THEME.load(Ordering::Relaxed),
         crate::toggles::FLY_SPEED.load(Ordering::Relaxed),
         crate::people::GUARD_COUNT.load(Ordering::Relaxed),
         crate::jiggle::LEVEL[0].load(Ordering::Relaxed),
@@ -306,6 +307,7 @@ pub fn load(g: &Game) {
         crate::hotkey::KEY_FP.store(free, Ordering::Relaxed);
     }
     crate::menu::CORNER.store(get("menu_corner").and_then(|v| v.parse::<usize>().ok()).unwrap_or(2) % 4, Ordering::Relaxed);
+    crate::menu::THEME.store(get("menu_theme").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0) % crate::menu::THEMES.len(), Ordering::Relaxed);
     if let Ok(ped) = crate::game::player_ped(g) {
         for (k, f, set) in [("god", &crate::player::GOD, crate::player::set_god as fn(&Game, u64, bool)), ("ammo", &crate::player::AMMO, crate::player::set_ammo), ("stamina", &crate::player::STAMINA, crate::player::set_stamina)] {
             if on(k) {

@@ -276,7 +276,7 @@ enum Row {
     TrackPage,
 }
 
-const SYNONYMS: [(&str, &[&str]); 53] = [
+const SYNONYMS: [(&str, &[&str]); 54] = [
     ("defaults", &["reset"]),
     ("criminal", &["jason:", "lucia:"]),
     ("profile", &["jason:", "lucia:", "relationship"]),
@@ -296,8 +296,9 @@ const SYNONYMS: [(&str, &[&str]); 53] = [
     ("upgrades", &["tuning", "max out"]),
     ("tune", &["tuning", "max out"]),
     ("skin", &["outfit", "person"]),
-    ("color", &["colour", "vignette"]),
-    ("colour", &["vignette"]),
+    ("color", &["colour", "vignette", "theme"]),
+    ("colour", &["vignette", "theme"]),
+    ("theme", &["color", "colour", "palette"]),
     ("fire", &["incendiary", "fireproof"]),
     ("bars", &["letterbox"]),
     ("filthy", &["dirt"]),
@@ -471,7 +472,7 @@ const SECTIONS: [(&str, &str, &[usize]); 37] = [
     // 8 Character — appearance + identity
     ("Character", "Switch Jason / Lucia, Play as Nearest Person, Switch Model, Clothes, Body, Condition, Relationship, Criminal Profiles", &[76, 77, SUB + 19, SUB + 20, SUB + 21, SUB + 27, 50, 65, 79]),
     // 9 Settings
-    ("Settings", "Controller, Prompts, Alt + Mouse, Streamer Mode, Clean Recording Mode, Menu Position, Language, Hotkeys, Reset Everything, Unload MKTrainerVI", &[114, 115, 183, 116, 163, 42, 98, SUB + 26, 80, 91]),
+    ("Settings", "Controller, Prompts, Alt + Mouse, Streamer Mode, Clean Recording Mode, Menu Position, Theme, Language, Hotkeys, Reset Everything, Unload MKTrainerVI", &[114, 115, 183, 116, 163, 42, 187, 98, SUB + 26, 80, 91]),
     // 10 Radio — status, Find Song, then transport / station / library hubs, then power and score tools
     ("Radio", "Station, Now Playing, Duration, Find Song, Playback, Stations, Library, Radio On / Off, Mission Score, Stop Score", &[117, 120, 151, 125, SUB + 29, SUB + 36, SUB + 30, 128, 181, 182]),
     // 11+ submenus (indices stable through 27; 28–30 appended)
@@ -535,7 +536,7 @@ fn var_group(v: &(String, u32, bool)) -> &'static str {
     }
 }
 
-  const ROOT: [&str; 187] = [
+  const ROOT: [&str; 188] = [
     "Props", "Buildings", "Spawn Vehicle", "Bring Nearest Vehicle", "Delete Last Vehicle", "Forward 50m", "Up 20m", "Saved Positions", "(retired: Go to saved position)", "Teleport to Waypoint", "Warp Into Last Spawn", "Delete Spawned Vehicles", "Dirt Colour", "Give Cash (Fill Wallet)", "Paint (Next Colour)", "Paint Finish (Next)", "Respawn as Next Variant", "Respawn with Next Upgrade", "Unique Look (Next)", "Randomize Looks", "Copy Owned Car to Free Garage", "Remove Owned Car", "Claim Vehicle", "Clear Wanted Level & Heat", "Wanted Level +1", "Never Wanted",
     "God Mode", "Infinite Ammo", "Infinite Stamina", "Heal", "Fix Vehicle", "Time of Day",
     "Remove Tracker", "Max Out Upgrades", "Call Vehicle from Garage", "Fill the Bank",
@@ -593,6 +594,8 @@ fn var_group(v: &(String, u32, bool)) -> &'static str {
     "(retired)",
     "(retired)",
     "(retired)",
+    // 187
+    "Theme",
 ];
 
 const QUICK_PICKS: [(&str, u64); 11] = [
@@ -612,6 +615,150 @@ static QUICK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::n
 
 pub(crate) static CORNER: AtomicUsize = AtomicUsize::new(2);
 const CORNERS: [&str; 4] = ["top left", "top right", "bottom left", "bottom right"];
+
+#[derive(Clone, Copy)]
+pub(crate) struct Palette {
+    pub name: &'static str,
+    pub accent: u32,
+    pub accent_dim: u32,
+    pub warn: u32,
+    pub warn_dim: u32,
+    pub header_bg: u32,
+    pub card_bg: u32,
+    pub surface: u32,
+    pub border: u32,
+    pub text_hi: u32,
+    pub text_row: u32,
+    pub text_mid: u32,
+    pub text_dim: u32,
+}
+
+pub(crate) static THEME: AtomicUsize = AtomicUsize::new(0);
+pub(crate) const THEMES: [Palette; 7] = [
+    // Default: matches the obsidian & mint menu logo.
+    Palette {
+        name: "Obsidian & Mint",
+        accent: 0x3ce8b5,
+        accent_dim: 0x172b2a,
+        warn: 0xff6b7a,
+        warn_dim: 0x2d1720,
+        header_bg: 0x131822,
+        card_bg: 0x0e1117,
+        surface: 0x171d29,
+        border: 0x2a3344,
+        text_hi: 0xf3f6fa,
+        text_row: 0xd9e0ec,
+        text_mid: 0x9aa6ba,
+        text_dim: 0x67748a,
+    },
+    // Deep ocean navy with electric aqua-cyan (harmonizes with the mint logo).
+    Palette {
+        name: "Abyssal Teal",
+        accent: 0x38d9f5,
+        accent_dim: 0x132b38,
+        warn: 0xff6b7a,
+        warn_dim: 0x2e1722,
+        header_bg: 0x0f1a26,
+        card_bg: 0x0a121c,
+        surface: 0x142334,
+        border: 0x233b52,
+        text_hi: 0xf0f8ff,
+        text_row: 0xd0e2f0,
+        text_mid: 0x8aa8c2,
+        text_dim: 0x5a7691,
+    },
+    // Matte neutral carbon with lush emerald green (harmonizes with the mint logo).
+    Palette {
+        name: "Emerald Carbon",
+        accent: 0x4ade80,
+        accent_dim: 0x162b1e,
+        warn: 0xfb7185,
+        warn_dim: 0x2e171e,
+        header_bg: 0x161817,
+        card_bg: 0x0f1110,
+        surface: 0x1d211f,
+        border: 0x2f3833,
+        text_hi: 0xf2f7f4,
+        text_row: 0xd6e0da,
+        text_mid: 0x94a39a,
+        text_dim: 0x637068,
+    },
+    // Cool frosted steel-slate with glacial ice-mint (harmonizes with the mint logo).
+    Palette {
+        name: "Arctic Slate",
+        accent: 0x67f0d8,
+        accent_dim: 0x243f45,
+        warn: 0xff7585,
+        warn_dim: 0x3d232b,
+        header_bg: 0x232d3b,
+        card_bg: 0x1b232e,
+        surface: 0x2a3647,
+        border: 0x415269,
+        text_hi: 0xf7fbff,
+        text_row: 0xe1ebf5,
+        text_mid: 0xa6b9cc,
+        text_dim: 0x768a9e,
+    },
+    // Deep twilight indigo with hot Vice magenta (classic Miami mint + pink contrast).
+    Palette {
+        name: "Vice Neon",
+        accent: 0xff5ca8,
+        accent_dim: 0x32172c,
+        warn: 0xffb84d,
+        warn_dim: 0x332415,
+        header_bg: 0x181326,
+        card_bg: 0x110d1c,
+        surface: 0x211a33,
+        border: 0x3a2e54,
+        text_hi: 0xf8f2ff,
+        text_row: 0xdfd4f0,
+        text_mid: 0xa694bf,
+        text_dim: 0x73628c,
+    },
+    // Smoked espresso-charcoal with warm champagne gold.
+    Palette {
+        name: "Gilded Noir",
+        accent: 0xf5b942,
+        accent_dim: 0x2f2514,
+        warn: 0xf06553,
+        warn_dim: 0x301917,
+        header_bg: 0x1a1714,
+        card_bg: 0x12100e,
+        surface: 0x24201b,
+        border: 0x3d362d,
+        text_hi: 0xfaf6f0,
+        text_row: 0xe3dcd0,
+        text_mid: 0xaba190,
+        text_dim: 0x786e5e,
+    },
+    // Stealth gunmetal graphite with sharp crimson red.
+    Palette {
+        name: "Crimson Steel",
+        accent: 0xff4d5e,
+        accent_dim: 0x33161b,
+        warn: 0xffb84d,
+        warn_dim: 0x332415,
+        header_bg: 0x191518,
+        card_bg: 0x110e10,
+        surface: 0x221d20,
+        border: 0x3b3036,
+        text_hi: 0xfaf2f3,
+        text_row: 0xe3d5d7,
+        text_mid: 0xa89498,
+        text_dim: 0x756367,
+    },
+];
+
+fn theme() -> &'static Palette {
+    &THEMES[THEME.load(Ordering::Relaxed) % THEMES.len()]
+}
+
+fn step_theme(fwd: bool) -> String {
+    let n = THEMES.len();
+    let t = (THEME.load(Ordering::Relaxed) + if fwd { 1 } else { n - 1 }) % n;
+    THEME.store(t, Ordering::Relaxed);
+    format!("{}: {}", tr(ROOT[187]), tr(THEMES[t].name))
+}
 
 #[derive(Default)]
 struct Menu {
@@ -1107,6 +1254,7 @@ fn row_label(m: &Menu, r: &Row) -> String {
             147 => format!("{}: {}", tr(ROOT[147]), tr(crate::condition::MOODS[crate::condition::MOOD.load(Ordering::Relaxed) % crate::condition::MOODS.len()].0)),
             148 => format!("{}: {}", tr(ROOT[148]), if crate::condition::BREATH.load(Ordering::Relaxed) { tr("on") } else { tr("off") }),
             42 => format!("{}: {}", tr(ROOT[42]), tr(CORNERS[CORNER.load(Ordering::Relaxed) % 4])),
+            187 => format!("{}: {}", tr(ROOT[187]), tr(theme().name)),
             98 => format!("{}: {}", tr(ROOT[98]), crate::lang::name()),
             9 if !HERE.lock().unwrap().waypoint => format!("{} {}", tr(ROOT[9]), tr("(none set)")),
             32 if TRACKED.load(Ordering::Relaxed) => format!("{}  \u{25cf}  {}", tr(ROOT[32]), tr("advanced tracker in this car")),
@@ -1272,6 +1420,9 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
     }
     if i == 98 {
         return crate::lang::step(true);
+    }
+    if i == 187 {
+        return step_theme(true);
     }
     if i == 114 {
         let on = !crate::padmenu::enabled();
@@ -1737,6 +1888,7 @@ fn slider(i: usize) -> Option<(Option<usize>, usize)> {
         83 | 84 => at(jiggle::LEVEL[i - 83].load(Ordering::Relaxed), jiggle::LEVELS[i - 83]),
         94..=96 => Some(crate::body::slider(i - 94)),
         42 => at(CORNER.load(Ordering::Relaxed), CORNERS.len()),
+        187 => at(THEME.load(Ordering::Relaxed), THEMES.len()),
         98 => Some((Some(crate::lang::slider().0), crate::lang::slider().1)),
         52 => at(HERE.lock().unwrap().crime, 7),
         31 => at1(TIME.load(Ordering::Relaxed), TIMES.len()),
@@ -1808,6 +1960,7 @@ fn slide_back(g: &Game, i: usize) -> String {
             CORNER.store(c, Ordering::Relaxed);
             format!("{}: {}", tr("Menu"), tr(CORNERS[c]))
         }
+        187 => step_theme(false),
         98 => crate::lang::step(false),
         52 => crate::wanted::prev_crime_tier(),
         31 => time_of_day(g, false),
@@ -3061,6 +3214,7 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             129 => "The radio goes quiet and the song holds where it is; unfreeze resumes it from the same spot",
             130 => "The station's clock jumps half a minute: past the DJ, into whatever the schedule holds next",
             131 => "On: the current song keeps looping until you turn this off. Off by default; this session only (not saved)",
+            187 => "Menu colour theme: Left / Right (saved)",
             181 => "Left / Right: score events the game has loaded (or you played before). Enter starts one. Hashes are remembered in music.cache.txt beside the log",
             182 => "Stops scripted mission score: cancels the last event you started and runs the game's cleanup stop. Use when a score sticks or gets annoying",
             132 => "The closest car's radio on or off (start its engine if it stays quiet)",
@@ -3106,10 +3260,12 @@ enum Tail {
 }
 
 fn row_view(l: String) -> (String, Tail) {
-    if let Some(t) = l.strip_suffix(": on") {
+    let on = format!(": {}", tr("on"));
+    if let Some(t) = l.strip_suffix(on.as_str()).or_else(|| l.strip_suffix(": on")) {
         return (t.into(), Tail::Toggle(true));
     }
-    if let Some(t) = l.strip_suffix(": off") {
+    let off = format!(": {}", tr("off"));
+    if let Some(t) = l.strip_suffix(off.as_str()).or_else(|| l.strip_suffix(": off")) {
         return (t.into(), Tail::Toggle(false));
     }
     if let Some((t, rest)) = l.split_once("  \u{25b8}") {
@@ -3122,18 +3278,6 @@ fn row_view(l: String) -> (String, Tail) {
 static TOAST: Mutex<Option<(String, std::time::Instant)>> = Mutex::new(None);
 
 include!(concat!(env!("OUT_DIR"), "/logo_meta.rs"));
-
-const MINT: u32 = 0x3ce8b5;
-const MINT_DIM: u32 = 0x172b2a;
-const CORAL: u32 = 0xff6b7a;
-const CORAL_DIM: u32 = 0x2d1720;
-const HEADER_BG: u32 = 0x131822;
-const CARD_BG: u32 = 0x0e1117;
-const SURFACE: u32 = 0x171d29;
-const BORDER: u32 = 0x2a3344;
-const TEXT_HI: u32 = 0xf3f6fa;
-const TEXT_MID: u32 = 0x9aa6ba;
-const TEXT_DIM: u32 = 0x67748a;
 
 fn sd_rbox(px: f32, py: f32, l: f32, t: f32, r: f32, b: f32, rad: f32) -> f32 {
     let (cx, cy) = ((l + r) * 0.5, (t + b) * 0.5);
@@ -3202,7 +3346,7 @@ fn paint_rrect(px: &mut [u32], a_map: &mut [u8], w: i32, h: i32, r: RECT, rad: f
     }
 }
 
-fn paint_cursor(px: &mut [u32], a_map: &mut [u8], w: i32, h: i32, x: i32, y: i32) {
+fn paint_cursor(px: &mut [u32], a_map: &mut [u8], w: i32, h: i32, x: i32, y: i32, t: &Palette) {
     let put = |px: &mut [u32], a_map: &mut [u8], x: i32, y: i32, col: u32| {
         if (0..w).contains(&x) && (0..h).contains(&y) {
             blend_px(px, a_map, (y * w + x) as usize, col, 1.0);
@@ -3212,11 +3356,11 @@ fn paint_cursor(px: &mut [u32], a_map: &mut [u8], w: i32, h: i32, x: i32, y: i32
         let wide = if dy < 11 { dy * 2 / 3 } else { 0 };
         for dx in 0..=wide {
             let edge = dx == 0 || dx == wide || dy == 15 || (dy >= 11 && dx == 0);
-            put(px, a_map, x + dx, y + dy, if edge { 0x0e1117 } else { TEXT_HI });
+            put(px, a_map, x + dx, y + dy, if edge { t.card_bg } else { t.text_hi });
         }
         if dy >= 11 {
-            put(px, a_map, x, y + dy, 0x0e1117);
-            put(px, a_map, x + 1, y + dy, TEXT_HI);
+            put(px, a_map, x, y + dy, t.card_bg);
+            put(px, a_map, x + 1, y + dy, t.text_hi);
         }
     }
 }
@@ -3286,7 +3430,7 @@ fn sample_logo(u0: f32, u1: f32, v0: f32, v1: f32) -> (u32, f32) {
     ((ch(pr) << 16) | (ch(pg) << 8) | ch(pb), a)
 }
 
-fn paint_logo_left(px: &mut [u32], a_map: &mut [u8], w: i32, h: i32, r_head: RECT, logo_w: i32, rad: f32) {
+fn paint_logo_left(px: &mut [u32], a_map: &mut [u8], w: i32, h: i32, r_head: RECT, logo_w: i32, rad: f32, border: u32) {
     if LOGO_W == 0 || LOGO_H == 0 || logo_w <= 0 || LOGO_BGRA.len() < LOGO_W * LOGO_H * 4 {
         return;
     }
@@ -3317,7 +3461,7 @@ fn paint_logo_left(px: &mut [u32], a_map: &mut [u8], w: i32, h: i32, r_head: REC
             }
             let brd_cov = ((0.5 - d).min(d + 1.25)).clamp(0.0, 1.0);
             if brd_cov > 0.0 {
-                blend_px(px, a_map, idx, BORDER, 0.85 * brd_cov);
+                blend_px(px, a_map, idx, border, 0.85 * brd_cov);
             }
         }
     }
@@ -3522,21 +3666,22 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
         let has_scroll = total > win;
         let right = sh + cw - s(20) - if has_scroll { s(6) } else { 0 };
 
+        let pal = theme();
         let r_head = rect(sh, sh, sh + cw, sh + head);
         const SHOW_LOGO: bool = true;
         let has_logo = SHOW_LOGO && LOGO_W > 0 && LOGO_H > 0 && LOGO_BGRA.len() >= LOGO_W * LOGO_H * 4;
         let logo_w = if has_logo { ((head as usize * LOGO_W + LOGO_H / 2) / LOGO_H) as i32 } else { 0 };
-        paint_card(px, &mut a_map, w, hh, r_head, s(13) as f32, HEADER_BG, 0.93, BORDER, 0.85, sh as f32 * 0.85);
+        paint_card(px, &mut a_map, w, hh, r_head, s(13) as f32, pal.header_bg, 0.93, pal.border, 0.85, sh as f32 * 0.85);
         if has_logo {
-            paint_logo_left(px, &mut a_map, w, hh, r_head, logo_w, s(13) as f32);
-            paint_rrect(px, &mut a_map, w, hh, rect(sh + logo_w + s(4), sh + s(13), sh + logo_w + s(5), sh + head - s(13)), 0.0, BORDER, 0.65);
+            paint_logo_left(px, &mut a_map, w, hh, r_head, logo_w, s(13) as f32, pal.border);
+            paint_rrect(px, &mut a_map, w, hh, rect(sh + logo_w + s(4), sh + s(13), sh + logo_w + s(5), sh + head - s(13)), 0.0, pal.border, 0.65);
         } else {
-            paint_circle(px, &mut a_map, w, hh, (sh + s(18)) as f32, (sh + head / 2) as f32, s(4) as f32, MINT, 1.0);
-            paint_rrect(px, &mut a_map, w, hh, rect(sh + s(74), sh + s(14), sh + s(75), sh + head - s(14)), 0.0, BORDER, 0.85);
+            paint_circle(px, &mut a_map, w, hh, (sh + s(18)) as f32, (sh + head / 2) as f32, s(4) as f32, pal.accent, 1.0);
+            paint_rrect(px, &mut a_map, w, hh, rect(sh + s(74), sh + s(14), sh + s(75), sh + head - s(14)), 0.0, pal.border, 0.85);
         }
 
         let r_card = rect(sh, card_y, sh + cw, card_y + card_h);
-        paint_card(px, &mut a_map, w, hh, r_card, s(14) as f32, CARD_BG, 0.90, BORDER, 0.80, sh as f32 * 0.9);
+        paint_card(px, &mut a_map, w, hh, r_card, s(14) as f32, pal.card_bg, 0.90, pal.border, 0.80, sh as f32 * 0.9);
 
         let mut spots = Vec::new();
         for (i, (is_sel, _, tail, glow)) in lines.iter().enumerate() {
@@ -3550,8 +3695,8 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
                 let bx0 = sh + s(12);
                 let bx1 = sh + cw - s(12) - if has_scroll { s(6) } else { 0 };
                 let r_fld = rect(bx0, y + s(4), bx1, y + rh - s(4));
-                paint_rrect(px, &mut a_map, w, hh, r_fld, s(10) as f32, SURFACE, 0.98);
-                let bcol = if active { MINT } else { BORDER };
+                paint_rrect(px, &mut a_map, w, hh, r_fld, s(10) as f32, pal.surface, 0.98);
+                let bcol = if active { pal.accent } else { pal.border };
                 for yy in r_fld.top.max(0)..r_fld.bottom.min(hh) {
                     for xx in r_fld.left.max(0)..r_fld.right.min(w) {
                         let d = sd_rbox(xx as f32 + 0.5, yy as f32 + 0.5, r_fld.left as f32, r_fld.top as f32, r_fld.right as f32, r_fld.bottom as f32, s(10) as f32);
@@ -3562,16 +3707,16 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
                     }
                 }
                 if !*typing {
-                    paint_rrect(px, &mut a_map, w, hh, rect(bx1 - s(44), y + s(9), bx1 - s(10), y + rh - s(9)), s(6) as f32, CARD_BG, 0.85);
+                    paint_rrect(px, &mut a_map, w, hh, rect(bx1 - s(44), y + s(9), bx1 - s(10), y + rh - s(9)), s(6) as f32, pal.card_bg, 0.85);
                 }
             } else if *is_sel {
                 let rx1 = sh + cw - s(8) - if has_scroll { s(6) } else { 0 };
-                paint_rrect(px, &mut a_map, w, hh, rect(sh + s(8), y + s(2), rx1, y + rh - s(2)), s(8) as f32, MINT_DIM, 0.95);
-                paint_rrect(px, &mut a_map, w, hh, rect(sh + s(11), y + s(9), sh + s(14), y + rh - s(9)), s(2) as f32, MINT, 1.0);
+                paint_rrect(px, &mut a_map, w, hh, rect(sh + s(8), y + s(2), rx1, y + rh - s(2)), s(8) as f32, pal.accent_dim, 0.95);
+                paint_rrect(px, &mut a_map, w, hh, rect(sh + s(11), y + s(9), sh + s(14), y + rh - s(9)), s(2) as f32, pal.accent, 1.0);
             } else if *glow {
                 let rx1 = sh + cw - s(8) - if has_scroll { s(6) } else { 0 };
-                paint_rrect(px, &mut a_map, w, hh, rect(sh + s(8), y + s(2), rx1, y + rh - s(2)), s(8) as f32, CORAL_DIM, 0.90);
-                paint_rrect(px, &mut a_map, w, hh, rect(sh + s(11), y + s(9), sh + s(14), y + rh - s(9)), s(2) as f32, CORAL, 1.0);
+                paint_rrect(px, &mut a_map, w, hh, rect(sh + s(8), y + s(2), rx1, y + rh - s(2)), s(8) as f32, pal.warn_dim, 0.90);
+                paint_rrect(px, &mut a_map, w, hh, rect(sh + s(11), y + s(9), sh + s(14), y + rh - s(9)), s(2) as f32, pal.warn, 1.0);
             }
 
             match tail {
@@ -3580,11 +3725,11 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
                     let (tl, tt) = (right - pw_, y + (rh - ph) / 2);
                     let tr_ = rect(tl, tt, tl + pw_, tt + ph);
                     if *on {
-                        paint_rrect(px, &mut a_map, w, hh, tr_, ph as f32 * 0.5, MINT, 1.0);
-                        paint_circle(px, &mut a_map, w, hh, (tl + pw_ - ph / 2) as f32, (y + rh / 2) as f32, s(7) as f32, CARD_BG, 1.0);
+                        paint_rrect(px, &mut a_map, w, hh, tr_, ph as f32 * 0.5, pal.accent, 1.0);
+                        paint_circle(px, &mut a_map, w, hh, (tl + pw_ - ph / 2) as f32, (y + rh / 2) as f32, s(7) as f32, pal.card_bg, 1.0);
                     } else {
-                        paint_rrect(px, &mut a_map, w, hh, tr_, ph as f32 * 0.5, SURFACE, 1.0);
-                        paint_circle(px, &mut a_map, w, hh, (tl + ph / 2) as f32, (y + rh / 2) as f32, s(6) as f32, TEXT_MID, 0.85);
+                        paint_rrect(px, &mut a_map, w, hh, tr_, ph as f32 * 0.5, pal.surface, 1.0);
+                        paint_circle(px, &mut a_map, w, hh, (tl + ph / 2) as f32, (y + rh / 2) as f32, s(6) as f32, pal.text_mid, 0.85);
                     }
                 }
                 Tail::Slider(_, at, n) => {
@@ -3592,14 +3737,14 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
                     let track_h = s(5);
                     let bx = right - s(SLIDER_VALUE) - s(10) - track_w;
                     let by = y + (rh - track_h) / 2;
-                    paint_rrect(px, &mut a_map, w, hh, rect(bx, by, bx + track_w, by + track_h), track_h as f32 * 0.5, SURFACE, 1.0);
+                    paint_rrect(px, &mut a_map, w, hh, rect(bx, by, bx + track_w, by + track_h), track_h as f32 * 0.5, pal.surface, 1.0);
                     let denom = (*n).saturating_sub(1).max(1) as f32;
                     let frac = at.map_or(0.0, |idx| if *n <= 1 { 1.0 } else { (idx as f32 / denom).clamp(0.0, 1.0) });
                     let kx = bx as f32 + track_w as f32 * frac;
                     let fill_end = (kx.round() as i32).max(bx + track_h);
                     if at.is_some() {
-                        paint_rrect(px, &mut a_map, w, hh, rect(bx, by, fill_end, by + track_h), track_h as f32 * 0.5, MINT, 0.95);
-                        paint_circle(px, &mut a_map, w, hh, kx, (y + rh / 2) as f32, s(5) as f32, if *is_sel { TEXT_HI } else { MINT }, 1.0);
+                        paint_rrect(px, &mut a_map, w, hh, rect(bx, by, fill_end, by + track_h), track_h as f32 * 0.5, pal.accent, 0.95);
+                        paint_circle(px, &mut a_map, w, hh, kx, (y + rh / 2) as f32, s(5) as f32, if *is_sel { pal.text_hi } else { pal.accent }, 1.0);
                     }
                 }
                 _ => {}
@@ -3610,19 +3755,19 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
             let sx = sh + cw - s(8);
             let sy0 = card_y + pad_y + s(4);
             let sy_len = list_h - s(8);
-            paint_rrect(px, &mut a_map, w, hh, rect(sx, sy0, sx + s(3), sy0 + sy_len), 1.5, SURFACE, 0.90);
+            paint_rrect(px, &mut a_map, w, hh, rect(sx, sy0, sx + s(3), sy0 + sy_len), 1.5, pal.surface, 0.90);
             let th = (sy_len as usize * win / total).max(s(18) as usize).min(sy_len.max(0) as usize) as i32;
             let ty = sy0 + (sy_len.saturating_sub(th) as usize * first / (total - win).max(1)) as i32;
-            paint_rrect(px, &mut a_map, w, hh, rect(sx, ty, sx + s(3), ty + th), 1.5, MINT, 0.80);
+            paint_rrect(px, &mut a_map, w, hh, rect(sx, ty, sx + s(3), ty + th), 1.5, pal.accent, 0.80);
         }
 
         let div_y = card_y + pad_y + list_h + pad_y;
-        paint_rrect(px, &mut a_map, w, hh, rect(sh + s(16), div_y, sh + cw - s(16), div_y + 1), 0.0, BORDER, 0.65);
+        paint_rrect(px, &mut a_map, w, hh, rect(sh + s(16), div_y, sh + cw - s(16), div_y + 1), 0.0, pal.border, 0.65);
 
         if toast.is_some() {
             let ty = panel_h + gap;
-            paint_card(px, &mut a_map, w, hh, rect(sh, ty, sh + cw, ty + toast_h), s(12) as f32, HEADER_BG, 0.94, BORDER, 0.85, sh as f32 * 0.75);
-            paint_rrect(px, &mut a_map, w, hh, rect(sh + s(10), ty + s(10), sh + s(13), ty + toast_h - s(10)), 1.5, MINT, 1.0);
+            paint_card(px, &mut a_map, w, hh, rect(sh, ty, sh + cw, ty + toast_h), s(12) as f32, pal.header_bg, 0.94, pal.border, 0.85, sh as f32 * 0.75);
+            paint_rrect(px, &mut a_map, w, hh, rect(sh + s(10), ty + s(10), sh + s(13), ty + toast_h - s(10)), 1.5, pal.accent, 1.0);
         }
 
         let bgr = |c: u32| ((c & 0xff) << 16) | (c & 0xff00) | ((c >> 16) & 0xff);
@@ -3651,21 +3796,21 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
         let pad = s(22);
         let title_x = if has_logo { sh + logo_w + s(14) } else { sh + s(84) };
         if !has_logo {
-            text("MKVI", rect(sh + s(27), sh, sh + s(70), sh + head), MINT, f_brand, DT_LEFT);
+            text("MKVI", rect(sh + s(27), sh, sh + s(70), sh + head), pal.accent, f_brand, DT_LEFT);
         }
-        text(&title, rect(title_x, sh, sh + cw - s(66), sh + head), TEXT_HI, f_bar, DT_LEFT);
-        text(&format!("{} / {}", (sel + 1).min(total), total), rect(title_x, sh, sh + cw - s(18), sh + head), TEXT_MID, f_small, DT_RIGHT);
+        text(&title, rect(title_x, sh, sh + cw - s(66), sh + head), pal.text_hi, f_bar, DT_LEFT);
+        text(&format!("{} / {}", (sel + 1).min(total), total), rect(title_x, sh, sh + cw - s(18), sh + head), pal.text_mid, f_small, DT_RIGHT);
 
         for (i, (is_sel, l, tail, glow)) in lines.iter().enumerate() {
             let y = card_y + pad_y + rh * i as i32;
-            let (fg, dim) = if *is_sel { (TEXT_HI, TEXT_HI) } else if *glow { (CORAL, CORAL) } else { (0xd9e0ec, TEXT_MID) };
+            let (fg, dim) = if *is_sel { (pal.text_hi, pal.text_hi) } else if *glow { (pal.warn, pal.warn) } else { (pal.text_row, pal.text_mid) };
             let mut label_end = right;
             match tail {
                 Tail::Toggle(_) => {
                     label_end = right - s(50);
                 }
                 Tail::More(n) => {
-                    text("\u{203a}", rect(right - s(14), y - s(2), right, y + rh - s(2)), if *is_sel { MINT } else { TEXT_DIM }, f_arrow, DT_RIGHT);
+                    text("\u{203a}", rect(right - s(14), y - s(2), right, y + rh - s(2)), if *is_sel { pal.accent } else { pal.text_dim }, f_arrow, DT_RIGHT);
                     if let Some(n) = n {
                         text(&n.to_string(), rect(right - s(86), y, right - s(20), y + rh), dim, f_small, DT_RIGHT);
                     }
@@ -3676,7 +3821,7 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
                     let bx0 = sh + s(12);
                     let bx1 = sh + cw - s(12) - if has_scroll { s(6) } else { 0 };
                     let (cx, cy, rr) = (bx0 + s(18), y + rh / 2 - s(1), s(5));
-                    let ring = CreatePen(PS_SOLID, s(2), bgr(if active { MINT } else { TEXT_DIM }));
+                    let ring = CreatePen(PS_SOLID, s(2), bgr(if active { pal.accent } else { pal.text_dim }));
                     let (op, ob) = (SelectObject(dc, ring), SelectObject(dc, GetStockObject(NULL_BRUSH)));
                     Ellipse(dc, cx - rr, cy - rr, cx + rr, cy + rr);
                     MoveToEx(dc, cx + rr * 7 / 10, cy + rr * 7 / 10, std::ptr::null_mut());
@@ -3686,19 +3831,19 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
                     DeleteObject(ring);
                     let tx = bx0 + s(34);
                     if *typing {
-                        text(&format!("{l}|"), rect(tx, y, bx1 - s(12), y + rh), TEXT_HI, f_row, DT_LEFT);
+                        text(&format!("{l}|"), rect(tx, y, bx1 - s(12), y + rh), pal.text_hi, f_row, DT_LEFT);
                     } else {
-                        text(l, rect(tx, y, bx1 - s(52), y + rh), TEXT_DIM, f_foot, DT_LEFT);
-                        text("Tab", rect(bx1 - s(44), y, bx1 - s(10), y + rh), if active { MINT } else { TEXT_MID }, f_small, DT_CENTER);
+                        text(l, rect(tx, y, bx1 - s(52), y + rh), pal.text_dim, f_foot, DT_LEFT);
+                        text("Tab", rect(bx1 - s(44), y, bx1 - s(10), y + rh), if active { pal.accent } else { pal.text_mid }, f_small, DT_CENTER);
                     }
                     continue;
                 }
                 Tail::Slider(v, ..) => {
                     let vr = rect(right - s(SLIDER_VALUE), y, right, y + rh);
                     if *is_sel {
-                        text(&format!("\u{2039} {v} \u{203a}"), vr, TEXT_HI, f_small, DT_RIGHT);
+                        text(&format!("\u{2039} {v} \u{203a}"), vr, pal.text_hi, f_small, DT_RIGHT);
                     } else {
-                        text(v, vr, MINT, f_small, DT_RIGHT);
+                        text(v, vr, pal.accent, f_small, DT_RIGHT);
                     }
                     label_end = right - s(SLIDER_VALUE) - s(20) - s(SLIDER_BAR);
                 }
@@ -3709,7 +3854,7 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
                     GetTextExtentPoint32W(dc, wt.as_ptr(), (wt.len() - 1) as i32, &mut sz);
                     let room = (right - (sh + pad)).max(1);
                     let vw = (sz.cx + s(4)).min(room);
-                    paint_text(v, rect(right - vw, y, right, y + rh), if *is_sel { TEXT_HI } else { MINT }, f_small, DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+                    paint_text(v, rect(right - vw, y, right, y + rh), if *is_sel { pal.text_hi } else { pal.accent }, f_small, DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
                     label_end = right - vw - s(12);
                 }
                 Tail::None => {}
@@ -3769,7 +3914,7 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
             }
         }
         if hint_h > 0 {
-            paint_text(hint, rect(sh + pad, div_y + s(4), sh + cw - pad, div_y + hint_h - s(4)), TEXT_MID, f_foot, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS);
+            paint_text(hint, rect(sh + pad, div_y + s(4), sh + cw - pad, div_y + hint_h - s(4)), pal.text_mid, f_foot, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS);
         }
         let close = key_name(KEY_OPEN.load(Ordering::Relaxed));
         let keys = match foot_keys {
@@ -3779,12 +3924,12 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
             _ => format!("{}   \u{2191}\u{2193} {}   Enter {}   Esc {}", tr("Type to search"), tr("Move"), tr("Run"), tr("Cancel")),
         };
         let back_r = rect(sh + s(10), div_y + hint_h + s(4), sh + s(62), card_y + card_h - s(4));
-        paint_rrect(px, &mut a_map, w, hh, back_r, s(6) as f32, SURFACE, 0.98);
-        text(&tr("Back"), back_r, TEXT_MID, f_foot, DT_CENTER);
+        paint_rrect(px, &mut a_map, w, hh, back_r, s(6) as f32, pal.surface, 0.98);
+        text(&tr("Back"), back_r, pal.text_mid, f_foot, DT_CENTER);
         spots.push(Spot { l: back_r.left, t: back_r.top, r: back_r.right, b: back_r.bottom, at: 0, search: false, back: true });
         *SPOTS.lock().unwrap_or_else(|p| p.into_inner()) = spots;
         if let Some((cx, cy)) = *POINTER.lock().unwrap_or_else(|p| p.into_inner()) {
-            paint_cursor(px, &mut a_map, w, hh, cx, cy);
+            paint_cursor(px, &mut a_map, w, hh, cx, cy, pal);
         }
         let ver = concat!("v", env!("CARGO_PKG_VERSION"));
         let ver_w = {
@@ -3794,11 +3939,11 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
             GetTextExtentPoint32W(dc, wt.as_ptr(), (wt.len() - 1) as i32, &mut sz);
             sz.cx + s(14)
         };
-        text(&keys, rect(back_r.right + s(4), div_y + hint_h, sh + cw - ver_w, card_y + card_h - s(2)), TEXT_DIM, f_foot, DT_CENTER);
-        text(ver, rect(sh + cw - ver_w, card_y + card_h - s(16), sh + cw - s(8), card_y + card_h - s(1)), TEXT_DIM, f_ver, DT_RIGHT);
+        text(&keys, rect(back_r.right + s(4), div_y + hint_h, sh + cw - ver_w, card_y + card_h - s(2)), pal.text_dim, f_foot, DT_CENTER);
+        text(ver, rect(sh + cw - ver_w, card_y + card_h - s(16), sh + cw - s(8), card_y + card_h - s(1)), pal.text_dim, f_ver, DT_RIGHT);
         if let Some(t) = &toast {
             let ty = panel_h + gap;
-            text(t, rect(sh + s(22), ty, sh + cw - s(14), ty + toast_h), TEXT_HI, f_row, DT_LEFT);
+            text(t, rect(sh + s(22), ty, sh + cw - s(14), ty + toast_h), pal.text_hi, f_row, DT_LEFT);
         }
         GdiFlush();
         SelectObject(dc, old_font);
@@ -3820,8 +3965,8 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
     }
 }
 
-const SLIDER_VALUE: i32 = 112;
-const SLIDER_BAR: i32 = 68;
+const SLIDER_VALUE: i32 = 132;
+const SLIDER_BAR: i32 = 64;
 
 fn render_prompt(client_h: i32, text: &str, keys: bool) -> Option<(i32, i32, Vec<u32>)> {
     unsafe {
@@ -3854,15 +3999,16 @@ fn render_prompt(client_h: i32, text: &str, keys: bool) -> Option<(i32, i32, Vec
         let px = std::slice::from_raw_parts_mut(bits as *mut u32, (w * h) as usize);
         px.fill(0);
         let mut a_map = vec![0u8; (w * h) as usize];
-        paint_card(px, &mut a_map, w, h, RECT { left: sh, top: sh, right: sh + cw, bottom: sh + ch }, s(12) as f32, HEADER_BG, 0.94, BORDER, 0.85, sh as f32 * 0.8);
-        paint_rrect(px, &mut a_map, w, h, RECT { left: sh + s(10), top: sh + s(11), right: sh + s(13), bottom: sh + ch - s(11) }, 1.5, MINT, 1.0);
+        let pal = theme();
+        paint_card(px, &mut a_map, w, h, RECT { left: sh, top: sh, right: sh + cw, bottom: sh + ch }, s(12) as f32, pal.header_bg, 0.94, pal.border, 0.85, sh as f32 * 0.8);
+        paint_rrect(px, &mut a_map, w, h, RECT { left: sh + s(10), top: sh + s(11), right: sh + s(13), bottom: sh + ch - s(11) }, 1.5, pal.accent, 1.0);
         let badges = [
             (RECT { left: sh + cw - s(206), top: sh + s(12), right: sh + cw - s(170), bottom: sh + ch - s(12) }, key_name(KEY_ACT.load(Ordering::Relaxed)), tr("do it")),
             (RECT { left: sh + cw - s(104), top: sh + s(12), right: sh + cw - s(68), bottom: sh + ch - s(12) }, key_name(KEY_OPEN.load(Ordering::Relaxed)), tr("menu")),
         ];
         if keys {
             for (b, ..) in &badges {
-                paint_rrect(px, &mut a_map, w, h, *b, s(7) as f32, SURFACE, 1.0);
+                paint_rrect(px, &mut a_map, w, h, *b, s(7) as f32, pal.surface, 1.0);
             }
         }
         let bgr = |c: u32| ((c & 0xff) << 16) | (c & 0xff00) | ((c >> 16) & 0xff);
@@ -3878,11 +4024,11 @@ fn render_prompt(client_h: i32, text: &str, keys: bool) -> Option<(i32, i32, Vec
         };
         if keys {
             for (b, key, what) in &badges {
-                draw_text(key, *b, MINT, fk, DT_CENTER);
-                draw_text(what, RECT { left: b.right + s(6), top: sh, right: b.right + s(64), bottom: sh + ch }, TEXT_MID, fs, DT_LEFT);
+                draw_text(key, *b, pal.accent, fk, DT_CENTER);
+                draw_text(what, RECT { left: b.right + s(6), top: sh, right: b.right + s(64), bottom: sh + ch }, pal.text_mid, fs, DT_LEFT);
             }
         }
-        draw_text(text, RECT { left: sh + s(22), top: sh, right: sh + if keys { cw - s(214) } else { cw - s(14) }, bottom: sh + ch }, TEXT_HI, ft, DT_LEFT);
+        draw_text(text, RECT { left: sh + s(22), top: sh, right: sh + if keys { cw - s(214) } else { cw - s(14) }, bottom: sh + ch }, pal.text_hi, ft, DT_LEFT);
         GdiFlush();
         SelectObject(dc, old_font);
         DeleteObject(fk);
@@ -3901,8 +4047,8 @@ fn render_prompt(client_h: i32, text: &str, keys: bool) -> Option<(i32, i32, Vec
     }
 }
 
-fn dial_colour(f: f32) -> u32 {
-    let stops = [(0.0, MINT), (0.55, 0x4cc9f0), (0.8, 0xf5b041), (1.0, CORAL)];
+fn dial_colour(f: f32, pal: &Palette) -> u32 {
+    let stops = [(0.0, pal.accent), (0.55, 0x4cc9f0), (0.8, 0xf5b041), (1.0, pal.warn)];
     let k = stops.windows(2).position(|w| f <= w[1].0).unwrap_or(2);
     let ((f0, a), (f1, b)) = (stops[k], stops[k + 1]);
     let t = ((f - f0) / (f1 - f0)).clamp(0.0, 1.0);
@@ -3979,6 +4125,7 @@ fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u3
         DeleteDC(dc);
         ReleaseDC(std::ptr::null_mut(), screen);
     }
+    let pal = theme();
     let needle = shown / top;
     let (nx, ny) = at(needle, r0 * 0.80);
     let mut px = vec![0u32; (w * w) as usize];
@@ -3996,7 +4143,7 @@ fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u3
             let f = u / 270.0;
             let on_dial = f <= 1.0;
             let edge = (r0 - r + 0.5).clamp(0.0, 1.0);
-            let (mut c, mut a) = (CARD_BG, 0.88 * edge);
+            let (mut c, mut a) = (pal.card_bg, 0.88 * edge);
             let mut over = |col: u32, cov: f32| {
                 if cov > 0.0 {
                     let mix = |sh: u32| ((((c >> sh) & 0xff) as f32 * (1.0 - cov) + ((col >> sh) & 0xff) as f32 * cov) as u32) << sh;
@@ -4005,25 +4152,25 @@ fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u3
                 }
             };
             let band = |lo: f32, hi: f32| ((r - lo + 0.5).min(hi - r + 0.5)).clamp(0.0, 1.0);
-            over(if on_dial { dial_colour(f) } else { BORDER }, band(r0 - s(4.0), r0 - s(1.5)) * edge);
+            over(if on_dial { dial_colour(f, pal) } else { pal.border }, band(r0 - s(4.0), r0 - s(1.5)) * edge);
             if on_dial {
-                over(if f <= needle { dial_colour(f) } else { SURFACE }, band(r0 * 0.83, r0 * 0.88));
+                over(if f <= needle { dial_colour(f, pal) } else { pal.surface }, band(r0 * 0.83, r0 * 0.88));
                 let along = |stp: f32| {
                     let t = f * top / stp;
                     (t - t.round()).abs() * stp / top * 270f32.to_radians() * r
                 };
                 let tick = |stp: f32, inner: f32, half: f32| (half + 0.5 - along(stp)).clamp(0.0, 1.0) * band(r0 * inner, r0 * 0.88);
-                over(0xf4f0f0, tick(step, 0.74, s(1.4)));
-                over(TEXT_MID, tick(step / 2.0, 0.79, s(0.8)));
+                over(pal.text_hi, tick(step, 0.74, s(1.4)));
+                over(pal.text_mid, tick(step / 2.0, 0.79, s(0.8)));
             }
             let tc = (cover[(y * w + x) as usize] >> 8 & 0xff) as f32 / 255.0;
-            over(if dx.abs() < r0 * 0.38 && dy < -r0 * 0.05 { TEXT_HI } else { TEXT_MID }, tc);
+            over(if dx.abs() < r0 * 0.38 && dy < -r0 * 0.05 { pal.text_hi } else { pal.text_mid }, tc);
             let (vx, vy) = (nx - cx, -(ny - cy));
             let len2 = (vx * vx + vy * vy).max(1.0);
             let t = ((dx * vx + dy * vy) / len2).clamp(-0.12, 1.0);
             let d = (dx - vx * t).hypot(dy - vy * t);
-            over(CORAL, (s(2.2) + 0.5 - d).clamp(0.0, 1.0));
-            over(MINT, (s(7.0) + 0.5 - r).clamp(0.0, 1.0));
+            over(pal.warn, (s(2.2) + 0.5 - d).clamp(0.0, 1.0));
+            over(pal.accent, (s(7.0) + 0.5 - r).clamp(0.0, 1.0));
             let a8 = (a.clamp(0.0, 1.0) * 255.0) as u32;
             let pm = |sh: u32| (((c >> sh) & 0xff) * a8 / 255) << sh;
             px[(y * w + x) as usize] = a8 << 24 | pm(16) | pm(8) | pm(0);
@@ -4079,8 +4226,9 @@ fn render_welcome(client_w: i32, client_h: i32) -> Option<(i32, i32, Vec<u32>)> 
         let px = std::slice::from_raw_parts_mut(bits as *mut u32, (w * h) as usize);
         px.fill(0);
         let mut a_map = vec![0u8; (w * h) as usize];
+        let pal = theme();
         let card = RECT { left: sh, top: sh, right: sh + cw, bottom: sh + ch };
-        paint_card(px, &mut a_map, w, h, card, s(16) as f32, CARD_BG, 0.94, BORDER, 0.88, sh as f32 * 0.9);
+        paint_card(px, &mut a_map, w, h, card, s(16) as f32, pal.card_bg, 0.94, pal.border, 0.88, sh as f32 * 0.9);
         paint_rrect(
             px,
             &mut a_map,
@@ -4088,7 +4236,7 @@ fn render_welcome(client_w: i32, client_h: i32) -> Option<(i32, i32, Vec<u32>)> 
             h,
             RECT { left: sh + s(14), top: sh + pad, right: sh + s(18), bottom: sh + pad + title_h - s(8) },
             2.0,
-            MINT,
+            pal.accent,
             1.0,
         );
         let bgr = |c: u32| ((c & 0xff) << 16) | (c & 0xff00) | ((c >> 16) & 0xff);
@@ -4107,17 +4255,17 @@ fn render_welcome(client_w: i32, client_h: i32) -> Option<(i32, i32, Vec<u32>)> 
         let left = sh + pad;
         let right = sh + cw - pad;
         let mut y = sh + pad;
-        draw_text(tr("First-Time Help"), RECT { left: left + s(14), top: y, right, bottom: y + title_h }, TEXT_HI, f_title, DT_LEFT);
+        draw_text(tr("First-Time Help"), RECT { left: left + s(14), top: y, right, bottom: y + title_h }, pal.text_hi, f_title, DT_LEFT);
         y += title_h + gap;
         let key_w = s(150);
         for (key, tip) in &lines {
             let key_label = if key.is_empty() || key == "Off" { "—" } else { key.as_str() };
-            draw_text(key_label, RECT { left, top: y, right: left + key_w, bottom: y + row_h }, MINT, f_key, DT_LEFT);
-            draw_text(tip, RECT { left: left + key_w + s(12), top: y, right, bottom: y + row_h }, TEXT_HI, f_body, DT_LEFT);
+            draw_text(key_label, RECT { left, top: y, right: left + key_w, bottom: y + row_h }, pal.accent, f_key, DT_LEFT);
+            draw_text(tip, RECT { left: left + key_w + s(12), top: y, right, bottom: y + row_h }, pal.text_hi, f_body, DT_LEFT);
             y += row_h;
         }
         y += gap;
-        draw_text(tr("Press Enter to close"), RECT { left, top: y, right, bottom: y + foot_h }, TEXT_MID, f_foot, DT_CENTER);
+        draw_text(tr("Press Enter to close"), RECT { left, top: y, right, bottom: y + foot_h }, pal.text_mid, f_foot, DT_CENTER);
         GdiFlush();
         SelectObject(dc, old_font);
         DeleteObject(f_title);
@@ -4708,7 +4856,7 @@ mod tests {
     fn sections_nest_and_keep_every_row() {
         let old = [26, 29, 51, 28, TOGGLE + 3, TOGGLE + 16, 164, TOGGLE + 33, TOGGLE + 29, TOGGLE + 35, TOGGLE + 36, TOGGLE + 23, 43, 83, 84, 76, 77, 78, TOGGLE + 38, TOGGLE + 39, 81, 82, 50, 65, 79, TOGGLE + 19, TOGGLE + 20, TOGGLE + 4, TOGGLE + 1, TOGGLE + 18, TOGGLE + 2, 49, 27, TOGGLE, TOGGLE + 10, TOGGLE + 37, TOGGLE + 24, 23, 24, 25, TOGGLE + 9, TOGGLE + 17, 52, TOGGLE + 26, 64, 45, 46, 44, 63, 47, 66, 48, 61, 57, 58, 59, 54, 2, 10, 3, 40, 67, 68, 69, 70, TOGGLE + 31, 4, 11, 71, 72, 22, 34, 20, 21, 32, 30, 36, 37, 38, TOGGLE + 21, TOGGLE + 11, TOGGLE + 12, TOGGLE + 7, TOGGLE + 13, 39, 19, 33, 14, 15, 18, 16, 17, 12, 55, 56, 41, TOGGLE + 22, 31, TOGGLE + 15, TOGGLE + 14, TOGGLE + 5, TOGGLE + 6, TOGGLE + 34, 75, 73, 74, 0, 1, 53, 62, TOGGLE + 28, TOGGLE + 27, 9, 5, 6, 7, 13, TOGGLE + 30, 35, 60];
         let all: Vec<usize> = SECTIONS.iter().flat_map(|x| x.2.iter().copied()).collect();
-        assert!([85, 86, 87, 88, 89, 92, 93, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 111, 112, 113, 114, 115, 116, 183, 161, 162, 163, 164, TOGGLE + 40, TOGGLE + 41].iter().all(|i| all.contains(i)));
+        assert!([85, 86, 87, 88, 89, 92, 93, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 111, 112, 113, 114, 115, 116, 183, 187, 161, 162, 163, 164, TOGGLE + 40, TOGGLE + 41].iter().all(|i| all.contains(i)));
         assert!(old.iter().all(|i| *i == TOGGLE + crate::toggles::NO_RAIN || all.contains(i)));
         assert!(!all.contains(&(TOGGLE + crate::toggles::NO_RAIN)));
         assert_eq!(all.iter().filter(|&&i| i == 141).count(), 1);
@@ -4746,6 +4894,39 @@ mod tests {
         assert!([50, 65, 79].iter().all(|i| !SECTIONS[MONEY].2.contains(i)));
         assert_eq!((step1(0, 4, true), step1(0, 4, false), step1(4, 4, true), step1(1, 4, false), step1(3, 4, false)), (1, 4, 1, 4, 2));
         assert!(slider(29).is_none() && slider(31) == Some((None, 4)));
+    }
+
+    #[test]
+    fn themes_cycle_and_render() {
+        let prev = THEME.load(Ordering::Relaxed);
+        THEME.store(0, Ordering::Relaxed);
+        assert_eq!(theme().name, "Obsidian & Mint");
+        for i in 1..=THEMES.len() {
+            let msg = step_theme(true);
+            assert!(msg.contains(THEMES[i % THEMES.len()].name));
+        }
+        assert_eq!(THEME.load(Ordering::Relaxed), 0);
+        let msg = step_theme(false);
+        assert!(msg.contains(THEMES[THEMES.len() - 1].name));
+        THEME.store(0, Ordering::Relaxed);
+
+        if let Ok(dir) = std::env::var("MK_THEME_DIR") {
+            let dir = std::path::PathBuf::from(dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            for (idx, pal) in THEMES.iter().enumerate() {
+                THEME.store(idx, Ordering::Relaxed);
+                go_to(&mut MENU.lock().unwrap(), Some(9), Row::Action(187));
+                let (w, h, px) = render(1080).unwrap();
+                let rgb: Vec<u8> = px.iter().flat_map(|p| {
+                    let a = p >> 24;
+                    let c = |sh: u32| (((p >> sh) & 0xff) + 0x48 * (255 - a) / 255) as u8;
+                    [c(16), c(8), c(0)]
+                }).collect();
+                let slug = pal.name.to_lowercase().replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+                assert!(crate::shot::save(&dir.join(format!("theme-{idx}-{slug}.png")), w as usize, h as usize, &rgb));
+            }
+        }
+        THEME.store(prev, Ordering::Relaxed);
     }
 
     #[test]
@@ -4795,6 +4976,7 @@ mod tests {
         v.extend(ROOT.iter().copied().filter(|r| !["Jason", "Lucia"].contains(r)));
         v.extend(toggles::NAMES);
         v.extend(VAR_GROUPS.iter().chain(&CORNERS).chain(&jiggle::NAMES).chain(&jiggle::PART).chain(&people::NEAR_ACTIONS));
+        v.extend(THEMES.iter().map(|t| t.name));
         v.extend(inspector::ACTIONS.iter().copied());
         v.extend(["Assault", "Close Quarters", "Marksman", "Heavy"]);
         v.extend(crate::clothes::GENDERS.iter().copied());
