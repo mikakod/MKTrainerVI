@@ -216,102 +216,140 @@ def readme_body(*, shipped: bool, vehicles: bool) -> str:
         )
         spawn = "  Start the game and press F11. Spawn / Find Song already include the shipped catalogs."
     return (
-        "MKTrainerVI - In-Game Trainer Menu\n"
-        f"Source: {SOURCE_URL}\n"
+        "========================================================================\n"
+        "  MKTrainerVI - In-Game Trainer & Script-Thread Mod Menu\n"
+        "========================================================================\n"
+        f"Source:  {SOURCE_URL}\n"
         "License: GPL-3.0-or-later (see LICENSE in this folder)\n"
-        "Third-party notices and license texts: THIRD_PARTY_NOTICES.md\n\n"
+        "Notices: NOTICE & THIRD_PARTY_NOTICES.md\n\n"
         + note
         + """See changelog.txt for what changed in this version.
 
-Quick Install:
-  Close the game. Put mktrainervi.dll next to MKTrainer-Setup.cmd and run it.
-  It looks for the launchers already installed on this PC and copies the DLL
-  into each one it finds:
-    %LOCALAPPDATA%\\larp\\mods\\
-    %LOCALAPPDATA%\\darner\\mods\\      (also turns darner's mods folder on)
-    %LOCALAPPDATA%\\victory\\mods\\
-    the folder Vodka's launcher names, when Vodka is installed
-  A launcher that was never started is skipped: no launcher folder is created.
-  A portable copy is found when the script sits in it; for one that lives
-  elsewhere, name its folder:
-    MKTrainer-Setup.cmd "E:\\path\\Larp"
-  It creates the mods folder inside a launcher it found. Saves, data, caches and
-  logs are left alone. The one settings change is darner's mods switch:
-  DARNER_MODS=1 is added to darner-settings.txt, and the file from before that
-  change is kept once as darner-settings.txt.mktrainervi-backup.
+------------------------------------------------------------------------
+QUICK INSTALL (MKTrainer-Setup.cmd)
+------------------------------------------------------------------------
+  1. Back up your saves and close the game (a running game locks the DLL).
+  2. Keep mktrainervi.dll, MKTrainer-Setup.cmd, and MKTrainer-Remove.cmd
+     in the same folder, then double-click MKTrainer-Setup.cmd.
+  3. Setup detects installed launchers and copies mktrainervi.dll into:
+       - %LOCALAPPDATA%\\larp\\mods\\
+       - %LOCALAPPDATA%\\darner\\mods\\      (also enables Darner's mods flag)
+       - %LOCALAPPDATA%\\victory\\mods\\     (and revictory-style forks)
+       - Vodka's configured launcher folder (from launcher-config.json)
+
+  Notes:
+  - A launcher that has never run is skipped (no launcher home is created).
+  - For a portable launcher elsewhere, pass its folder:
+      MKTrainer-Setup.cmd "E:\\path\\Larp"
+  - Recent Darner (v2026-12-11+) loads mods\\ by default (DARNER_NO_MODS=1
+    disables it). Older builds (~v2026.12.08) need DARNER_MODS=1 in
+    darner-settings.txt; setup adds it safely and keeps a one-time backup
+    at darner-settings.txt.mktrainervi-backup. Saves, caches, and logs are
+    never touched.
+  - MKTrainer-Remove.cmd removes mktrainervi.dll from those same folders
+    (leaving mods\\mktrainervi\\ settings/logs/caches and darner-settings.txt
+    intact). It also accepts a portable path:
+      MKTrainer-Remove.cmd "E:\\path\\Larp"
 """
         + spawn
         + """
-  MKTrainer-Remove.cmd deletes the DLL from the same folders and keeps
-  mods\\mktrainervi\\ (settings, the log, and that cache). It accepts one
-  portable Larp folder too: MKTrainer-Remove.cmd "E:\\path\\Larp".
 
-MKTrainer-Setup.cmd only copies the DLL (and flips darner's mods switch). If it
-does not (the game still has the file open, a folder is read-only, or the
-launcher lives somewhere the script did not look), copy mktrainervi.dll into the
-mods folder yourself. That copy is a complete install. The launcher loads the
-DLL directly. Each folder gets an [OK] or [!] line, and the script exits
-non-zero if any copy failed or darner's switch could not be set.
+  If setup reports [!] or finds nothing (game open, read-only folder, or
+  custom location), copy mktrainervi.dll manually using the table below.
 
-Manual Install (one copy; Larp loads each folder it searches):
-  - Darner:  %DARNER_HOME%\\mods\\ when DARNER_HOME is set, otherwise
-             %LOCALAPPDATA%\\darner\\mods\\
-  - Larp:    <Larp>\\mods\\ (beside the launcher, or beside bin) or
+------------------------------------------------------------------------
+MANUAL INSTALL (one copy per launcher)
+------------------------------------------------------------------------
+  - Darner:  %DARNER_HOME%\\mods\\ when DARNER_HOME is set, otherwise the
+             folder chosen in Darner's F1 menu or %LOCALAPPDATA%\\darner\\mods\\
+  - Larp:    <Larp>\\mods\\ (beside the launcher, or beside bin\\) or
              %LOCALAPPDATA%\\larp\\mods\\
-  - VIctory and forks that keep its folder: %LOCALAPPDATA%\\victory\\mods\\
+  - VIctory: %LOCALAPPDATA%\\victory\\mods\\ (or %LOCALAPPDATA%\\revictory\\mods\\)
+  - Vodka:   <paths.larpExe folder in %APPDATA%\\app.skuza.vodka\\
+             launcher-config.json>\\mods\\
 
-Controls (menu closed, game focused; saved under Settings > Hotkeys):
-  F11   Open / close menu. With a prompt up, opening lands on that action.
-  F6    Do what the closed-menu prompt offers.
-  F5    Toggle first person.
-  Off   Noclip, Heal, Repair Car, Teleport to Waypoint, Clear Wanted, Autopilot (bind them yourself).
-  Pad   Controller is on by default (Settings > Controller turns it off).
-        R1/RB + D-pad left opens the menu. D-pad moves, D-pad right and Cross/A run,
-        Circle/B goes back, Triangle/Y searches, L1/LB + D-pad up or down jumps ten rows,
-        R1/RB + D-pad down is first person.
+------------------------------------------------------------------------
+CONTROLS (saved in mods\\mktrainervi\\settings.txt)
+------------------------------------------------------------------------
+  Gameplay hotkeys (menu closed, game focused; rebind under Settings > Hotkeys):
+    F11   Open / close menu (with a prompt visible, jumps straight to it)
+    F6    Prompt Action (starts on F4 on Vodka, Larp, and Darner)
+    F5    First Person  (starts on F3 on Vodka, Larp, and Darner)
+    Off   14 optional quick-binds: Noclip, Heal, Repair Car, Teleport to
+          Waypoint, Clear Wanted, Autopilot, God Mode, Never Wanted,
+          Instant Escape, Give Weapons, Summon Personal Vehicle, ESP,
+          Next Song, Previous Song.
+          Press Enter to capture any key or Ctrl/Shift/Alt combo; Left/Right
+          cycles F1-F12; Bksp clears an optional bind.
 
-Menu (arrows, or numpad 8/2/4/6/5 for up/down/left/right/enter):
-  Up/Down     Previous / next row
-  Left        Back. On a slider, previous value. On a hotkey row, previous F-key.
-  Right       Open or run. On a slider, next value. On a hotkey row, next F-key.
-              Saved Position: save over it. Saved Person: save the closest over it.
-  Enter       Same as Right, except a hotkey row starts capture.
-              Saved Position: go there (empty slot saves here). Saved Person: spawn.
-  Bksp        Back, without changing a slider or hotkey.
-  PgUp/PgDn   Jump 10 rows. Home/End: first/last row.
-  Tab         Search this catalog, or every section. On a filled Saved Position, rename.
-  Esc         Leave search, cancel rename, or cancel hotkey capture.
-  Mouse       Hold Alt, then left-click a row (same as Enter) or Back.
+  Controller (on by default; toggle in Settings > Controller):
+    Works with Xbox, PlayStation (DualSense/DS4 USB & BT), Switch Pro /
+    8BitDo, licensed & generic HID pads via GameInput, XInput & Direct HID.
+    R1/RB + D-pad Left   Open / close menu
+    D-pad Up / Down      Navigate (hold to scroll); L1/LB + Up/Down jumps 10
+    D-pad Right / A / X  Open, run, or increment slider
+    D-pad Left / B / O   Back, or decrement slider
+    Y / Triangle         Search
+    R1/RB + D-pad Down   Toggle First Person (menu closed)
 
-Search: letters, digits, space (40). Bksp deletes, or leaves when empty. Enter runs.
-Rename: letters, digits, space (24). Enter or Right saves. Esc cancels.
+  Menu navigation (arrows, or Numpad 8/2/4/6/5 for Up/Down/Left/Right/Enter):
+    Up / Down    Previous / next row (wraps)
+    Left         Back · previous slider value · previous F-key on hotkeys
+    Right        Open / run · next slider value · next F-key · save slot
+    Enter        Run · start hotkey capture · teleport/spawn saved slot
+    Bksp         Back one page (never edits sliders or hotkeys)
+    PgUp / PgDn  Jump 10 rows   |   Home / End: first / last row
+    Tab          Search current catalog or all sections; rename Saved Position
+    Esc          Close search, cancel rename, or cancel hotkey capture
+    Alt + Mouse  Hold Alt in the open menu to hover and left-click a row or
+                 Back (automatically unlocks cursor on Vodka/Larp/Darner)
 
-Noclip, jetpack, and free camera (menu closed; speed starts at Normal):
-  W/S forward/back, A/D strafe, Space up, Ctrl down, Shift x3.
-  PgUp or RB alone: faster. PgDn or LB alone: slower.
-  Jetpack is off in a vehicle and while noclip is on. Free camera is slower and the mouse aims.
+  Noclip, Jetpack & Free Camera (menu closed; speed starts at Normal):
+    W/S/A/D move, Space up, Ctrl down, Shift 3x boost.
+    PgUp (or RB alone): faster. PgDn (or LB alone): slower.
+    Jetpack is inactive in vehicles and while Noclip is on. Free Camera moves
+    slower, aims with the mouse, and freezes your character until turned off.
 
-Highlights:
-  - Player           God Mode, Heal, Armor, stamina, focus, Super Sprint, Super Strength, No Ragdoll,
-                     Protections, Movement (Noclip, speed, return, jetpack), Camera & HUD
-  - Vehicles         Fix, Flip, Spawn Vehicle (class groups from the game, search, Recents), Bring, Lock,
-                     Garage, Tuning & Repair, Customization, Controls (speedometer), Delete Last / All
-  - Police           Clear Wanted, Wanted +1, Never Wanted, Police/Everyone Ignore, Suspect Stars
-  - Teleport         Waypoint, Objective, Nuke, Locations, 10 named Saved Positions
-  - Weapons          Give Weapons, Loadouts, Infinite Ammo, No Reload, Special Ammo, Weapons Anywhere
-  - Money            Give Cash, Wallet & Bank, relationship, criminal profiles
-  - World            ESP (Gold emission loot, light-blue animals, grey NPCs, box styles, themes,
-                     proportions, labels, range), Weather, Time, Slow Motion, Population, Props, Story skips
-  - People           Spawn Person x1/x10/x20, Recents, Spawn Enemies, Delete Spawned People, Saved People,
-                     Guards, NPC Inspector, Scenarios
-  - Character        Switch Jason/Lucia, Switch Model (nearest/Vicki/Mandy), Clothes, Clothes Catalog,
-                     Body physics & shape, Condition
-  - Settings         Controller, Prompts, Alt + Mouse, Streamer Mode, Menu Position, Language,
-                     Hotkeys (any key/combo via Enter, or F1-F12 via Left/Right; includes Repair Car),
-                     Reset Everything, Unload MKTrainerVI
+------------------------------------------------------------------------
+MENU SECTIONS (11)
+------------------------------------------------------------------------
+  - Player       God Mode, Heal, Armor, Stamina, Focus, Regen, Run Speed (5x),
+                 Super Strength, No Ragdoll, Protections, Movement (Noclip,
+                 Fly Speed, Return to Start, Jetpack), Camera & HUD (First
+                 Person, First Person in Vehicles, Free Cam, Hide HUD, Ghost)
+  - Vehicles     Fix, Flip, Spawn Vehicle + Recents, Bring, Warp, Lock, Delete,
+                 Garage (Summon, Claim, Autopilot, Remove Tracker), Tuning &
+                 Repair, Customization, Controls (Speedometer)
+  - Police       Clear / +1 / Max / Never Wanted, Instant Escape, Heat,
+                 Wanted Difficulty, Random Cops, Frame Nearest, Police/All
+                 Ignore, Suspect Stars & Lock
+  - Teleport     Waypoint, Objective, Named Locations by region, Nuke Waypoint,
+                 Forward 50m, Up 20m, 10 Named Saved Positions
+  - Weapons      Give Weapons, Loadouts (presets + save carried), Infinite
+                 Ammo, No Reload, Special Ammo (Incendiary/Explosive), Anywhere
+  - Money        Give Cash (Fill Wallet), Wallet & Bank, No Wallet Limit,
+                 Fill / Empty Bank
+  - World        Customizable ESP (modes, range, box/loot styles, themes,
+                 labels), Atmosphere (weather, time, date, season, rain, wind,
+                 sea, lightning, slow-mo), Population & Chaos, Props &
+                 Buildings, Riot, Killable Story NPCs, Story skips
+  - People       Quick Pick, Spawn Person (x1/10/20) + Recents, Enemies, Copy
+                 Nearest, 10 Saved People, Bodyguards, Nearby People,
+                 NPC Inspector, Scenarios
+  - Character    Switch Jason/Lucia, Play as Nearest, Switch Model (Vicki,
+                 Mandy), Clothes & Clothes Catalog (gender filter), Body
+                 physics & shape, Condition, Relationship & Criminal Profiles
+  - Settings     Controller, Prompts, Alt + Mouse, Streamer Mode, Clean
+                 Recording Mode, Menu Position, Theme (7 palettes), Language
+                 (11 built-in), Hotkeys, Reset Everything, Unload MKTrainerVI
+  - Radio        Station, Now Playing, Duration, Find Song, Playback (skip,
+                 restart, +/-15s, repeat), Stations (step, skip 30s, freeze,
+                 nearest car radio), Library (Saved Tracks, Capture), Radio
+                 On/Off, Mission Score & Stop Score
 
-Note: Back up your saves before experimenting. MKTrainerVI checks the game build (1.0.2.1) and
-stays inactive on unsupported executables.
+Note: Back up your saves before experimenting. MKTrainerVI verifies the host
+executable before attaching and stays inactive on unsupported builds. Logs
+are written to mods\\mktrainervi\\mktrainervi.log.
 """
     )
 

@@ -1,239 +1,269 @@
-<h1 align="center">MKTrainerVI - WIP</h1>
+<div align="center">
 
-<p align="center">
-  <img src="https://img.shields.io/badge/LAUNCHERS-DARNER%20%C2%B7%20LARP%20%C2%B7%20VICTORY-17a398?style=for-the-badge" alt="Darner, Larp, and VIctory">
-  <img src="https://img.shields.io/badge/MENU-F11-3ce8b5?style=for-the-badge&labelColor=0e1117" alt="F11">
-  <img src="https://img.shields.io/badge/UI-OBSIDIAN%20%26%20MINT-0e1117?style=for-the-badge" alt="Obsidian and Mint">
-   <p align="center">
+<img src="resources/LogoBanner.png" alt="MKTrainerVI" width="280">
+
+<h3>A sleek, single-DLL in-game trainer &amp; mod menu for Larp, VIctory, Vodka, and Darner.</h3>
+
+<p>
+  Modern glassmorphic UI · 7 live themes · 11 built-in languages · Full controller &amp; Alt + Mouse support · Built-in spawn &amp; radio catalogs · Custom hotkeys
+</p>
+
+<p>
+  <img src="https://img.shields.io/badge/LAUNCHERS-LARP%20%C2%B7%20VICTORY%20%C2%B7%20VODKA%20%C2%B7%20DARNER-17a398?style=for-the-badge&labelColor=0e1117" alt="Larp, VIctory, Vodka, and Darner">
+  <img src="https://img.shields.io/badge/MENU-F11-3ce8b5?style=for-the-badge&labelColor=0e1117" alt="Menu Key F11">
+  <img src="https://img.shields.io/badge/THEMES-7%20PALETTES-17a398?style=for-the-badge&labelColor=0e1117" alt="7 UI Themes">
+  <img src="https://img.shields.io/badge/LANGUAGES-11%20BUILT--IN-17a398?style=for-the-badge&labelColor=0e1117" alt="11 Built-in Languages">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/LICENSE-GPL--3.0-0e1117?style=for-the-badge&labelColor=131822" alt="GPL-3.0-or-later"></a>
+</p>
+
+<p>
   <a href="https://ko-fi.com/mikakod">
-    <img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="If you'd like to support future updates and more mods like this, you can buy me a coffee on Ko-fi" />
+    <img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support MKTrainerVI on Ko-fi">
   </a>
 </p>
 
+<p>
+  <a href="#highlights">Highlights</a> ·
+  <a href="#ui-themes">Themes</a> ·
+  <a href="#interface-gallery">Gallery</a> ·
+  <a href="#feature-overview">Features</a> ·
+  <a href="#localizations">Languages</a> ·
+  <a href="#installation">Install</a> ·
+  <a href="#controls--input">Controls</a> ·
+  <a href="#building-from-source">Build</a> ·
+  <a href="#troubleshooting">Troubleshooting</a> ·
+  <a href="#contributing">Contributing</a> ·
+  <a href="#architecture--credits">Architecture</a>
 </p>
 
-<h3 align="center">An unobtrusive in-game trainer/mod menu built for various VIctory forks.</h3>
-<p align="center">Glassmorphic UI, live search, custom modifier hotkeys, Alt + mouse menu control, and direct script-thread integration.</p>
-
-<p align="center">
-
-</p>
+</div>
 
 ---
-
 
 ## Highlights
 
-- **Obsidian & Mint UI:** Two-zone floating command card rendered with anti-aliased rounded borders, soft drop shadows, capsule switches, inline slider tracks, and a custom `140×46` header logo (`resources/MenuLogo280x92.png`).
-- **Shipped catalogs:** Release builds embed vehicle/ped names, weapon/loadout paths, named locations, scenario animations, a clothes catalog, and a radio song cache on purpose — Spawn / People / Find Song open cold with lists ready. Player-side caches beside the log still override or extend them. Runtime validation hides models the game rejects.
-- **Loadouts · NPC Inspector · Scenarios · Locations · Looks:** Clear-then-give weapon presets (no Give All), director tools on a selected ped (Play As refuses mission/story cast), scenario anims, gtadb named teleports, and Character Look / clothes-catalog on NPCs.
-- **Customizable ESP (`World > ESP`):** Configurable range (`50 m`–`400 m`), box styles (`Corners`, `Glow corners`, `Full box`, `Minimal`), loot styles (`Gold emission` through walls, `Category glow`, `Beacon`, `Minimal`), colour themes (`Tactical`, `Soft pastel`, `High contrast`), box proportions (`Tall`, `Slim`, `Natural`), and labels (`Full`, `Compact`, `Off`).
-- **Contextual Prompts:** While the menu is closed, compact prompts offer one-key actions when relevant (flipped car, locked car, active tracker, wanted level) — press **`F6`** to act immediately or **`F11`** to jump straight to that option.
-- **Global Search & Named Slots:** Press **`Tab`** on any menu page to search every section, or press **`Tab`** on an occupied **Saved Positions** slot to assign a custom label.
-- **Flexible Hotkeys (`Settings > Hotkeys`):** Rebind Menu Toggle (`F11`), Prompt Action (`F6`), First Person (`F5`), plus optional Off-by-default binds for Noclip, Heal, Repair Car, Teleport to Waypoint, Clear Wanted, Autopilot, God Mode, Never Wanted, Instant Escape, Give Weapons, Summon Personal Vehicle, ESP, Next Song, and Previous Song. Press **`Enter`** to capture any key or modifier combo (`Ctrl+Y`, `Shift+1`, `Alt+F1`, etc.), or **`Left` / `Right`** to cycle `F1`–`F12`.
-- **Noclip & Flight:** Fly with `WASD` + `Space`/`Ctrl` (`Shift` 3× boost), change speeds mid-flight with **`PgUp` / `PgDn`** (or **`LB` / `RB`** on controller), and return anytime with **Return to Noclip Start**.
-- **First Person in Vehicles (`Player > Camera & HUD`):** Off by default. Enable it and stepping into a vehicle switches to first person; stepping out restores your previous camera. It only takes over when First Person is off, so a camera you enabled by hand is left alone — and turning First Person off while driving quietly cancels the automatic hold. Turning it on while already in a vehicle switches immediately.
-- **Radio control:** Root page: **Station**, **Now Playing**, **Duration**, **Find Song**, **Playback**, **Stations**, **Library**, **Radio On / Off**, **Mission Score**, **Stop Score**. **Playback** holds next / previous song, restart, back / forward 15s, and repeat; **Stations** holds next / previous station, skip 30s, freeze station, and nearest car radio; **Library** holds Saved Tracks and Capture Current Track. Packaged builds already embed a playable song cache (`songs.cache.txt`) plus a title list (`radio_songs.txt`), so Find Song opens cold with station+track paths. Listening still grows that library further; optional `radio_names.txt` beside the log adds extra hash→label rows.
-- **Clean Unload:** If you're using **Play as** or **Play as Nearest Person**, confirming **Unload MKTrainerVI** first switches you back to your original character. If the game won't switch (for example during a mission or in a car), the menu explains why and stays available. Confirm Unload again when you're ready. The trainer then restores active toggles and removes its hooks.
+| Capability | Details |
+| :--- | :--- |
+| **Glassmorphic Command UI & 7 Themes** | Two-zone floating command card (`420 px` width) with anti-aliased rounded borders, soft drop shadows, capsule switches, inline sliders, custom `140×46` header emblem (`resources/MenuLogo280x92.png`), and **7 live color palettes** under **Settings > Theme**. |
+| **Cold-Start Shipped Catalogs** | Release DLLs intentionally embed catalogs from `resources/shipped/` — vehicles, peds, weapon loadouts, named locations, scenario animations, clothes catalog, and a playable radio song cache — so **Spawn**, **People**, **Locations**, and **Find Song** open ready without farming caches first. Player-side files beside the log override or extend embedded lists; runtime validation hides models rejected by the game. |
+| **Tri-Stack Gamepad Engine** | Cooperating **GameInput**, **XInput**, and **read-only Direct HID** input layers with native raw-report parsers for Sony DualSense / DualSense Edge (`0x01` & enhanced `0x31` BT), DualShock 4 (`0x01` & `0x11` BT), and Nintendo Switch Pro / 8BitDo Switch mode (`0x30` / `0x21` / `0x31` / `0x3F`), plus generic HID descriptor decoding and Linux/Wine/Proton support — never interfering with rumble, light bar, or adaptive triggers. |
+| **Customizable Tactical ESP** | **`World > ESP`** supports target filters (`People`, `Vehicles`, `People & vehicles`, `Loot`, `Everything`), range (`50 m`–`400 m`), box styles (`Corners`, `Glow corners`, `Full box`, `Minimal`), loot styles (`Gold emission` through walls, `Category glow`, `Beacon`, `Minimal`), palettes (`Tactical`, `Soft pastel`, `High contrast`), proportions (`Tall`, `Slim`, `Natural`), and labels (`Full`, `Compact`, `Off`). |
+| **Loadouts, Director & Wardrobe** | Clear-then-give weapon presets (no Give All) plus custom saved loadouts; **NPC Inspector** director tools on any selected ped (**Play As** safely refuses mission/story cast); scenario animations; `gtadb.org` named teleports by region; and **Character Look** / **Clothes Catalog** with gender filtering on NPCs. |
+| **Full Radio & Score Control** | Root live telemetry (**Station**, **Now Playing**, **Duration**), **Find Song** backed by embedded `songs.cache.txt` + `radio_songs.txt` and live schedule learning, **Playback** (skip, restart, ±15s seek, repeat), **Stations** (station step, skip 30s, freeze station, nearest car radio), **Library** (Saved Tracks, Capture Current Track), and **Mission Score** controls. |
+| **Contextual Prompts & Global Search** | Closed-menu prompts surface one-key actions when relevant (flipped car, locked car, active tracker, wanted level) — press **`F6`** (`F4` on Vodka/Larp/Darner) to act immediately or **`F11`** to jump straight to that row. Press **`Tab`** on any menu page for instant global search, or on an occupied **Saved Positions** slot to assign a custom label. |
+| **17 Flexible Hotkeys & Alt + Mouse** | Rebind **Menu Toggle**, **Prompt Action**, **First Person**, and 14 optional quick-binds under **Settings > Hotkeys** using full modifier combos (`Ctrl+`, `Shift+`, `Alt+`) or `F1`–`F12` stepping. Hold **`Alt`** in the open menu to hover and click rows with automatic cursor-lock cooperation on Vodka, Larp, and Darner. |
+| **Flight, Camera & Clean Unload** | `WASD` + `Space`/`Ctrl` noclip (`Shift` 3× boost, live speed stepping via `PgUp`/`PgDn` or `LB`/`RB`, **Return to Noclip Start**); **First Person in Vehicles** with automatic third-person restoration; **Clean Recording Mode** (excludes overlay from OBS display capture); and safe **Unload MKTrainerVI** that returns borrowed characters before restoring toggles and removing hooks. |
 
 ---
 
+## UI Themes
 
-## Preview Images
+Switch palettes live in-game under **Settings > Theme** (saved automatically to `settings.txt` as `menu_theme`):
+
+| Theme | Accent | Style |
+| :--- | :---: | :--- |
+| **Obsidian & Mint** *(Default)* | ![#3ce8b5](https://img.shields.io/badge/%20-%233CE8B5-3ce8b5?style=flat-square&labelColor=0e1117) | Deep obsidian card with signature electric mint highlights |
+| **Abyssal Teal** | ![#38d9f5](https://img.shields.io/badge/%20-%2338D9F5-38d9f5?style=flat-square&labelColor=0a121c) | Deep ocean navy with electric aqua-cyan accents |
+| **Emerald Carbon** | ![#4ade80](https://img.shields.io/badge/%20-%234ADE80-4ade80?style=flat-square&labelColor=0f1110) | Matte neutral carbon with lush emerald green highlights |
+| **Arctic Slate** | ![#67f0d8](https://img.shields.io/badge/%20-%2367F0D8-67f0d8?style=flat-square&labelColor=1b232e) | Cool frosted steel-slate with glacial ice-mint accents |
+| **Vice Neon** | ![#ff5ca8](https://img.shields.io/badge/%20-%23FF5CA8-ff5ca8?style=flat-square&labelColor=110d1c) | Deep twilight indigo paired with hot Vice magenta |
+| **Gilded Noir** | ![#f5b942](https://img.shields.io/badge/%20-%23F5B942-f5b942?style=flat-square&labelColor=12100e) | Smoked espresso-charcoal with warm champagne gold |
+| **Crimson Steel** | ![#ff4d5e](https://img.shields.io/badge/%20-%23FF4D5E-ff4d5e?style=flat-square&labelColor=110e10) | Stealth gunmetal graphite with sharp crimson red |
+
+---
+
+## Interface Gallery
+
+<div align="center">
 
 | | | | |
 | :---: | :---: | :---: | :---: |
-| <a href="https://github.com/user-attachments/assets/852d5ae2-199a-4533-990e-c04a2939dd16"><img width="180" alt="menu-root" src="https://github.com/user-attachments/assets/852d5ae2-199a-4533-990e-c04a2939dd16"></a> | <a href="https://github.com/user-attachments/assets/6f00bc70-195d-4c25-9aea-25549c71ccc8"><img width="180" alt="menu-player" src="https://github.com/user-attachments/assets/6f00bc70-195d-4c25-9aea-25549c71ccc8"></a> | <a href="https://github.com/user-attachments/assets/0dcbb616-e841-40ce-9469-3d197151d8f2"><img width="180" alt="menu-people" src="https://github.com/user-attachments/assets/0dcbb616-e841-40ce-9469-3d197151d8f2"></a> | <a href="https://github.com/user-attachments/assets/f1695632-3190-4884-a067-f0097204d071"><img width="180" alt="menu-character" src="https://github.com/user-attachments/assets/f1695632-3190-4884-a067-f0097204d071"></a> |
-| <a href="https://github.com/user-attachments/assets/9530a880-e88f-4844-aca8-786eeed18b47"><img width="180" alt="menu-vehicles" src="https://github.com/user-attachments/assets/9530a880-e88f-4844-aca8-786eeed18b47"></a> | <a href="https://github.com/user-attachments/assets/992c9eca-16d4-4243-8803-633fad299e46"><img width="180" alt="menu-garage" src="https://github.com/user-attachments/assets/992c9eca-16d4-4243-8803-633fad299e46"></a> | <a href="https://github.com/user-attachments/assets/38ef7438-aa59-4dd8-a96e-9b044c980602"><img width="180" alt="menu-weapons" src="https://github.com/user-attachments/assets/38ef7438-aa59-4dd8-a96e-9b044c980602"></a> | <a href="https://github.com/user-attachments/assets/b37c3b7c-1541-4cb4-bbb6-2924ef38568b"><img width="180" alt="menu-police" src="https://github.com/user-attachments/assets/b37c3b7c-1541-4cb4-bbb6-2924ef38568b"></a> |
-| <a href="https://github.com/user-attachments/assets/d88be466-b2f6-4c9c-aa66-8f2ea1cd449a"><img width="180" alt="menu-world" src="https://github.com/user-attachments/assets/d88be466-b2f6-4c9c-aa66-8f2ea1cd449a"></a> | <a href="https://github.com/user-attachments/assets/aa9d1805-bf04-475f-ab97-0a015aa86b45"><img width="180" alt="menu-atmosphere" src="https://github.com/user-attachments/assets/aa9d1805-bf04-475f-ab97-0a015aa86b45"></a> | <a href="https://github.com/user-attachments/assets/c4f17076-e7f5-43a2-9b50-a1dea9954c59"><img width="180" alt="menu-esp" src="https://github.com/user-attachments/assets/c4f17076-e7f5-43a2-9b50-a1dea9954c59"></a> | <a href="https://github.com/user-attachments/assets/daefa5f2-d30b-4947-af74-017fdf4b10ca"><img width="180" alt="menu-teleport" src="https://github.com/user-attachments/assets/daefa5f2-d30b-4947-af74-017fdf4b10ca"></a> |
-| <a href="https://github.com/user-attachments/assets/e957afdf-ce68-4c1d-a61c-d5a1fae78a52"><img width="180" alt="menu-radio" src="https://github.com/user-attachments/assets/e957afdf-ce68-4c1d-a61c-d5a1fae78a52"></a> | <a href="https://github.com/user-attachments/assets/b412a20d-ef7e-4897-8910-610d81880300"><img width="180" alt="menu-search" src="https://github.com/user-attachments/assets/b412a20d-ef7e-4897-8910-610d81880300"></a> | <a href="https://github.com/user-attachments/assets/829c7da3-660d-4fd4-bc90-386eba6fa5d3"><img width="180" alt="menu-settings" src="https://github.com/user-attachments/assets/829c7da3-660d-4fd4-bc90-386eba6fa5d3"></a> | <a href="https://github.com/user-attachments/assets/674cc2bd-da4b-4a3e-bddf-29075b2a44f0"><img width="180" alt="menu-hotkeys" src="https://github.com/user-attachments/assets/674cc2bd-da4b-4a3e-bddf-29075b2a44f0"></a> |
+| <a href="https://github.com/user-attachments/assets/852d5ae2-199a-4533-990e-c04a2939dd16"><img width="180" alt="Main Menu" src="https://github.com/user-attachments/assets/852d5ae2-199a-4533-990e-c04a2939dd16"></a><br><sub><b>Main Menu</b></sub> | <a href="https://github.com/user-attachments/assets/6f00bc70-195d-4c25-9aea-25549c71ccc8"><img width="180" alt="Player" src="https://github.com/user-attachments/assets/6f00bc70-195d-4c25-9aea-25549c71ccc8"></a><br><sub><b>Player</b></sub> | <a href="https://github.com/user-attachments/assets/0dcbb616-e841-40ce-9469-3d197151d8f2"><img width="180" alt="People" src="https://github.com/user-attachments/assets/0dcbb616-e841-40ce-9469-3d197151d8f2"></a><br><sub><b>People</b></sub> | <a href="https://github.com/user-attachments/assets/f1695632-3190-4884-a067-f0097204d071"><img width="180" alt="Character" src="https://github.com/user-attachments/assets/f1695632-3190-4884-a067-f0097204d071"></a><br><sub><b>Character</b></sub> |
+| <a href="https://github.com/user-attachments/assets/9530a880-e88f-4844-aca8-786eeed18b47"><img width="180" alt="Vehicles" src="https://github.com/user-attachments/assets/9530a880-e88f-4844-aca8-786eeed18b47"></a><br><sub><b>Vehicles</b></sub> | <a href="https://github.com/user-attachments/assets/992c9eca-16d4-4243-8803-633fad299e46"><img width="180" alt="Garage" src="https://github.com/user-attachments/assets/992c9eca-16d4-4243-8803-633fad299e46"></a><br><sub><b>Garage</b></sub> | <a href="https://github.com/user-attachments/assets/38ef7438-aa59-4dd8-a96e-9b044c980602"><img width="180" alt="Weapons" src="https://github.com/user-attachments/assets/38ef7438-aa59-4dd8-a96e-9b044c980602"></a><br><sub><b>Weapons</b></sub> | <a href="https://github.com/user-attachments/assets/b37c3b7c-1541-4cb4-bbb6-2924ef38568b"><img width="180" alt="Police" src="https://github.com/user-attachments/assets/b37c3b7c-1541-4cb4-bbb6-2924ef38568b"></a><br><sub><b>Police</b></sub> |
+| <a href="https://github.com/user-attachments/assets/d88be466-b2f6-4c9c-aa66-8f2ea1cd449a"><img width="180" alt="World" src="https://github.com/user-attachments/assets/d88be466-b2f6-4c9c-aa66-8f2ea1cd449a"></a><br><sub><b>World</b></sub> | <a href="https://github.com/user-attachments/assets/aa9d1805-bf04-475f-ab97-0a015aa86b45"><img width="180" alt="Atmosphere" src="https://github.com/user-attachments/assets/aa9d1805-bf04-475f-ab97-0a015aa86b45"></a><br><sub><b>Atmosphere</b></sub> | <a href="https://github.com/user-attachments/assets/c4f17076-e7f5-43a2-9b50-a1dea9954c59"><img width="180" alt="ESP" src="https://github.com/user-attachments/assets/c4f17076-e7f5-43a2-9b50-a1dea9954c59"></a><br><sub><b>ESP</b></sub> | <a href="https://github.com/user-attachments/assets/daefa5f2-d30b-4947-af74-017fdf4b10ca"><img width="180" alt="Teleport" src="https://github.com/user-attachments/assets/daefa5f2-d30b-4947-af74-017fdf4b10ca"></a><br><sub><b>Teleport</b></sub> |
+| <a href="https://github.com/user-attachments/assets/e957afdf-ce68-4c1d-a61c-d5a1fae78a52"><img width="180" alt="Radio" src="https://github.com/user-attachments/assets/e957afdf-ce68-4c1d-a61c-d5a1fae78a52"></a><br><sub><b>Radio</b></sub> | <a href="https://github.com/user-attachments/assets/b412a20d-ef7e-4897-8910-610d81880300"><img width="180" alt="Global Search" src="https://github.com/user-attachments/assets/b412a20d-ef7e-4897-8910-610d81880300"></a><br><sub><b>Search</b></sub> | <a href="https://github.com/user-attachments/assets/829c7da3-660d-4fd4-bc90-386eba6fa5d3"><img width="180" alt="Settings" src="https://github.com/user-attachments/assets/829c7da3-660d-4fd4-bc90-386eba6fa5d3"></a><br><sub><b>Settings</b></sub> | <a href="https://github.com/user-attachments/assets/674cc2bd-da4b-4a3e-bddf-29075b2a44f0"><img width="180" alt="Hotkeys" src="https://github.com/user-attachments/assets/674cc2bd-da4b-4a3e-bddf-29075b2a44f0"></a><br><sub><b>Hotkeys</b></sub> |
+
+</div>
 
 ---
 
 ## Feature Overview
 
 <details>
-<summary><b>All 11 menu sections</b></summary>
+<summary><b>Expand all 11 menu sections</b></summary>
 
-| Section | Features |
-|---|---|
-| **Player** | God Mode · Heal · Armor · Infinite Stamina & Infinite Focus · Fast Health Regen · Run Speed (up to 5×, ground-only) · Super Strength · No Ragdoll · Protections (bullets, fire, blasts, staggers, falls) · Movement (Noclip, `Fly Speed`, `Return to Noclip Start`, Fly / Jetpack) · Camera & HUD (first person, first person in vehicles, free camera, hide HUD, ghost mode, Ghost Observer, letterbox, vignette) |
-| **Vehicles** | Fix Vehicle · Flip Upright · Spawn Vehicle + Recents · Bring Nearest Vehicle · Warp Into Last Spawn · Lock · Delete Last / Spawned Vehicles · Garage (summon personal vehicle, claim, call from garage, copy, remove, remove tracker, autopilot) · Tuning & Repair (max upgrades, boost, refuel, infinite fuel, invincible, auto-repair, nitrous) · Customization (auto-clean, max dirt, randomize, paint, finish, unique looks, variants, dirt colour) · Controls (engine, lights, doors, hazards, speedometer) |
-| **Police** | Clear Wanted Level & Heat · Wanted Level +1 · Max Wanted Level · Never Wanted · Instant Escape · Heat · Wanted Difficulty · Random Cops · Frame Nearest · Police Ignore · Ignored by Everyone · Suspect Stars · Lock Suspect Stars |
-| **Teleport** | Teleport to Waypoint · Teleport to Objective · Named Locations (by region; PgUp/PgDn jumps 10 places) · Nuke Waypoint · Forward 50m · Up 20m · 10 Named Saved Positions |
-| **Weapons** | Give Weapons · Loadouts (presets + save what you carry; clear-then-give) · Infinite Ammo · No Reload · Special Ammo (`Incendiary Ammo`, `Explosive Ammo`) · Weapons Anywhere |
+| Section | Included Controls & Submenus |
+| :--- | :--- |
+| **Player** | God Mode · Heal · Armor · Infinite Stamina & Infinite Focus · Fast Health Regen · Run Speed (up to 5×, ground-only) · Super Strength · No Ragdoll · **Protections** (Bulletproof, Fireproof, Explosion-Proof, No Knockdown, No Fall Damage) · **Movement** (Noclip, `Fly Speed`, `Return to Noclip Start`, Fly / Jetpack) · **Camera & HUD** (First Person, First Person in Vehicles, Free Camera, Hide HUD, Ghost Mode, Ghost Observer, Remove Letterbox, Vignette) |
+| **Vehicles** | Fix Vehicle · Flip Upright · Spawn Vehicle + Recents · Bring Nearest Vehicle · Warp Into Last Spawn · Lock · Delete Last / Spawned Vehicles · **Garage** (Summon Personal Vehicle, Claim, Call from Garage, Copy Owned Car to Free Garage, Remove Owned Car, Remove Tracker, Autopilot to Waypoint) · **Tuning & Repair** (Max Out Upgrades, Boost Forward, Refuel, Infinite Fuel, Invincible, Auto-Repair, Unlimited Nitrous) · **Customization** (Auto-Clean, Max Dirt, Randomize Looks, Paint & Finish, Unique Look, Variants & Upgrades, Dirt Colour) · **Controls** (Toggle Engine, Lights, Toggle All Doors, Hazard Lights, Speedometer) |
+| **Police** | Clear Wanted Level & Heat · Wanted Level +1 · Max Wanted Level · Never Wanted · Instant Escape · Heat · Wanted Difficulty · Random Cops · Frame Nearest Ped · Police Ignore · Ignored by Everyone · Suspect Stars · Lock Suspect Stars |
+| **Teleport** | Teleport to Waypoint · Teleport to Objective · **Locations** (named places by region; `PgUp`/`PgDn` jumps 10 places) · Nuke Waypoint · Forward 50m · Up 20m · 10 Named Saved Positions |
+| **Weapons** | Give Weapons · **Loadouts** (built-in presets + Save What I Carry; clear-then-give) · Infinite Ammo · No Reload · **Special Ammo** (`Incendiary Ammo`, `Explosive Ammo`) · Weapons Anywhere |
 | **Money** | Give Cash (Fill Wallet) · Wallet & Bank · No Wallet Limit · Fill the Bank · Empty the Bank |
-| **World** | ESP (`Mode`, `ESP Range`, `ESP Box Style`, `Loot Style`, `ESP Colours`, `Box Proportions`, `ESP Labels`) · Atmosphere (weather, time of day, date, time flow, season, rain, wind, sea state, lightning, freeze time, slow motion) · Population & Chaos (peds/traffic density, aggressive traffic, kill nearby NPCs, clear area, Reveal Map) · Props & Buildings · Riot · Killable Story NPCs · Story (skip checkpoint, auto-skip on fail, skip cutscenes) |
-| **People** | Quick Pick · Spawn Person (`Count` 1 / 10 / 20) + Recents · Spawn Enemies · Delete Spawned People · Copy Nearest Person · 10 Saved People slots · Bodyguards (`Guards` 1 / 2 / 3 / 5, dismiss, bare outfits) · Nearby People · NPC Inspector (select ped; freeze / flee / attack / play as / clone / delete / clothes; Play As refuses mission & story cast) · Scenarios (shipped scenario anims on you or selected NPC; PgUp/PgDn jumps 10). The person list is read from the running game the first time and saved as `peds.cache.txt` next to the log. |
-| **Character** | Switch Jason / Lucia · Play as Nearest Person · Switch Model (`Vicki`, `Mandy`, `Back to Yourself`) · Clothes (`Remove All Clothes`, `Restore All Clothes`, `Cycle Outfit`, `Character Look` with model name and look N/total, Clothes Catalog with Gender Any/Male/Female filter + PgUp/PgDn jumps of 10 on large lists, `Remove Next Piece`, `Restore Last Piece`) · Body (chest & butt physics, muscle, weight, body type, apply) · Condition (sweat, soak, mood, breath, clean up) · Relationship Status · Jason & Lucia Criminal Profiles. Jason and Lucia already have body detail under the clothes. Playing as someone else, such as Mandy, adds that detail when the clothes come off, and takes it away when they go back on. |
-| **Settings** | Controller (on by default: R1/RB + D-pad left opens the menu; Cross/A runs, Circle/B goes back, Triangle/Y searches, R1/RB + D-pad down is first person) · Prompts (on by default) · Alt + Mouse (on by default: hold Alt in the open menu to move and click) · Streamer Mode · Clean Recording Mode (hides trainer drawings for OBS display capture; F11 still opens the menu) · Menu Position · Language · Hotkeys (`Menu Toggle`, `Prompt Action`, `First Person`, plus Off-by-default: Noclip, Heal, Repair Car, Teleport to Waypoint, Clear Wanted, Autopilot, God Mode, Never Wanted, Instant Escape, Give Weapons, Summon Personal Vehicle, ESP, Next / Previous Song) · Reset Everything · Unload MKTrainerVI |
-| **Radio** | Station · Now Playing · Duration · Find Song · Playback (next / previous song, restart, back / forward 15s, repeat) · Stations (next / previous station, skip 30s, freeze station, nearest car radio) · Library (Saved Tracks, Capture Current Track) · Radio On / Off · Mission Score · Stop Score |
+| **World** | **ESP** (`Mode`, `ESP Range`, `ESP Box Style`, `Loot Style`, `ESP Colours`, `Box Proportions`, `ESP Labels`) · **Atmosphere** (Weather, Time of Day, Date, Time Flow, Season, Rain, Wind, Sea State, Lightning, Freeze Time, Slow Motion) · **Population & Chaos** (People & Traffic density, Aggressive Traffic, Kill Nearby NPCs, Clear Area, Reveal Map) · **Props & Buildings** · Riot · Killable Story NPCs · **Story** (Skip Checkpoint, Auto-Skip Checkpoint on Fail, Skip Cutscenes) |
+| **People** | Quick Pick · Spawn Person (`Count` 1 / 10 / 20) + Recents · Spawn Enemies · Copy Nearest Person · Delete Spawned People · 10 Saved People slots · Bodyguards (`Guards` 1 / 2 / 3 / 5, Dismiss, Bare Outfits) · Nearby People · **NPC Inspector** (select nearby ped; freeze / flee / attack / play as / clone / delete / redress — Play As refuses mission & story cast) · **Scenarios** (shipped scenario anims on you or selected NPC; `PgUp`/`PgDn` jumps 10). Release builds ship embedded ped catalogs; a player-side `peds.cache.txt` beside the log overrides or extends them. |
+| **Character** | Switch Jason / Lucia · Play as Nearest Person · **Switch Model** (`Vicki`, `Mandy`, `Back to Yourself`) · **Clothes** (`Remove All Clothes`, `Restore All Clothes`, `Cycle Outfit`, `Character Look` with model name and look N/total, **Clothes Catalog** with Gender `Any`/`Male`/`Female` filter + `PgUp`/`PgDn` 10-row jumps, `Remove Next Piece`, `Restore Last Piece`) · **Body** (Chest & Butt Physics, Muscle, Weight, Body Type, Apply Body Shape) · **Condition** (Sweat, Soak, Facial Mood, Infinite Breath, Clean Up) · Relationship Status · Jason & Lucia Criminal Profiles. *(Jason and Lucia already have body detail under clothes; playing as another character such as Mandy adds that detail when clothes come off and removes it when restored.)* |
+| **Settings** | Controller (on by default: `R1`/`RB` + D-pad Left opens the menu; Cross/A runs, Circle/B goes back, Triangle/Y searches, `R1`/`RB` + D-pad Down toggles First Person) · Prompts (on by default) · Alt + Mouse (on by default: hold `Alt` in the open menu to hover and click) · Streamer Mode · Clean Recording Mode (hides trainer overlay from OBS display capture; `F11` still opens the menu) · Menu Position · **Theme** (7 palettes) · Language (11 built-in) · Hotkeys (`Menu Toggle`, `Prompt Action`, `First Person`, plus 14 optional quick-binds) · Reset Everything · Unload MKTrainerVI |
+| **Radio** | Station · Now Playing · Duration · Find Song · **Playback** (Next / Previous Song, Restart Track, Back / Forward 15s, Repeat) · **Stations** (Next / Previous Station, Skip Station 30s, Freeze Station, Nearest Car Radio) · **Library** (Saved Tracks, Capture Current Track) · Radio On / Off · Mission Score · Stop Score |
 
 </details>
 
-## 🌍 Localizations
+---
 
-MKTrainerVI ships with built-in translations, selectable in-game under **Settings > Language**. Missing or empty strings fall back to English, so partial translations are always welcome.
+## Localizations
+
+MKTrainerVI ships with **11 built-in languages**, selectable live under **Settings > Language**. Missing or empty strings automatically fall back to English.
 
 | | | | |
 | :---: | :---: | :---: | :---: |
 | 🇬🇧<br>**English**<br>`en` | 🇩🇪<br>**Deutsch**<br>`de` | 🇪🇸<br>**Español**<br>`es` | 🇫🇷<br>**Français**<br>`fr` |
-| 🇵🇱<br>**Polski**<br>`pl` | 🇧🇷<br>**Português**<br>`pt-BR` | 🇸🇪<br>**Svenska**<br>`sv` | 🇨🇳<br>**简体中文**<br>`zh-CN` |
-
-Want to add your language? See [Menu Translations](#menu-translations) under Contributing.
+| 🇮🇹<br>**Italiano**<br>`it` | 🇵🇱<br>**Polski**<br>`pl` | 🇧🇷<br>**Português**<br>`pt-BR` | 🇷🇺<br>**Русский**<br>`ru` |
+| 🇸🇪<br>**Svenska**<br>`sv` | 🇹🇷<br>**Türkçe**<br>`tr` | 🇨🇳<br>**简体中文**<br>`zh-CN` | 🌐<br>**Add yours**<br>[Contributing](#menu-translations) |
 
 ---
 
 ## Installation
 
-Supports **Darner**, **Larp**, **VIctory** (including forks that keep VIctory's mods folder), and **Vodka**. Always back up your saves first, no matter what mod you're loading. Close the game before copying; a running game locks the DLL.
+Supports **Darner**, **Larp**, **VIctory** (including forks that keep VIctory's mods folder), and **Vodka**.
 
-The packaged download is one file, `mktrainervi.dll`. The core is inside it. A `cargo build --release` build is two files; see [Development builds](#development-builds) below. `MKTrainer-Setup.cmd` only copies the loader.
+> [!WARNING]
+> Always back up your saves before loading any mod, and close the game before copying files — a running game locks `mktrainervi.dll`.
+
+The packaged release is a single file, `mktrainervi.dll`, with the core and shipped catalogs embedded inside. Two-DLL source builds are covered under [Development builds](#development-builds).
 
 ### Option A: Automated (`MKTrainer-Setup.cmd`)
 
-1. Put `mktrainervi.dll`, `MKTrainer-Setup.cmd`, and `MKTrainer-Remove.cmd` in the same folder.
-2. Double-click `MKTrainer-Setup.cmd`. It looks for the launchers already installed on this PC and copies the DLL into each one it finds:
+1. Place `mktrainervi.dll`, `MKTrainer-Setup.cmd`, and `MKTrainer-Remove.cmd` in the same folder.
+2. Double-click **`MKTrainer-Setup.cmd`**. It detects launchers already installed on your PC and stages/verifies `mktrainervi.dll` into each `mods\` folder it finds:
    - `%LOCALAPPDATA%\larp\mods\`
-   - `%LOCALAPPDATA%\darner\mods\`, and it turns Darner's mods folder on (see below)
+   - `%LOCALAPPDATA%\darner\mods\` (and enables Darner's mods flag for older builds; see below)
    - `%LOCALAPPDATA%\victory\mods\` and `revictory`-style forks
-   - the folder Vodka's launcher names, when Vodka is installed
+   - Vodka's configured launcher folder (from `launcher-config.json`)
+3. Launch the game and press **`F11`**.
 
-   A launcher that was never started is skipped: the script never creates a launcher folder. It does create the `mods` folder inside a launcher it found. For a portable copy that lives elsewhere, name its folder: `MKTrainer-Setup.cmd "E:\path\Larp"`.
-3. Start the game and press **F11**.
+> [!NOTE]
+> - A launcher that has never been started is skipped — the script never creates a launcher home folder, only `mods\` inside an existing one. For a portable copy elsewhere, pass its folder: `MKTrainer-Setup.cmd "E:\path\Larp"`.
+> - **Darner builds:** Recent Darner (`v2026-12-11` and newer) loads `mods\` by default (`DARNER_NO_MODS=1` disables it). Older builds (`~v2026.12.08`) require `DARNER_MODS=1` in `darner-settings.txt`. Setup adds that line safely (harmless on newer builds) and saves a one-time backup at `darner-settings.txt.mktrainervi-backup`. Saves, caches, and logs are untouched.
+> - **Uninstalling:** **`MKTrainer-Remove.cmd`** removes `mktrainervi.dll` from those same locations (accepting an optional portable path) while keeping `mods\mktrainervi\` (`settings.txt`, logs, caches) and `darner-settings.txt` intact.
+> - Each target prints `[OK]` or `[!]`; the script exits non-zero if a copy fails (game open, read-only folder) or Darner's switch cannot be written. If automated setup fails, copy `mktrainervi.dll` manually using the table below.
 
-Recent Darner (v2026-12-11 and newer) loads `mods\` by default; `DARNER_NO_MODS=1` disables it. Older builds (around v2026.12.08) only load `mods\` when `DARNER_MODS=1` is in `darner-settings.txt`. The setup script adds that line for the older builds (harmless on newer ones), keeps every other setting, and saves the file from before the change once as `darner-settings.txt.mktrainervi-backup`. Saves, data, caches and logs are left alone.
+### Option B: Manual Copy
 
-`MKTrainer-Remove.cmd` deletes `mktrainervi.dll` from those same folders. It leaves `mods\mktrainervi\` (your `settings.txt`, `mktrainervi.log`, and `vehicles.cache.txt`) and leaves `darner-settings.txt` alone, switch included, because other Darner mods rely on it. It also accepts one portable Larp folder: `MKTrainer-Remove.cmd "E:\path\Larp"`.
+One copy per launcher is enough. Larp loads a DLL from every folder it searches, so do not leave duplicate `mktrainervi.dll` copies in another of its folders.
 
-`MKTrainer-Setup.cmd` only copies `mktrainervi.dll` into a mods folder (and flips Darner's mods switch). If that copy does not happen — the game still has the file open, a folder is read-only, or the launcher lives somewhere the script did not look — copy the DLL yourself with the table below. A DLL in the right mods folder is a complete install. The launcher loads that file directly. Each folder gets an `[OK]` or `[!]` line, and the script exits non-zero if any copy failed or Darner's switch could not be set.
+| Launcher | Destination Path |
+| :--- | :--- |
+| **Darner** | `%DARNER_HOME%\mods\mktrainervi.dll` when `DARNER_HOME` is set; otherwise the folder chosen in Darner's F1 menu or `%LOCALAPPDATA%\darner\mods\mktrainervi.dll`. *(On older builds around `v2026.12.08`, add `DARNER_MODS=1` to `darner-settings.txt`.)* |
+| **Larp** | `<Larp>\mods\mktrainervi.dll` (beside the launcher, or beside `bin\` when the exe lives in `bin\`). Portable Larp reads only its own `mods\`; `%LOCALAPPDATA%\larp\mods\mktrainervi.dll` is used when that home exists. |
+| **VIctory & Forks** | `%LOCALAPPDATA%\victory\mods\mktrainervi.dll` (or `%LOCALAPPDATA%\revictory\mods\`, etc.) |
+| **Vodka** | `<paths.larpExe folder from %APPDATA%\app.skuza.vodka\launcher-config.json>\mods\mktrainervi.dll` |
 
-### Option B: Manual copy
+### Development Builds
 
-One copy is enough. Larp loads a DLL from each folder it searches, so do not leave a second `mktrainervi.dll` in another of its folders.
+<details>
+<summary><b>Two-DLL layout &amp; hot-reload setup</b></summary>
 
-| Launcher | Where the DLL goes |
-|---|---|
-| **Darner** | `%DARNER_HOME%\mods\mktrainervi.dll` when `DARNER_HOME` is set, otherwise the folder picked in its F1 menu or `%LOCALAPPDATA%\darner\mods\mktrainervi.dll`. Recent Darner loads mods by default; on older builds add `DARNER_MODS=1` to that home's `darner-settings.txt`. |
-| **Larp** | `<Larp>\mods\mktrainervi.dll` (the `mods` folder beside the launcher, or beside `bin` when the exe is in `bin`). A portable Larp only reads its own `mods`; the default `%LOCALAPPDATA%\larp\mods\mktrainervi.dll` is used when that launcher home exists. |
-| **VIctory** and forks that keep its folder | `%LOCALAPPDATA%\victory\mods\mktrainervi.dll` (or `%LOCALAPPDATA%\revictory\mods\`, and so on) |
-| **Vodka** | `<folder named in %APPDATA%\app.skuza.vodka\launcher-config.json as paths.larpExe>\mods\mktrainervi.dll` |
+`cargo build --release` outputs `target\release\mktrainervi.dll` (loader) and `target\release\mktrainervi_core.dll` (core). Place the loader in your launcher's `mods\` folder as above, then copy the core to:
 
-### Development builds
+```text
+mods\mktrainervi\mktrainervi_core.dll
+```
 
-`cargo build --release` writes `target\release\mktrainervi.dll` (loader) and `target\release\mktrainervi_core.dll` (core). Copy the loader as in the table above, then put the core at:
+Once `mods\mktrainervi\` exists, the loader stores `mktrainervi.log`, `settings.txt`, and any player-side caches (`vehicles.cache.txt`, `songs.cache.txt`, `peds.cache.txt`, etc.) there instead of directly in `mods\`. Packaged builds already embed `resources/shipped/`; files beside the log override or extend embedded lists.
 
-`mods\mktrainervi\mktrainervi_core.dll`
+For rapid iteration, create a plain text file named `mktrainervi.dev` next to `mktrainervi.dll` containing the full unquoted path to `mktrainervi_core.dll`. The loader automatically reloads the core whenever that DLL changes on disk.
 
-Once `mods\mktrainervi\` exists, that folder is the one the loader uses. `mktrainervi.log`, `settings.txt`, and any player-side caches (for example an updated `vehicles.cache.txt` or `songs.cache.txt`) go there, not next to `mktrainervi.dll`. Packaged builds already embed catalogs from `resources/shipped/`; files beside the log override or extend those embedded lists.
-
-To load the core from somewhere else, put a text file named `mktrainervi.dev` next to `mktrainervi.dll`. Its contents are the full path to `mktrainervi_core.dll`, with no quotes. The loader reloads the core when that file changes.
+</details>
 
 ---
 
-## Default Controls
+## Controls & Input
 
-Binds are saved in `mods\mktrainervi\settings.txt` and restored on the next launch. Gameplay hotkeys run only while the menu is closed and the game window is focused. While the menu is open, the keys in the tables below are taken by the menu and are not passed through to the game.
+Keybinds are saved in `mods\mktrainervi\settings.txt` and restored on launch. Gameplay hotkeys trigger only while the menu is closed and the game window is focused. While the menu is open, navigation keys are consumed by the menu and blocked from passing through to the game.
 
-### Gameplay hotkeys
+### Gameplay Hotkeys
 
-Rebind these under **Settings > Hotkeys**. **Enter** starts capture: press a key, or hold **Ctrl**, **Shift**, or **Alt** with it. **Left** / **Right** step through **F1**–**F12**. **Esc** cancels capture. **Bksp** clears an optional bind. Menu Toggle and Prompt Action cannot be cleared.
+Rebind under **Settings > Hotkeys**: press **`Enter`** to capture any key or modifier combo (`Ctrl+Y`, `Shift+1`, `Alt+F1`, etc.), **`Left` / `Right`** to step through `F1`–`F12`, **`Esc`** to cancel capture, and **`Bksp`** to clear an optional bind (**Menu Toggle** and **Prompt Action** cannot be cleared).
 
-> **On Vodka, Larp, and Darner** those layers keep **F5**–**F10** for their own hotkeys (on-foot mode, cursor lock, first person, auto-center, perf HUD, settings). So there the trainer starts **First Person on F3** and **Prompt Action on F4** instead of F5/F6, and a bind still on the old F5/F6 default moves over automatically. Menu Toggle stays **F11**. Any key you set yourself is always honored.
+> [!IMPORTANT]
+> **Vodka, Larp, and Darner key defaults:** Those layers reserve **`F5`–`F10`** for their own hotkeys (on-foot mode, cursor lock, first person, auto-center, perf HUD, settings). On those hosts, MKTrainerVI automatically starts **First Person** on **`F3`** and **Prompt Action** on **`F4`** instead of `F5`/`F6`, migrating untouched old defaults over while always honoring your custom binds. **Menu Toggle** remains **`F11`**.
 
-| Action | Default | What it does |
-|---|---|---|
-| **Menu Toggle** | **F11** | Opens or closes the menu. If a prompt is on screen, opening the menu lands on that action. |
-| **Prompt Action** | **F6** (F4 on Vodka/Larp/Darner) | Does what the closed-menu prompt offers (flipped car, locked car, tracker, wanted level). |
-| **First Person** | **F5** (F3 on Vodka/Larp/Darner) | Toggles the first-person camera. The **First Person in Vehicles** toggle can engage it automatically in cars. |
-| **Noclip** | **Off** | Toggles noclip. No key until you bind one. |
-| **Heal** | **Off** | Full health. No key until you bind one. |
-| **Repair Car** | **Off** | Repairs the car you are in or next to. No key until you bind one. |
-| **Teleport to Waypoint** | **Off** | Teleports to the map waypoint. No key until you bind one. |
-| **Clear Wanted** | **Off** | Clears wanted level and heat. No key until you bind one. |
-| **Autopilot** | **Off** | The car you are in drives to the map waypoint, or you take over again. No key until you bind one. |
-| **God Mode** | **Off** | Toggles God Mode. No key until you bind one. |
-| **Never Wanted** | **Off** | Toggles Never Wanted. No key until you bind one. |
-| **Instant Escape** | **Off** | Ends the chase timer so law stands down (not Clear Wanted; if they can still see you they often come back). No key until you bind one. |
-| **Give Weapons** | **Off** | Gives a full set of guns. No key until you bind one. |
-| **Summon Personal Vehicle** | **Off** | Brings your personal vehicle. No key until you bind one. |
-| **ESP** | **Off** | Cycles ESP mode. No key until you bind one. |
-| **Next Song** | **Off** | Skips to the next radio song. No key until you bind one. |
-| **Previous Song** | **Off** | Plays the previous radio song. No key until you bind one. |
+| Action | Default | Behavior |
+| :--- | :--- | :--- |
+| **Menu Toggle** | `F11` | Opens or closes the menu. If a contextual prompt is visible, opens directly on that action. |
+| **Prompt Action** | `F6` *(or `F4` on Vodka/Larp/Darner)* | Executes the active closed-menu prompt (flipped car, locked car, tracker, wanted level). |
+| **First Person** | `F5` *(or `F3` on Vodka/Larp/Darner)* | Toggles the first-person camera. **First Person in Vehicles** (`Player > Camera & HUD`) can engage it automatically in vehicles and restore third person on exit. |
+| **Optional Quick-Binds (14)** | `Off` | Bindable for **Noclip**, **Heal**, **Repair Car**, **Teleport to Waypoint**, **Clear Wanted**, **Autopilot**, **God Mode**, **Never Wanted**, **Instant Escape**, **Give Weapons**, **Summon Personal Vehicle**, **ESP**, **Next Song**, and **Previous Song**. |
 
 ### Controller
 
-**Settings > Controller** is **on** by default. Turn it off there and the pad is left entirely to the game. The same buttons are used on an Xbox pad and on a DualShock 4 or DualSense: R1 is RB, Cross is A, Circle is B, Triangle is Y.
+**Settings > Controller** is **on** by default (turning it off hands the pad back to the game completely). Face buttons are mapped by physical position across Xbox, PlayStation, and Nintendo layouts.
 
-Any gamepad Windows recognizes works: Xbox pads and Steam's virtual ones read through XInput, everything the GameInput service translates reads through GameInput, and every other Gamepad or Joystick device Windows enumerates - Sony pads wired or Bluetooth, licensed pads like the Victrix Pro BFG, generic DirectInput pads, Nintendo pads with their B A Y X face order - is read through its own HID report descriptor. If two stacks see the same pad, they agree.
+Any gamepad recognized by Windows (or Wine/Proton) works out of the box via three cooperating layers: **GameInput**, **XInput** (Xbox, Steam Input, virtual pads), and a **read-only Direct HID reader** with native raw-report parsers for **Sony DualSense / DualSense Edge** (`0x01` USB/BT & enhanced `0x31` BT), **DualShock 4** (`0x01` & `0x11` BT), and **Nintendo Switch Pro / 8BitDo Switch mode** (`0x30` / `0x21` / `0x31` / `0x3F`), plus generic HID descriptor decoding for licensed pads (Victrix Pro BFG, Brook, Nacon, Astro C40) and DirectInput pads. See [docs/controller-support.md](docs/controller-support.md) for the full input architecture, report protocols, and Linux/Proton details.
 
 | Xbox | PlayStation | Action |
-|---|---|---|
-| **RB + D-pad left** | **R1 + D-pad left** | Open or close the menu. The pad drives it until it closes. |
-| **D-pad up / down** | **D-pad up / down** | Move. Hold to scroll. |
-| **LB + D-pad up / down** | **L1 + D-pad up / down** | Jump ten rows. |
-| **D-pad right** | **D-pad right** | Open, run, or the next slider value. |
-| **A** | **Cross** | Run the row. On a hotkey row, start capture. |
-| **D-pad left** | **D-pad left** | Back, or the previous slider value. |
-| **B** | **Circle** | Back. On the first page, close the menu. |
-| **Y** | **Triangle** | Search. |
-| **RB + D-pad down** | **R1 + D-pad down** | Toggle first person, while the pad is not driving the menu. |
+| :--- | :--- | :--- |
+| **`RB + D-pad Left`** | **`R1 + D-pad Left`** | Open or close the menu (pad drives the menu while open) |
+| **`D-pad Up / Down`** | **`D-pad Up / Down`** | Navigate rows (hold to scroll) |
+| **`LB + D-pad Up / Down`** | **`L1 + D-pad Up / Down`** | Jump 10 rows |
+| **`D-pad Right`** | **`D-pad Right`** | Open submenu, run row, or increment slider |
+| **`A`** | **`Cross`** | Run row (starts hotkey capture on a hotkey row) |
+| **`D-pad Left`** | **`D-pad Left`** | Go back, or decrement slider |
+| **`B`** | **`Circle`** | Back (closes menu from the root page) |
+| **`Y`** | **`Triangle`** | Open Search |
+| **`RB + D-pad Down`** | **`R1 + D-pad Down`** | Toggle First Person (while menu is closed) |
 
-### Menu
+### Menu Navigation & Alt + Mouse
 
-Arrow keys and the numpad share one layout. Numpad 8 / 2 / 4 / 6 / 5 match Up / Down / Left / Right / Enter.
+Arrow keys and the Numpad share one layout (`Numpad 8 / 2 / 4 / 6 / 5` mirror `Up / Down / Left / Right / Enter`).
 
-| Key | Action |
-|---|---|
-| **Up**, **Numpad 8** | Previous row. Wraps. |
-| **Down**, **Numpad 2** | Next row. Wraps. |
-| **Left**, **Numpad 4** | Back one page. On a slider, the previous value. On a hotkey row, the previous F-key (does not leave the page). |
-| **Right**, **Numpad 6** | Open a folder or run the row. On a slider, the next value. On a hotkey row, the next F-key. On a Saved Position, save over that slot. On a Saved Person, save the closest person over that slot. On Nearby People or Bodyguards, cycle the choice. |
-| **Enter**, **Numpad 5** | Same as Right for ordinary rows. On a hotkey row, start capture instead of cycling F-keys. On a Saved Position, go there (an empty slot saves where you are). On a Saved Person, spawn them. |
-| **Bksp** | Back one page. Does not change a slider or a hotkey. |
-| **PgUp** / **PgDn** | Jump 10 rows. |
-| **Home** / **End** | First row / last row. |
-| **Tab** | Search. Inside Spawn Vehicle or a People catalog, search that list. On any other page, search every section. On an occupied Saved Position, rename it. |
-| **Esc** | Leave search, cancel a rename, or cancel hotkey capture. |
-| **Alt + Mouse** | Hold **Alt** to move over a row and left-click to run it (same as Enter). Left-click **Back**. Toggle under Settings (on by default). On Vodka/Larp/Darner the trainer briefly asks the layer to free the cursor (its own F6 cursor-lock toggle) while you hold Alt, then hands it back — so the mouse is not pinned to the center and the camera does not drift. |
+| Input | Action |
+| :--- | :--- |
+| **`Up` / `Down`** (`Num 8` / `Num 2`) | Previous / next row (wraps) |
+| **`Left`** (`Num 4`) | Back one page · previous slider step · previous F-key on a hotkey row |
+| **`Right`** (`Num 6`) | Open submenu or run row · next slider step · next F-key on a hotkey row · overwrite Saved Position / Saved Person · cycle Nearby People or Bodyguards |
+| **`Enter`** (`Num 5`) | Run row · start hotkey capture · teleport to Saved Position (saves if empty) · spawn Saved Person |
+| **`Bksp`** | Back one page (never alters sliders or hotkeys) |
+| **`PgUp` / `PgDn`** | Jump 10 rows |
+| **`Home` / `End`** | Jump to first / last row |
+| **`Tab`** | Search current catalog (Spawn Vehicle / People) or global search across all sections; rename an occupied Saved Position |
+| **`Esc`** | Close search, cancel rename, or cancel hotkey capture |
+| **`Alt + Mouse`** | Hold **`Alt`** in the open menu to hover rows and left-click to run or click **Back** (on by default in **Settings**). On Vodka, Larp, and Darner, MKTrainerVI temporarily asks the layer to free its `F6` cursor lock while `Alt` is held, then restores it on release. |
 
-### Search and rename
+> [!TIP]
+> **Search & Rename:** Search accepts up to 40 letters, digits, and spaces (`Bksp` deletes or exits when empty; `Up`/`Down`/`PgUp`/`PgDn`/`Home`/`End` navigate; `Enter` or `Right` runs; `Esc` exits). Saved Position renaming accepts up to 24 characters (`Enter` or `Right` saves; `Esc` cancels).
 
-Search accepts letters, digits, and space, up to 40 characters. **Bksp** deletes one character, or leaves search when the box is empty. **Up** / **Down** move through results. **PgUp**, **PgDn**, **Home**, and **End** jump. **Enter** runs the highlighted result. **Right** runs it as well. **Esc** closes search.
+### Noclip, Jetpack & Free Camera
 
-Rename accepts letters, digits, and space, up to 24 characters. **Bksp** deletes one character. **Enter** or **Right** saves the name. **Esc** cancels and keeps the old name.
-
-### Noclip, jetpack, and free camera
-
-These use the direction the camera is facing. They do nothing while the menu is open. Noclip speed starts at **Normal** (Slow, Normal, Fast, Very fast). Jetpack and free camera use that same speed setting.
+Movement follows camera look direction and pauses while the menu is open. Speed starts at **Normal** (`Slow`, `Normal`, `Fast`, `Very fast`) and is shared across Noclip, Jetpack, and Free Camera.
 
 | Key | Action |
-|---|---|
-| **W** / **S** | Forward / back |
-| **A** / **D** | Strafe left / right |
-| **Space** | Up |
-| **Ctrl** | Down |
-| **Shift** | Three times faster |
-| **PgUp**, or **RB** alone | Next noclip speed |
-| **PgDn**, or **LB** alone | Previous noclip speed |
+| :--- | :--- |
+| **`W` / `S` / `A` / `D`** | Move forward / back / strafe |
+| **`Space` / `Ctrl`** | Ascend / descend |
+| **`Shift`** | 3× speed boost |
+| **`PgUp` / `PgDn`** *(or **`RB` / `LB`**)* | Step flight speed up / down live |
 
-Jetpack does not run in a vehicle or while noclip is on. Free camera moves at about a third of the noclip speed, the mouse aims it, and the character stays frozen until you turn it off.
+*Jetpack is inactive in vehicles and while Noclip is enabled. Free Camera moves at roughly one-third of Noclip speed, aims with the mouse, and freezes your character until toggled off.*
 
-### Development builds
+<details>
+<summary><b>Developer-build hotkeys (<code>mktrainervi.dev</code> active)</b></summary>
 
-These exist only when a `mktrainervi.dev` file is present, and only when that F-key is not already used by a gameplay hotkey.
+Available only when `mktrainervi.dev` is present and the F-key is not bound to a gameplay hotkey:
 
 | Key | Action |
-|---|---|
-| **F11** | Copy the nearest prop. **Ctrl+F11** removes the last copy. |
-| **F12** | Next prop in the list. **Shift+F12** goes to the previous one. |
-| **F5** | Write a memory snapshot. |
+| :--- | :--- |
+| **`F11`** / **`Ctrl+F11`** | Copy nearest prop / remove last copy |
+| **`F12`** / **`Shift+F12`** | Next / previous prop in list |
+| **`F5`** | Write a memory snapshot |
+
+</details>
 
 ---
 
 ## Building From Source
 
-Requires Windows x64 and [Rust](https://rustup.rs) (stable):
+Requires **Windows x64** and stable **[Rust](https://rustup.rs)** (Rust 2024 edition).
 
 ```powershell
 cargo test --release
@@ -242,27 +272,35 @@ cargo build --release
 
 Outputs `target\release\mktrainervi.dll` (loader) and `target\release\mktrainervi_core.dll` (core).
 
-From the repository root, build the single embedded release DLL. The shipped catalogs (vehicles, peds, locations, clothes, scenarios, radio songs) are embedded by default; vehicle model assets are not packaged. Extra prop/livery lists can be passed with `--data` and must not be committed:
+To build a single self-contained release DLL with the core and `resources/shipped/` catalogs embedded (vehicles, peds, locations, clothes, scenarios, radio songs — raw game assets are never packaged):
 
 ```powershell
 python tools\package.py
 ```
 
-That writes `dist\MKTrainerV<version>.zip` and its folder. Use `python tools\package.py --data <lists_folder>` when you also have the external prop and livery lists.
+This writes `dist\MKTrainerV<version>.zip` and its unpacked release folder. Pass `--data <lists_folder>` if you also maintain external prop/livery lists locally (do not commit external lists):
+
+```powershell
+python tools\package.py --data <lists_folder>
+```
 
 ---
 
 ## Troubleshooting
 
-- **Menu does not appear:** The game executable has to be build `1.0.2.1`. The log is `mods\mktrainervi\mktrainervi.log` when that folder exists, otherwise `mods\mktrainervi.log`, and it records whether the core attached.
-- **Controller opens/closes the menu by itself or does random inputs:** Fixed — the pad's last report is now held between reads instead of dropping to nothing on every poll, so a held combo no longer re-fires. This mostly affected pads read only through raw HID (for example a Victrix Pro BFG in PlayStation mode on Vodka, which has no generic-HID module of its own). If it still happens, turn **Settings > Controller** off and back on, and check the log's `pad: … gamepad interface(s) open` line.
-- **Phone opens by itself while using a controller (Vodka):** That is the layer, not the trainer: Vodka turns DualSense/DS4 **touchpad swipes into D-pad-Up**, which opens the in-game phone. Set `LARP_DS_TOUCHPAD=0` (or `map`) in Vodka's environment to stop it, or avoid brushing the touchpad. The trainer cannot change this without patching the layer.
-- **Alt + Mouse cursor or clicks (Vodka/Larp/Darner):** Those layers capture the mouse in mouse-and-keyboard mode. While you hold Alt in the open menu the trainer asks the layer to free the cursor (its own F6 cursor-lock toggle) and restores it on release, and it reads clicks directly so they run the row or Back even where the overlay does not receive mouse messages. Make sure **Settings > Alt + Mouse** is on. Vodka's `NativeAim=0` recenter mode is the one case not covered (the default `NativeAim=1` is); pressing the layer's own F6 also frees the cursor manually.
-- **`MKTrainer-Setup.cmd` finds nothing:** It only installs into launchers that are already on the PC, and a launcher that was never started leaves no folder to find. Start your launcher once, close it, then run the script again. It looks at `%LOCALAPPDATA%\larp`, `%LOCALAPPDATA%\darner`, `%LOCALAPPDATA%\*victory`, Vodka's launcher config, and the folder the script sits in. For a portable Larp that lives elsewhere, pass its folder: `MKTrainer-Setup.cmd "E:\path\Larp"`. A copy that fails (game running, permissions) is shown as `[!]` and the script exits non-zero.
-- **Spawn Vehicle is empty:** Packaged builds ship a vehicle catalog. If the list is still empty, the game may be rejecting models on this build, or you are on a two-DLL dev build without `shipped`. A player-side `mods\mktrainervi\vehicles.cache.txt` overrides the embedded list; delete it to fall back to what the DLL ships.
-- **Two-DLL build shows an empty prop or building list:** Put the data lists in `mods\mktrainervi\` (the same folder as the log). A packaged DLL already contains the shipped catalogs; `tools\package.py --data <lists_folder>` adds the external prop and building lists.
-- **Radio shows hashes instead of names:** Station and track ids are read live. Packaged builds ship `radio_songs.txt` / `songs.cache.txt` for cold titles and playable paths. The trainer also learns titles from the station schedule as you listen (cached in `settings.txt` as `radiolivetitleN`, up to 512 songs). Optional `radio_names.txt` (`<hash> <name>` per line) beside the log adds more labels.
-- **Find Song says it could not start:** The row is a plain list entry that has not been learned yet — the trainer has not seen that song in the station's schedule. Drive with the station on (skipping counts, menu open or closed) and the song is picked up automatically; a song the station simply does not play will never be learned — capture it from the radio instead.
+<details open>
+<summary><b>Common issues & quick fixes</b></summary>
+
+- **Menu does not appear:** Inspect `mods\mktrainervi\mktrainervi.log` (or `mods\mktrainervi.log` if that folder does not exist) to verify whether the core attached and check for any startup warnings.
+- **First Person stays stuck after turning it off (Vodka / Larp):** Turning First Person off restores your prior third-person camera automatically. If it remains in first person, check whether the launcher's own **`F7` / `F10`** first-person toggle is enabled — the trainer logs a note when the host layer appears to be holding the camera.
+- **Controller opens/closes menu or triggers stray inputs:** Fixed via report latching and high-rate HID ring-buffer draining (especially noticeable on raw-HID pads such as a Victrix Pro BFG on Vodka). If anything still acts up, toggle **Settings > Controller** off and back on and check the `pad:` lines in `mktrainervi.log`.
+- **In-game phone opens on DualSense / DS4 (Vodka):** Vodka maps DualSense/DS4 touchpad swipes to D-pad Up. Set `LARP_DS_TOUCHPAD=0` (or `map`) in Vodka's environment to disable touchpad swipes.
+- **Alt + Mouse cursor pinned (Vodka / Larp / Darner):** Ensure **Settings > Alt + Mouse** is enabled. MKTrainerVI automatically requests the layer's `F6` cursor unlock while `Alt` is held (`NativeAim=1` supported; Vodka's `NativeAim=0` recenter mode requires toggling the layer's `F6` manually).
+- **`MKTrainer-Setup.cmd` finds no launcher:** Launchers that have never been opened leave no folder to detect. Start your launcher once, close it, and rerun setup — or pass a portable directory explicitly: `MKTrainer-Setup.cmd "E:\path\Larp"`. Failed copies appear as `[!]` and exit non-zero.
+- **Empty Spawn Vehicle / Props / Buildings lists:** Packaged single-DLL releases embed shipped catalogs by default. On a two-DLL build without `--features shipped`, place data lists inside `mods\mktrainervi\`. If a stale player-side `mods\mktrainervi\vehicles.cache.txt` overrides the embedded vehicle list, delete it to fall back to the shipped catalog.
+- **Radio shows hashes or Find Song cannot start a track:** Packaged builds ship `radio_songs.txt` and `songs.cache.txt` for cold-start titles and playable paths, and the trainer learns live titles automatically as you listen (cached up to 512 entries in `settings.txt` as `radiolivetitleN`). Optional `radio_names.txt` (`<hash> <name>` per line) beside the log adds extra labels. Plain list entries that haven't appeared on a station's schedule yet become playable once heard (skipping counts), or can be captured directly from the radio.
+
+</details>
 
 ---
 
@@ -270,41 +308,55 @@ That writes `dist\MKTrainerV<version>.zip` and its folder. Use `python tools\pac
 
 ### Menu Translations
 
-MKTrainerVI compiles community translation files from [`translations/`](translations) directly into the trainer binary, selectable in-game under **Settings > Language**.
+Community translation tables in [`translations/`](translations) compile directly into the binary and appear under **Settings > Language**.
 
-1. Copy [`translations/en.toml`](translations/en.toml) to `<language-code>.toml` (for example `zh-CN.toml`, `ja.toml`, `de.toml`, `fr.toml`, `es.toml`, `pt-BR.toml`).
-2. Set `language` at the top to the language's own name (e.g., `language = "简体中文"`, `language = "Deutsch"`).
-3. For CJK or other scripts not covered by Segoe UI, set `font` to a standard Windows font (e.g., `"Microsoft YaHei UI"`, `"Yu Gothic UI"`, `"Malgun Gothic"`).
-4. Under `[strings]`, translate only the **right-hand** values. Keep the **left-hand** keys unchanged so lookups match.
-5. Open a pull request with your `.toml` file. Partial translations are supported — missing or empty values fall back to English automatically.
+1. Copy [`translations/en.toml`](translations/en.toml) to `<language-code>.toml` (e.g., `ja.toml`, `ko.toml`, `nl.toml`).
+2. Set `language` at the top to the native display name (e.g., `language = "日本語"`).
+3. For scripts not covered by Segoe UI, set `font` to a standard Windows font (e.g., `"Yu Gothic UI"`, `"Malgun Gothic"`, `"Microsoft YaHei UI"`).
+4. Under `[strings]`, translate **only the right-hand values** — keep all left-hand keys unchanged.
+5. Open a pull request. Partial translations are welcome; missing or empty strings fall back to English automatically.
 
-Guidelines:
-
-- Keep labels concise so text fits inside the `420 px` command card without truncation.
+**Translation guidelines:**
+- Keep strings concise so rows fit cleanly inside the `420 px` command card without truncation.
 - Preserve keybind names, units, and symbols (`F11`, `F6`, `F5`, `Tab`, `Enter`, `Bksp`, `Left / Right`, `WASD`, `m`, `km/h`, `$20,000`).
-- Ensure valid TOML syntax (escape inner quotes as `\"`). `cargo test --release` validates every translation file during build.
+- Ensure valid TOML (escape inner quotes as `\"`). `cargo test --release` validates every `.toml` file automatically.
+- Pull requests with new languages, corrections, or improvements to existing translations are always welcome.
 
-### Building & Environment Variables
+### Environment Variables
 
-- `MK_DATA`: directory of local data lists when packaging a single-DLL build (`python tools/package.py --data <dir>`).
-- `MK_TRANSLATIONS`: optional override directory for `en.toml` generation in `menu::tests::en_toml`.
+| Variable | Purpose |
+| :--- | :--- |
+| `MK_DATA` | Local directory of external data lists for `python tools/package.py --data <dir>` (never commit external lists) |
+| `MK_TRANSLATIONS` | Optional override directory for `en.toml` generation in `menu::tests::en_toml` |
 
-Submissions are licensed under the project's [GPL-3.0-or-later](LICENSE) license.
+All submissions are licensed under [GPL-3.0-or-later](LICENSE).
 
 ---
 
 ## Architecture & Credits
 
-- MKTrainerVI invokes game script natives and script-thread hooks rather than patching gameplay state blindly; inline hooks verify expected bytes before attaching and deactivate individually on mismatch.
-- Built on several trainers and mod menus, including [WorldSmith](https://github.com/worldsmithh/WorldSmithTrainerVI) by worldsmithh, [Kerosene](https://github.com/ACDevkit/Kerosene) by ACDevkit, gtadb.org, and [openrage](https://github.com/ragetools/openrage) for its merged native table.
-- Source: <https://github.com/mikakod/MKTrainerVI>.
-- Licensed under [GPL-3.0-or-later](LICENSE). Third-party notices and license texts are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-- Copyright (C) 2026 mikakod and contributors.
+MKTrainerVI invokes game script natives and script-thread hooks rather than patching gameplay memory blindly. Inline hooks verify expected bytes before attaching and deactivate individually on mismatch, and runtime threads isolate panics so the host game keeps running.
+
+```mermaid
+flowchart LR
+    L["mktrainervi.dll (Loader & Hot-Reload)"] --> C["mktrainervi_core.dll (Embedded Core)"]
+    S["resources/shipped/ (Catalogs & 11 Locales)"] --> C
+    I["Input Engine (GameInput · XInput · Direct HID · KB/Mouse)"] --> C
+    C --> H["Verified Script-Thread Hooks & Native Invoker"]
+    C --> UI["Glassmorphic Overlay (7 Themes · ESP · Prompts)"]
+    H --> G["Game Process (Darner · Larp · VIctory · Vodka)"]
+```
+
+- Built on several trainers and mod menus, including **[WorldSmith](https://github.com/worldsmithh/WorldSmithTrainerVI)** (*worldsmith by worldsmithh*), **[Kerosene](https://github.com/ACDevkit/Kerosene)** by ACDevkit, **[gtadb.org](https://map.gtadb.org)** (GTA VI Landmarks Data, CC BY 4.0), and **[openrage](https://github.com/ragetools/openrage)** for its merged native table.
+- **Source:** <https://github.com/mikakod/MKTrainerVI>
+- **License:** [GPL-3.0-or-later](LICENSE) · See [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for full third-party notices and license texts.
+- **Copyright (C) 2026 mikakod and contributors.**
 
 ## Support
 
-If you'd like to support future updates and more mods like this, you can buy me a coffee on [Ko-fi](https://ko-fi.com/mikakod)
+If you'd like to support future updates and more mods like this, you can buy me a coffee on [Ko-fi](https://ko-fi.com/mikakod).
 
-> **Using this code?** MKTrainerVI is created by **mikakod** and contributors and licensed under **GPL-3.0-or-later**. If you use or adapt it, keep the credits and notices — including **worldsmith by worldsmithh**, **Kerosene**, **openrage**, and **gtadb.org** — release your changes under the same license, and see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for details.
+> [!NOTE]
+> **Using or adapting this code?** MKTrainerVI is created by **mikakod** and contributors under **GPL-3.0-or-later**. Keep all author credits and notices — including **worldsmith by worldsmithh**, **Kerosene**, **openrage**, and **gtadb.org** — release your changes under the same license, and see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for full terms.
 
 <p align="center"><sub>Single-player use only. Not affiliated with the game's publisher or any launcher project.</sub></p>

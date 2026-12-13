@@ -25,6 +25,13 @@ snapshot-build*/
 *.tmp
 *.cache.tmp
 
+# Runtime / local trainer files
+*.log
+settings.txt
+mktrainervi.dev
+AGENTS.md
+rules.md
+
 # IDE / OS
 .vs/
 .vscode/
