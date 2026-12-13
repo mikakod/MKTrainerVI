@@ -133,7 +133,7 @@ MKTrainerVI ships with **17 built-in languages** (including full right-to-left l
 
 ## Installation
 
-Supports **Darner**, **Larp**, **VIctory** (including forks that keep VIctory's mods folder), and **Vodka**.
+Supports **Larp**, **Darner**, **VIctory** (including forks that keep VIctory's mods folder), and **Vodka**.
 
 > [!WARNING]
 > Always back up your saves before loading any mod, and close the game before copying files — a running game locks `mktrainervi.dll`.
