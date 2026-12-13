@@ -2,7 +2,7 @@
 use crate::lang::tr;
 use crate::locate::Game;
 use crate::scriptthread::{PLAYER_PED_ID, native};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -128,11 +128,17 @@ const GET_VEHICLE_ESTIMATED_MAX_SPEED: u64 = 0x6EAD_60F4_01AD_0CBB;
 const IS_FIRST_PERSON_CAMERA_ACTIVE: u64 = 0xE391_F2AC_5DB3_E2CB;
 const CAM_SETTINGS: u64 = 0x0507_3C20;
 const CAM_REQUEST_VIEW: u64 = 0x041F_8D60;
+const CAM_MODE_OFF: u64 = 0x98;
 const IS_IN_GAMEPLAY_CAM_VIEW_MODE: u64 = 0xBCEC_0400_5EA6_1048;
 const CLEAR_GAMEPLAY_CAM_SCRIPT_STATE: u64 = 0x94C7_B901_D0D1_98CD;
 const SET_GAMEPLAY_CAM_BASE_VIEW_MODE: u64 = 0x9A7E_E6A1_D666_1AD0;
 static VIEW_MODE: AtomicU32 = AtomicU32::new(1);
-pub static FIRST_PERSON_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+const FP_OFF: u8 = 0;
+const FP_ON: u8 = 1;
+const FP_RESTORING: u8 = 2;
+const FP_RESTORE_TICKS: u32 = 120;
+static FP_STATE: AtomicU8 = AtomicU8::new(FP_OFF);
+static FP_RESTORE_LEFT: AtomicU32 = AtomicU32::new(0);
 const IS_CUTSCENE_PLAYING: u64 = 0x5729_0336_25ED_A6F2;
 const SET_CONTROL_VALUE_NEXT_FRAME: u64 = 0x045C_4FA1_175D_A798;
 const INPUT_SKIP_CUTSCENE: u64 = 0xCDC4_E4E9;
@@ -344,7 +350,7 @@ pub fn set_weather(i: usize) -> String {
 pub fn gauge() -> Option<(f32, f32)> {
     let s = f32::from_bits(SPEED.load(Ordering::Relaxed));
     let top = f32::from_bits(TOP_SPEED.load(Ordering::Relaxed)) * 3.6;
-    let fp = FIRST_PERSON_ON.load(Ordering::Relaxed) || GAME_FIRST_PERSON.load(Ordering::Relaxed);
+    let fp = FP_STATE.load(Ordering::Relaxed) == FP_ON || GAME_FIRST_PERSON.load(Ordering::Relaxed);
     (is_on(SPEEDO) && s.is_finite() && !fp).then(|| (s * 3.6, dial_top(top.max(s * 3.6))))
 }
 
@@ -440,9 +446,11 @@ fn apply(i: usize, c: &Ctx, first: bool, slow: bool) {
         FAIL_SKIP => crate::mission::fail_tick(c.ped),
         FIRST_PERSON => {
             if first {
-                let m = (0..3).find(|&m| native(IS_IN_GAMEPLAY_CAM_VIEW_MODE, &[m]).is_some_and(|r| r[0] & 0xff != 0));
-                VIEW_MODE.store(m.unwrap_or(1) as u32, Ordering::Relaxed);
-                FIRST_PERSON_ON.store(true, Ordering::Relaxed);
+                if let Some(m) = (0..2).find(|&m| native(IS_IN_GAMEPLAY_CAM_VIEW_MODE, &[m]).is_some_and(|r| r[0] & 0xff != 0)) {
+                    VIEW_MODE.store(m as u32, Ordering::Relaxed);
+                }
+                FP_RESTORE_LEFT.store(0, Ordering::Relaxed);
+                FP_STATE.store(FP_ON, Ordering::SeqCst);
             }
         }
         AUTO_FPP => {
@@ -580,6 +588,70 @@ fn skip_cutscene() {
     };
     if now.saturating_sub(at) % 2500 < 2000 {
         native(SET_CONTROL_VALUE_NEXT_FRAME, &[0, INPUT_SKIP_CUTSCENE, f(1.0)]);
+    }
+}
+
+fn saved_view_mode() -> u32 {
+    let m = VIEW_MODE.load(Ordering::Relaxed);
+    if m < 2 { m } else { 1 }
+}
+
+fn fp_tick_step(state: u8, left: u32, cur_mode: Option<i32>) -> (Option<u32>, u8, u32, bool) {
+    match state {
+        FP_ON => (Some(2), FP_ON, 0, false),
+        FP_RESTORING => {
+            let sent_before = left < FP_RESTORE_TICKS;
+            if sent_before && cur_mode.is_some_and(|m| m != 2) {
+                (None, FP_OFF, 0, false)
+            } else if left == 0 {
+                (None, FP_OFF, 0, cur_mode == Some(2))
+            } else {
+                (Some(0), FP_RESTORING, left - 1, false)
+            }
+        }
+        _ => (None, FP_OFF, 0, false),
+    }
+}
+
+pub fn fp_game_tick() {
+    let state = FP_STATE.load(Ordering::Acquire);
+    if state == FP_OFF {
+        return;
+    }
+    let b = crate::scriptthread::game_base();
+    if b == 0 {
+        return;
+    }
+    let c = unsafe {
+        let get: unsafe extern "system" fn() -> u64 = std::mem::transmute(b + CAM_SETTINGS);
+        get()
+    };
+    let cur_mode = crate::mem::ptr_ok(c).then(|| crate::mem::read::<i32>(c + CAM_MODE_OFF)).flatten();
+    let left = if state == FP_RESTORING { FP_RESTORE_LEFT.load(Ordering::Relaxed) } else { 0 };
+    let (req, next_state, next_left, timed_out) = fp_tick_step(state, left, cur_mode);
+    if let Some(mode) = req
+        && crate::mem::ptr_ok(c)
+    {
+        unsafe {
+            let f: unsafe extern "system" fn(u64, u32) = std::mem::transmute(b + CAM_REQUEST_VIEW);
+            f(c, mode);
+        }
+    }
+    if state == FP_RESTORING {
+        FP_RESTORE_LEFT.store(next_left, Ordering::Relaxed);
+        if next_state == FP_OFF {
+            let _ = FP_STATE.compare_exchange(FP_RESTORING, FP_OFF, Ordering::SeqCst, Ordering::Relaxed);
+            if timed_out {
+                if crate::host::larp_family() {
+                    crate::log!(
+                        "toggles: first person still active after restore ({}'s own F7 / F10 first person may be on)",
+                        crate::host::host().name()
+                    );
+                } else {
+                    crate::log!("toggles: first person still active after restore");
+                }
+            }
+        }
     }
 }
 
@@ -861,9 +933,12 @@ fn restore(i: usize, c: &Ctx) {
         }
         IGNORED => ent(SET_EVERYONE_IGNORE_PLAYER, c.ped, &[0]),
         FIRST_PERSON => {
-            FIRST_PERSON_ON.store(false, Ordering::Relaxed);
+            if !SHUTTING_DOWN.load(Ordering::Relaxed) {
+                FP_RESTORE_LEFT.store(FP_RESTORE_TICKS, Ordering::Relaxed);
+                FP_STATE.store(FP_RESTORING, Ordering::SeqCst);
+            }
             native(CLEAR_GAMEPLAY_CAM_SCRIPT_STATE, &[]);
-            native(SET_GAMEPLAY_CAM_BASE_VIEW_MODE, &[u64::from(VIEW_MODE.load(Ordering::Relaxed))]);
+            native(SET_GAMEPLAY_CAM_BASE_VIEW_MODE, &[u64::from(saved_view_mode())]);
         }
         AUTO_FPP => {
             if AUTO_FPP_HELD.load(Ordering::Relaxed) {
@@ -1250,7 +1325,8 @@ pub fn restore_run(g: &crate::locate::Game) {
 
 pub fn shutdown() {
     SHUTTING_DOWN.store(true, Ordering::SeqCst);
-    FIRST_PERSON_ON.store(false, Ordering::SeqCst);
+    FP_STATE.store(FP_OFF, Ordering::SeqCst);
+    FP_RESTORE_LEFT.store(0, Ordering::Relaxed);
     AUTO_FPP_HELD.store(false, Ordering::SeqCst);
     AUTO_IN_VEHICLE.store(false, Ordering::SeqCst);
     let g = *RUN_GAME.lock().unwrap_or_else(|e| e.into_inner());
@@ -1285,7 +1361,7 @@ pub fn shutdown() {
             }
             if active >> FIRST_PERSON & 1 == 1 {
                 native(CLEAR_GAMEPLAY_CAM_SCRIPT_STATE, &[]);
-                native(SET_GAMEPLAY_CAM_BASE_VIEW_MODE, &[u64::from(VIEW_MODE.load(Ordering::Relaxed))]);
+                native(SET_GAMEPLAY_CAM_BASE_VIEW_MODE, &[u64::from(saved_view_mode())]);
             }
         }
         if clear_weather {
@@ -1294,6 +1370,9 @@ pub fn shutdown() {
             native(CLEAR_OVERRIDE_WEATHER, &[]);
         }
     });
+    if active >> FIRST_PERSON & 1 == 1 {
+        let _ = crate::gamethread::call(|| request_view(0));
+    }
     if active >> NO_BARS & 1 == 1 {
         clear_no_bars();
     }
@@ -1506,5 +1585,23 @@ mod tests {
         assert_eq!(auto_fpp_step(true, true, false, true), (false, false, false));
         assert_eq!(auto_fpp_step(true, true, true, true), (false, false, true));
         assert_eq!(auto_fpp_step(false, false, false, false), (false, false, false));
+    }
+
+    #[test]
+    fn fp_restore_holds_third_person_until_camera_leaves_mode_2() {
+        use super::{FP_OFF, FP_ON, FP_RESTORE_TICKS, FP_RESTORING, fp_tick_step};
+        // Off does nothing; On requests mode 2.
+        assert_eq!(fp_tick_step(FP_OFF, 0, Some(0)), (None, FP_OFF, 0, false));
+        assert_eq!(fp_tick_step(FP_ON, 0, Some(2)), (Some(2), FP_ON, 0, false));
+        // First restore tick always sends request_view(0), even if mode reads 0 already.
+        assert_eq!(fp_tick_step(FP_RESTORING, FP_RESTORE_TICKS, Some(0)), (Some(0), FP_RESTORING, FP_RESTORE_TICKS - 1, false));
+        // While mode is still 2, keep requesting 0 and counting down.
+        assert_eq!(fp_tick_step(FP_RESTORING, FP_RESTORE_TICKS - 1, Some(2)), (Some(0), FP_RESTORING, FP_RESTORE_TICKS - 2, false));
+        // Once mode leaves 2 after at least one request_view(0), finish cleanly.
+        assert_eq!(fp_tick_step(FP_RESTORING, FP_RESTORE_TICKS - 1, Some(0)), (None, FP_OFF, 0, false));
+        // If another layer holds mode 2 until timeout, stop and report timed_out.
+        assert_eq!(fp_tick_step(FP_RESTORING, 0, Some(2)), (None, FP_OFF, 0, true));
+        // If camera mode is unreadable at timeout, stop without falsely flagging a lock.
+        assert_eq!(fp_tick_step(FP_RESTORING, 0, None), (None, FP_OFF, 0, false));
     }
 }

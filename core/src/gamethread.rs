@@ -18,8 +18,8 @@ static TICK_TID: AtomicU32 = AtomicU32::new(0);
 
 extern "system" fn on_tick() {
     IN_FLIGHT.fetch_add(1, Ordering::SeqCst);
-    if OPEN.load(Ordering::SeqCst) && crate::toggles::FIRST_PERSON_ON.load(Ordering::Relaxed) {
-        crate::guard("first person", || crate::toggles::request_view(2));
+    if OPEN.load(Ordering::SeqCst) {
+        crate::guard("first person", crate::toggles::fp_game_tick);
     }
     if OPEN.load(Ordering::SeqCst)
         && let Ok(mut q) = QUEUE.try_lock()
