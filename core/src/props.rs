@@ -2,9 +2,11 @@
 use crate::game::{player_ped, world_position};
 use crate::locate::Game;
 use crate::log;
-use crate::mem::read;
+use crate::mem::{ptr_ok, read, read_bytes};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
+use std::time::Instant;
 
 struct State {
     props: Vec<(String, u64)>,
@@ -123,5 +125,441 @@ pub fn remove_last() {
     if let Some(o) = STATE.lock().unwrap_or_else(|p| p.into_inner()).spawned.pop() {
         crate::spawn::release(o);
         log!("props: removed {o:#x}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Live in-game Props & Buildings harvester + persistent cache
+// ---------------------------------------------------------------------------
+
+const PROPS_CACHE_HEADER: &str = "# mktrainervi-props-cache v1";
+const BUILDINGS_CACHE_HEADER: &str = "# mktrainervi-buildings-cache v1";
+const PROPS_CACHE_FILE: &str = "props.cache.txt";
+const BUILDINGS_CACHE_FILE: &str = "buildings.cache.txt";
+const BUILDING_POOLS: [u64; 2] = [0, 1];
+const OBJECT_POOL: u64 = 4;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct WorldModel {
+    pub hash: u64,
+    pub name: String,
+    pub dims: [f32; 3],
+    pub named: bool,
+}
+
+impl WorldModel {
+    pub fn size(&self) -> f32 {
+        self.dims[0].max(self.dims[1])
+    }
+}
+
+struct HarvestStore {
+    props: HashMap<u64, WorldModel>,
+    buildings: HashMap<u64, WorldModel>,
+    loaded: bool,
+}
+
+static HARVEST: LazyLock<Mutex<HarvestStore>> = LazyLock::new(|| {
+    Mutex::new(HarvestStore {
+        props: HashMap::new(),
+        buildings: HashMap::new(),
+        loaded: false,
+    })
+});
+
+fn parse_dims(s: &str) -> Option<[f32; 3]> {
+    let mut it = s.split('x').filter_map(|x| x.trim().parse::<f32>().ok());
+    let (w, d, h) = (it.next()?, it.next()?, it.next()?);
+    if [w, d, h].iter().all(|v| v.is_finite() && *v >= 0.0) {
+        Some([w, d, h])
+    } else {
+        None
+    }
+}
+
+fn parse_cache(text: &str, expected_header: &str) -> Vec<WorldModel> {
+    let mut lines = text.lines();
+    if lines.next().map(str::trim) != Some(expected_header) {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for line in lines {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut parts = line.split('\t');
+        let Some(h_str) = parts.next() else { continue };
+        let Some(d_str) = parts.next() else { continue };
+        let name = parts.next().unwrap_or("").trim();
+        let Ok(hash) = u64::from_str_radix(h_str.trim(), 16) else { continue };
+        let Some(dims) = parse_dims(d_str) else { continue };
+        if hash == 0 {
+            continue;
+        }
+        out.push(WorldModel {
+            hash,
+            name: name.to_string(),
+            dims,
+            named: !name.is_empty(),
+        });
+    }
+    out
+}
+
+fn format_cache(header: &str, items: &[WorldModel]) -> String {
+    use std::fmt::Write;
+    let mut out = String::with_capacity(items.len() * 36 + header.len() + 2);
+    out.push_str(header);
+    out.push('\n');
+    for m in items {
+        let _ = writeln!(
+            out,
+            "{:016x}\t{:.2}x{:.2}x{:.2}\t{}",
+            m.hash,
+            m.dims[0],
+            m.dims[1],
+            m.dims[2],
+            if m.named { m.name.as_str() } else { "" }
+        );
+    }
+    out
+}
+
+fn save_cache_file(file: &str, header: &str, items: &[WorldModel]) {
+    if items.is_empty() {
+        return;
+    }
+    let Some(path) = crate::log::beside(file) else { return };
+    let data = format_cache(header, items);
+    let tmp = path.with_file_name(format!("{file}.tmp"));
+    if std::fs::write(&tmp, &data).is_ok() && std::fs::rename(&tmp, &path).is_ok() {
+        return;
+    }
+    let _ = std::fs::remove_file(&tmp);
+    let _ = std::fs::write(path, data);
+}
+
+fn fmt_dim(v: f32) -> String {
+    if v >= 10.0 {
+        format!("{v:.0}")
+    } else {
+        format!("{v:.1}")
+    }
+}
+
+pub fn prop_bucket(size: f32) -> (u8, &'static str) {
+    if size < 0.6 {
+        (0, "Small (< 0.6 m)")
+    } else if size < 1.8 {
+        (1, "Medium (0.6-1.8 m)")
+    } else if size < 5.0 {
+        (2, "Large (1.8-5 m)")
+    } else {
+        (3, "Huge (5+ m)")
+    }
+}
+
+pub fn building_bucket(size: f32) -> (u8, &'static str) {
+    if size < 6.0 {
+        (0, "Small (< 6 m)")
+    } else if size < 18.0 {
+        (1, "Medium (6-18 m)")
+    } else if size < 45.0 {
+        (2, "Large (18-45 m)")
+    } else {
+        (3, "Huge (45+ m)")
+    }
+}
+
+pub fn display_label(m: &WorldModel) -> String {
+    if m.named && !m.name.is_empty() {
+        return m.name.clone();
+    }
+    format!(
+        "{}x{}x{}m  [{:08x}]",
+        fmt_dim(m.dims[0]),
+        fmt_dim(m.dims[1]),
+        fmt_dim(m.dims[2]),
+        (m.hash >> 32) as u32
+    )
+}
+
+fn sort_models(list: &mut [WorldModel], building: bool) {
+    list.sort_by(|a, b| {
+        let ra = if a.named { 0u8 } else if building { building_bucket(a.size()).0 + 1 } else { prop_bucket(a.size()).0 + 1 };
+        let rb = if b.named { 0u8 } else if building { building_bucket(b.size()).0 + 1 } else { prop_bucket(b.size()).0 + 1 };
+        ra.cmp(&rb).then_with(|| {
+            if a.named && b.named {
+                a.name.cmp(&b.name)
+            } else {
+                a.size().total_cmp(&b.size()).then_with(|| a.hash.cmp(&b.hash))
+            }
+        })
+    });
+}
+
+fn merge_into(map: &mut HashMap<u64, WorldModel>, incoming: impl IntoIterator<Item = WorldModel>) -> usize {
+    let mut added = 0usize;
+    for m in incoming {
+        match map.get_mut(&m.hash) {
+            Some(existing) => {
+                if !existing.named && m.named {
+                    existing.name = m.name;
+                    existing.named = true;
+                    added += 1;
+                }
+            }
+            None => {
+                map.insert(m.hash, m);
+                added += 1;
+            }
+        }
+    }
+    added
+}
+
+/// Load any cached `props.cache.txt` / `buildings.cache.txt` beside the log into memory.
+pub fn load_world_caches() -> (Vec<WorldModel>, Vec<WorldModel>) {
+    let mut store = HARVEST.lock().unwrap_or_else(|p| p.into_inner());
+    if !store.loaded {
+        if let Some(text) = data_text(PROPS_CACHE_FILE) {
+            merge_into(&mut store.props, parse_cache(&text, PROPS_CACHE_HEADER));
+        }
+        if let Some(text) = data_text(BUILDINGS_CACHE_FILE) {
+            merge_into(&mut store.buildings, parse_cache(&text, BUILDINGS_CACHE_HEADER));
+        }
+        store.loaded = true;
+        if !store.props.is_empty() || !store.buildings.is_empty() {
+            log!(
+                "props: loaded cache ({} props, {} buildings)",
+                store.props.len(),
+                store.buildings.len()
+            );
+        }
+    }
+    let mut props: Vec<WorldModel> = store.props.values().cloned().collect();
+    let mut buildings: Vec<WorldModel> = store.buildings.values().cloned().collect();
+    sort_models(&mut props, false);
+    sort_models(&mut buildings, true);
+    (props, buildings)
+}
+
+fn collect_pool_archetypes(g: &Game, pool_idx: u64, out: &mut HashSet<u64>) {
+    let ptr = |a: u64| read::<u64>(a).filter(|&v| ptr_ok(v)).unwrap_or(0);
+    let pool = ptr(g.base + g.build.offsets.entity_pools + pool_idx * 8);
+    if pool == 0 {
+        return;
+    }
+    let storage = ptr(pool);
+    let elem = u64::from(read::<u32>(pool + 8).unwrap_or(0));
+    let cap = read::<u32>(pool + 0x0c).unwrap_or(0).min(65536);
+    let flags = ptr(pool + 0x28);
+    let occ = read::<u32>(pool + 0x30).unwrap_or(0);
+    if storage == 0 || flags == 0 || occ == 0 || cap == 0 || !(0x80..=0x4_0000).contains(&elem) {
+        return;
+    }
+    let Some(fl_bytes) = read_bytes(flags, cap as usize * 4) else { return };
+    let fl: Vec<u32> = fl_bytes
+        .chunks_exact(4)
+        .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+        .collect();
+    const BLOCK: usize = 64;
+    for b0 in (0..fl.len()).step_by(BLOCK) {
+        if crate::stopping() {
+            return;
+        }
+        let n = BLOCK.min(fl.len() - b0);
+        if !fl[b0..b0 + n].iter().any(|&f| f & occ == occ) {
+            continue;
+        }
+        let Some(buf) = read_bytes(storage + b0 as u64 * elem, n * elem as usize) else {
+            continue;
+        };
+        for i in 0..n {
+            if fl[b0 + i] & occ != occ {
+                continue;
+            }
+            let e = &buf[i * elem as usize..];
+            if e.len() < 0x28 {
+                continue;
+            }
+            let arch = u64::from_le_bytes(e[0x20..0x28].try_into().unwrap());
+            if ptr_ok(arch) {
+                out.insert(arch);
+            }
+        }
+    }
+}
+
+fn inspect_archetypes(
+    archs: &HashSet<u64>,
+    weapon_vt: u64,
+    known_peds: &HashSet<u64>,
+    min_size: f32,
+    max_size: f32,
+    min_h: f32,
+) -> Vec<WorldModel> {
+    let mut out = Vec::new();
+    for &arch in archs {
+        if crate::stopping() {
+            return Vec::new();
+        }
+        let Some(b) = read_bytes(arch, 0x90) else { continue };
+        let vt = u64::from_le_bytes(b[0x00..0x08].try_into().unwrap());
+        if vt == weapon_vt {
+            continue;
+        }
+        let flags18 = u32::from_le_bytes(b[0x18..0x1c].try_into().unwrap());
+        if flags18 & 0x4000 != 0 {
+            continue;
+        }
+        let kind = b[0x84];
+        if kind & 8 != 0 || !(1..=3).contains(&(kind & 7)) {
+            continue;
+        }
+        let asset = u32::from_le_bytes(b[0x58..0x5c].try_into().unwrap());
+        if asset & 0x3f_ffff == 0x3f_ffff {
+            continue;
+        }
+        let hash = u64::from_le_bytes(b[0x60..0x68].try_into().unwrap());
+        if hash == 0 || known_peds.contains(&hash) {
+            continue;
+        }
+        let f = |off: usize| f32::from_le_bytes(b[off..off + 4].try_into().unwrap());
+        let lo = [f(0x30), f(0x34), f(0x38)];
+        let hi = [f(0x40), f(0x44), f(0x48)];
+        if !lo.iter().chain(&hi).all(|v| v.is_finite()) {
+            continue;
+        }
+        let dims = [(hi[0] - lo[0]).abs(), (hi[1] - lo[1]).abs(), (hi[2] - lo[2]).abs()];
+        let size = dims[0].max(dims[1]);
+        if size <= min_size || size > max_size || dims[2] <= min_h || dims[2] > max_size {
+            continue;
+        }
+        out.push(WorldModel {
+            hash,
+            name: String::new(),
+            dims,
+            named: false,
+        });
+    }
+    out
+}
+
+/// Fast, zero-native background scan of live world entity pools (pool 4 = props, pools 0..=1 = buildings).
+/// Merges newly seen models into the persistent cache and returns updated lists only when changed.
+pub fn harvest_world(g: &Game) -> (Option<Vec<WorldModel>>, Option<Vec<WorldModel>>) {
+    let t0 = Instant::now();
+    // Ensure disk caches are loaded first so we merge rather than overwrite.
+    let _ = load_world_caches();
+
+    let mut prop_archs = HashSet::new();
+    let mut bldg_archs = HashSet::new();
+    collect_pool_archetypes(g, OBJECT_POOL, &mut prop_archs);
+    for pool in BUILDING_POOLS {
+        collect_pool_archetypes(g, pool, &mut bldg_archs);
+    }
+    if crate::stopping() {
+        return (None, None);
+    }
+
+    let weapon_vt = g.base + g.build.offsets.weapon_model_vt;
+    let known_peds: HashSet<u64> = crate::people::models().into_iter().map(|(h, _)| h).collect();
+
+    let found_props = inspect_archetypes(&prop_archs, weapon_vt, &known_peds, 0.05, 120.0, 0.02);
+    let found_bldgs = inspect_archetypes(&bldg_archs, weapon_vt, &known_peds, 0.5, 150.0, 0.5);
+    if crate::stopping() {
+        return (None, None);
+    }
+
+    let (added_p, added_b, out_p, out_b) = {
+        let mut store = HARVEST.lock().unwrap_or_else(|p| p.into_inner());
+        let ap = merge_into(&mut store.props, found_props);
+        let ab = merge_into(&mut store.buildings, found_bldgs);
+        let op = if ap > 0 {
+            let mut v: Vec<WorldModel> = store.props.values().cloned().collect();
+            sort_models(&mut v, false);
+            Some(v)
+        } else {
+            None
+        };
+        let ob = if ab > 0 {
+            let mut v: Vec<WorldModel> = store.buildings.values().cloned().collect();
+            sort_models(&mut v, true);
+            Some(v)
+        } else {
+            None
+        };
+        (ap, ab, op, ob)
+    };
+
+    if let Some(ref p) = out_p {
+        save_cache_file(PROPS_CACHE_FILE, PROPS_CACHE_HEADER, p);
+    }
+    if let Some(ref b) = out_b {
+        save_cache_file(BUILDINGS_CACHE_FILE, BUILDINGS_CACHE_HEADER, b);
+    }
+    if added_p > 0 || added_b > 0 {
+        let (tot_p, tot_b) = {
+            let store = HARVEST.lock().unwrap_or_else(|p| p.into_inner());
+            (store.props.len(), store.buildings.len())
+        };
+        log!(
+            "props: harvested +{added_p} props, +{added_b} buildings in {} ms (total: {tot_p} props, {tot_b} buildings)",
+            t0.elapsed().as_millis()
+        );
+    }
+    (out_p, out_b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cache_roundtrip_and_merge() {
+        let items = vec![
+            WorldModel { hash: 0x1122_3344_5566_7788, name: String::new(), dims: [0.4, 0.3, 0.5], named: false },
+            WorldModel { hash: 0x99aa_bbcc_ddee_ff00, name: "prop_chair_01".into(), dims: [0.7, 0.7, 0.9], named: true },
+        ];
+        let text = format_cache(PROPS_CACHE_HEADER, &items);
+        assert_eq!(text.lines().next(), Some(PROPS_CACHE_HEADER));
+        let parsed = parse_cache(&format!("{text}\nbad line\n"), PROPS_CACHE_HEADER);
+        assert_eq!(parsed.len(), 2);
+        assert!(!parsed[0].named);
+        assert_eq!(parsed[0].hash, 0x1122_3344_5566_7788);
+        assert!(parsed[1].named);
+        assert_eq!(parsed[1].name, "prop_chair_01");
+
+        // Merging a named upgrade over an unnamed entry preserves the name.
+        let mut map = HashMap::new();
+        assert_eq!(merge_into(&mut map, parsed), 2);
+        assert_eq!(
+            merge_into(
+                &mut map,
+                [WorldModel { hash: 0x1122_3344_5566_7788, name: "prop_bottle_01".into(), dims: [0.4, 0.3, 0.5], named: true }]
+            ),
+            1
+        );
+        assert_eq!(map[&0x1122_3344_5566_7788].name, "prop_bottle_01");
+        assert!(map[&0x1122_3344_5566_7788].named);
+    }
+
+    #[test]
+    fn buckets_and_display_labels() {
+        assert_eq!(prop_bucket(0.3).0, 0);
+        assert_eq!(prop_bucket(1.2).0, 1);
+        assert_eq!(prop_bucket(3.0).0, 2);
+        assert_eq!(prop_bucket(8.0).0, 3);
+        assert_eq!(building_bucket(4.0).0, 0);
+        assert_eq!(building_bucket(12.0).0, 1);
+        assert_eq!(building_bucket(30.0).0, 2);
+        assert_eq!(building_bucket(60.0).0, 3);
+
+        let unnamed = WorldModel { hash: 0xabcd_1234_0000_0001, name: String::new(), dims: [1.2, 0.8, 0.9], named: false };
+        assert_eq!(display_label(&unnamed), "1.2x0.8x0.9m  [abcd1234]");
+        let named = WorldModel { hash: 0x1, name: "prop_barrel_01".into(), dims: [0.6, 0.6, 1.0], named: true };
+        assert_eq!(display_label(&named), "prop_barrel_01");
     }
 }

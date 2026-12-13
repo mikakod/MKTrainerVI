@@ -80,11 +80,33 @@ def copy_radio() -> None:
         print(f"copied {name}: {rows} rows ({dst.stat().st_size} bytes)")
 
 
+def copy_world_models() -> None:
+    """Fold a live props/buildings harvest into resources/shipped."""
+    mods_dir = os.environ.get("MK_MODS_DIR")
+    if not mods_dir:
+        print("skip world-model harvest: set MK_MODS_DIR to the mods\\mktrainervi folder")
+        return
+    for name in ("props.cache.txt", "buildings.cache.txt"):
+        src = pathlib.Path(mods_dir) / name
+        if not src.is_file():
+            print(f"skip {name}: not found at {src}")
+            continue
+        dst = SHIP / name
+        shutil.copy2(src, dst)
+        rows = sum(
+            1
+            for line in dst.read_text(encoding="utf-8", errors="replace").splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        )
+        print(f"copied {name}: {rows} rows ({dst.stat().st_size} bytes)")
+
+
 def main() -> None:
     SHIP.mkdir(parents=True, exist_ok=True)
     gen_scenarios()
     gen_clothes()
     copy_radio()
+    copy_world_models()
 
 
 if __name__ == "__main__":
