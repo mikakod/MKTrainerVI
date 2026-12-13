@@ -1,5 +1,17 @@
 MKTrainerVI
 
+0.0.23
+- Added 23 new optional quick-bind hotkeys (40 total) and organized Settings > Hotkeys into 6 category submenus (Player & Movement, Camera & World, Vehicles, Teleport, Police & Combat, Radio) with Menu Toggle, Prompt Action, and First Person at the top.
+- Added 7 built-in UI themes under Settings > Theme (Obsidian & Mint, Abyssal Teal, Emerald Carbon, Arctic Slate, Vice Neon, Gilded Noir, Crimson Steel) and redesigned the menu header logo for sharper legibility across all themes.
+- Added 9 new built-in languages (17 total) — Arabic (with right-to-left layout and text support), Indonesian, Italian, Japanese, Korean, Russian, Thai, Traditional Chinese, and Turkish — refined existing translations, and added automatic game-language detection on startup (falling back to Windows display languages).
+- Expanded native controller support for DualSense / DualSense Edge, DualShock 4, and Nintendo Switch Pro / 8BitDo pads over USB and Bluetooth, with improved Wine/Proton compatibility.
+- Added GameInput button masking while the controller drives the menu so D-pad Up no longer opens the in-game phone and menu navigation never leaks into gameplay, plus Settings > Engage Controller to hand an already-open menu straight to the gamepad.
+- Added Searchable Teleport Locations under Teleport > Locations > Find Location (also opens directly via Tab inside Teleport > Locations), with Recent locations and search by name, region, district, or category.
+- Added live in-game harvesting and persistent caching (props.cache.txt / buildings.cache.txt) for World > Props and World > Buildings, grouped by size with search and Recent lists.
+- Streamlined menu layout: flattened Props and Buildings into World and special ammo into Weapons, grouped Bodyguards into a submenu under People, surfaced Back to Yourself in Character, and moved Autopilot into Vehicles > Controls.
+- Added inline dim-reason hints on unavailable rows, Left / Right cycling on picker rows (Location Region, Clothes Category, NPC Inspector, Nearby People, Bodyguards), and Settings > About (Version, Author, License, detected Launcher, Build type, Credits, and interactive GitHub and Ko-fi links).
+- Stability & fixes: hardened Kill Nearby NPCs (cap raised to 60, health-component check, protects story cast, mission peds, bodyguards, and your vehicle's occupants) and rewrote Clear Area with safe native entity deletion; turning First Person off now reliably returns to your previous third-person camera; holding Backspace to clear search text no longer exits search or kicks you back to the main menu (2-second erase guard).
+
 0.0.22
 - Controller: fixed the menu opening, closing, or navigating by itself on some pads and layers. Held buttons now read steadily, and a held open combo no longer re-fires.
 - Alt + Mouse now works on Vodka, Larp, and Darner: the cursor moves freely and left-click runs the row or Back.

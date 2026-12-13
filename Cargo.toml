@@ -3,7 +3,7 @@ resolver = "3"
 members = ["loader", "core"]
 
 [workspace.package]
-version = "0.0.22"
+version = "0.0.23"
 edition = "2024"
 license = "GPL-3.0-or-later"
 publish = false
@@ -30,6 +30,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_SystemServices",
     "Win32_System_Threading",
     "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
 ] }
 
 [profile.release]
