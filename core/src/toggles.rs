@@ -193,9 +193,12 @@ const SET_WEATHER_TYPE: u64 = 0x01F6_A4A5_A6E8_B0E5;
 const SET_WEATHER_TYPE_FROZEN: u64 = 0x247E_EB50_28B5_3208;
 const CLEAR_WEATHER_TYPE_PERSIST: u64 = 0xECE1_B516_27A2_01A3;
 const CLEAR_OVERRIDE_WEATHER: u64 = 0x9001_C33C_7F5C_670E;
-const GET_RAIN_LEVEL: u64 = 0x3ECF_DDB4_6CE4_A0B3;
+const GET_NEXT_WEATHER_TYPE_HASH_NAME: u64 = 0x09D5_557C_AEFD_E2C9;
+const GET_FORCED_WEATHER: u64 = 0x0A2C_87B3_22A9_F541;
+const SET_RANDOM_WEATHER_TYPE: u64 = 0x1354_C38D_91A5_8041;
 pub const WEATHERS: [(&str, &str); 8] = [("Game", ""), ("Sunny", "am_sunny"), ("Clear", "am_clear"), ("Overcast", "am_overcast"), ("Fog", "am_fog"), ("Rain", "am_heavyrain"), ("Storm", "thunderstorm"), ("Hurricane", "am_hurricane")];
 pub static WEATHER: AtomicU32 = AtomicU32::new(0);
+static GAME_WEATHER: AtomicU32 = AtomicU32::new(0);
 pub const LEVELS: [f32; 4] = [1.0, 0.5, 0.25, 0.0];
 pub static LEVEL: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 const SET_RAGDOLL_BLOCKING_FLAGS: u64 = 0x988D_727B_D996_A138;
@@ -312,9 +315,40 @@ pub fn level_label(k: usize) -> String {
     format!("{}: {:.0}%", tr(NAMES[[GHOST, TRAFFIC][k]]), level(k) * 100.0)
 }
 
-fn clear_sky() {
-    native(SET_WEATHER_TYPE, &[u64::from(crate::garage::joaat("am_clear")), 1, 1, 0, f(0.0), 0, 1]);
-    native(SET_WEATHER_TYPE_FROZEN, &[1]);
+fn forced_persist() -> u32 {
+    let mut persist = 0u64;
+    let mut other = 0u64;
+    if native(GET_FORCED_WEATHER, &[&mut persist as *mut u64 as u64, &mut other as *mut u64 as u64]).is_some() {
+        persist as u32
+    } else {
+        0
+    }
+}
+
+/// Hands weather back to the game's cycle (Kerosene `releaseWeather`).
+/// A forced weather outside the cycle (`am_*`) stays persistent after clear
+/// until a cycle weather is set non-persistently (`now=1, persist=0`).
+fn release_weather_on_script_thread() {
+    native(SET_WEATHER_TYPE_FROZEN, &[0]);
+    native(CLEAR_OVERRIDE_WEATHER, &[]);
+    native(CLEAR_WEATHER_TYPE_PERSIST, &[]);
+    let saved = GAME_WEATHER.swap(0, Ordering::Relaxed);
+    let next = native(GET_NEXT_WEATHER_TYPE_HASH_NAME, &[]).map_or(0, |r| r[0] as u32);
+    for h in [saved, next] {
+        if forced_persist() == 0 {
+            break;
+        }
+        if h != 0 {
+            native(SET_WEATHER_TYPE, &[u64::from(h), 1, 0, 0, f(0.0), 0, 0]);
+        }
+    }
+    if forced_persist() != 0 {
+        native(SET_RANDOM_WEATHER_TYPE, &[0, 0]);
+        let h = native(GET_NEXT_WEATHER_TYPE_HASH_NAME, &[]).map_or(0, |r| r[0] as u32);
+        if h != 0 {
+            native(SET_WEATHER_TYPE, &[u64::from(h), 1, 0, 0, f(0.0), 0, 0]);
+        }
+    }
 }
 
 pub fn next_weather() -> String {
@@ -334,14 +368,19 @@ pub fn set_weather(i: usize) -> String {
     let (name, ty) = WEATHERS[i % WEATHERS.len()];
     crate::scriptthread::call(move || {
         if ty.is_empty() {
-            native(SET_WEATHER_TYPE_FROZEN, &[0]);
-            native(CLEAR_WEATHER_TYPE_PERSIST, &[]);
-            native(CLEAR_OVERRIDE_WEATHER, &[]);
+            release_weather_on_script_thread();
         } else {
-            native(SET_WEATHER_TYPE, &[u64::from(crate::garage::joaat(ty)), 1, 1, 0, f(0.0), 0, 1]);
-            native(SET_WEATHER_TYPE_FROZEN, &[1]);
+            if GAME_WEATHER.load(Ordering::Relaxed) == 0 {
+                let cur = native(GET_NEXT_WEATHER_TYPE_HASH_NAME, &[]).map_or(0, |r| r[0] as u32);
+                GAME_WEATHER.store(cur, Ordering::Relaxed);
+            }
+            // Keep weather updates unfrozen so wind/rain overrides still apply;
+            // `now=1, persist=1` already stops the cycle, and `flags=2` switches clouds immediately.
+            native(SET_WEATHER_TYPE_FROZEN, &[0]);
+            native(SET_WEATHER_TYPE, &[u64::from(crate::garage::joaat(ty)), 1, 1, 0, f(0.0), 2, 0]);
         }
-        let now = native(0x09D5_557C_AEFD_E2C9, &[]).map_or(0, |r| r[0] as u32);
+        crate::worldtime::reapply_after_weather_on_script_thread();
+        let now = native(GET_NEXT_WEATHER_TYPE_HASH_NAME, &[]).map_or(0, |r| r[0] as u32);
         if ty.is_empty() || now == crate::garage::joaat(ty) || (ty == "thunderstorm" && now == 0xfa4d_667f) { format!("weather: {name}") } else { format!("weather: {name} did not take ({now:#x})") }
     })
     .unwrap_or_else(|| "script thread not ready".into())
@@ -472,8 +511,6 @@ fn apply(i: usize, c: &Ctx, first: bool, slow: bool) {
         FOCUS => ent(SET_SPECIAL_ABILITY_METER, c.ped, &[0, f(1.0)]),
         PROOFS | BULLET | FIRE if sticky => ent(SET_ENTITY_PROOFS, c.ped, &[c.proofs, 0]),
         FUEL if slow => c.veh.into_iter().for_each(|v| ent(SET_PETROL_LEVEL_FRACTION, v, &[f(1.0)])),
-        NO_RAIN if first => clear_sky(),
-        NO_RAIN if slow && native(GET_RAIN_LEVEL, &[]).is_some_and(|r| f32::from_bits(r[0] as u32) > 0.01) => clear_sky(),
         GHOST => PED_DENSITY.iter().for_each(|&id| {
             native(id, &[f(level(0))]);
         }),
@@ -864,32 +901,6 @@ pub fn vignette_off() {
     }
 }
 
-fn release_clear_sky() -> Option<()> {
-    let thaw = native(SET_WEATHER_TYPE_FROZEN, &[0]);
-    let persist = native(CLEAR_WEATHER_TYPE_PERSIST, &[]);
-    let clear = native(CLEAR_OVERRIDE_WEATHER, &[]);
-    thaw.and(persist).and(clear).map(|_| ())
-}
-
-/// Called on the script thread, like tick. Finish the old hold's cleanup
-/// before applying a temporary preset; a later tick must not undo the preset.
-pub(crate) fn rain_hold(hold: bool) -> Option<()> {
-    if SHUTTING_DOWN.load(Ordering::Relaxed) {
-        return None;
-    }
-    let bit = 1u64 << NO_RAIN;
-    if hold {
-        ON.fetch_or(bit, Ordering::Relaxed);
-    } else {
-        if DONE.load(Ordering::Relaxed) & bit != 0 {
-            release_clear_sky()?;
-            DONE.fetch_and(!bit, Ordering::Relaxed);
-        }
-        ON.fetch_and(!bit, Ordering::Relaxed);
-    }
-    Some(())
-}
-
 fn restore(i: usize, c: &Ctx) {
     match i {
         VIGNETTE_BIT => vignette_off(),
@@ -900,9 +911,6 @@ fn restore(i: usize, c: &Ctx) {
             native(SET_PLAYER_DEFENSE_TYPE_MODIFIER, &[c.player, FALL_DAMAGE_TYPE, f(1.0)]);
         }
         PROOFS | BULLET | FIRE => ent(SET_ENTITY_PROOFS, c.ped, &[c.proofs, 0]),
-        NO_RAIN => {
-            let _ = release_clear_sky();
-        }
         TRAFFIC => {
             native(SET_RANDOM_TRAINS, &[1]);
         }
@@ -1365,9 +1373,7 @@ pub fn shutdown() {
             }
         }
         if clear_weather {
-            native(SET_WEATHER_TYPE_FROZEN, &[0]);
-            native(CLEAR_WEATHER_TYPE_PERSIST, &[]);
-            native(CLEAR_OVERRIDE_WEATHER, &[]);
+            release_weather_on_script_thread();
         }
     });
     if active >> FIRST_PERSON & 1 == 1 {

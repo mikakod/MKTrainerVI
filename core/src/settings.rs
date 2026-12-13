@@ -141,7 +141,8 @@ pub fn load(g: &Game) {
     let on = |k: &str| get(k) == Some("1");
     let bits = get("toggles").and_then(|v| u64::from_str_radix(v, 16).ok()).unwrap_or(0);
     let old_bond = bits >> crate::toggles::BOND & 1 == 1;
-    crate::toggles::set_bits(bits & !(1 << crate::toggles::BOND));
+    let old_no_rain = bits >> crate::toggles::NO_RAIN & 1 == 1;
+    crate::toggles::set_bits(bits & !(1 << crate::toggles::BOND) & !(1 << crate::toggles::NO_RAIN));
     crate::toggles::set_vignette(get("vignette").and_then(|v| v.parse().ok()).unwrap_or(usize::from(bits >> crate::toggles::VIGNETTE_BIT & 1 == 1)));
     if let Some(k) = get("guards").and_then(|v| v.parse::<usize>().ok()) {
         crate::people::GUARD_COUNT.store(k % crate::people::GUARD_SIZES.len(), Ordering::Relaxed);
@@ -202,7 +203,7 @@ pub fn load(g: &Game) {
     crate::worldtime::restore(
         get("world_flow").and_then(|v| v.parse::<usize>().ok()),
         get("world_season").and_then(|v| v.parse::<usize>().ok()),
-        get("world_rain").and_then(|v| v.parse::<usize>().ok()),
+        get("world_rain").and_then(|v| v.parse::<usize>().ok()).or(old_no_rain.then_some(1)),
         get("world_wind").and_then(|v| v.parse::<usize>().ok()),
         get("world_sea").and_then(|v| v.parse::<usize>().ok()),
     );
@@ -428,6 +429,7 @@ pub fn reset_all(g: &Game) -> String {
     if !crate::law::COPS.load(Ordering::Relaxed) {
         crate::law::set_cops(true);
     }
+    crate::menu::reset_time(g);
     crate::worldtime::shutdown();
     crate::condition::shutdown();
     crate::worldtime::SEASON.store(0, Ordering::Relaxed);

@@ -1438,7 +1438,7 @@ fn row_label(m: &Menu, r: &Row) -> String {
             40 => if HERE.lock().unwrap().locked { tr("Unlock Car") } else { tr("Lock Car") }.into(),
             41 => format!("{}: {}", tr(ROOT[41]), tr(crate::toggles::WEATHERS[crate::toggles::WEATHER.load(Ordering::Relaxed) as usize % crate::toggles::WEATHERS.len()].0)),
             43 => crate::toggles::fly_label(),
-            31 => format!("{}: {}", tr(ROOT[31]), tr(TIMES.get(TIME.load(Ordering::Relaxed).wrapping_sub(1)).map_or("game", |t| t.1))),
+            31 => format!("{}: {}", tr(ROOT[31]), tr(TIMES[TIME.load(Ordering::Relaxed) % TIMES.len()].1)),
             12 => format!("{}: {}", tr(ROOT[12]), tr(DIRTS.get(DIRT.load(Ordering::Relaxed).wrapping_sub(1)).map_or("game", |d| d.0))),
             90 => tr("Restore All Clothes").into(),
             83 => crate::jiggle::label(0),
@@ -2104,15 +2104,45 @@ fn step1(v: usize, n: usize, fwd: bool) -> usize {
     if fwd { v % n + 1 } else if v <= 1 { n } else { v - 1 }
 }
 
-const TIMES: [(i32, &str); 4] = [(7, "morning"), (12, "noon"), (19, "evening"), (0, "midnight")];
+const TIMES: [(Option<i32>, &str); 5] = [
+    (None, "Game"),
+    (Some(7), "morning"),
+    (Some(12), "noon"),
+    (Some(19), "evening"),
+    (Some(0), "midnight"),
+];
 static TIME: AtomicUsize = AtomicUsize::new(0);
+static TIME_ORIG: Mutex<Option<(i32, i32, i32)>> = Mutex::new(None);
 
 fn time_of_day(g: &Game, fwd: bool) -> String {
-    let k = step1(TIME.load(Ordering::Relaxed), TIMES.len(), fwd);
+    let n = TIMES.len();
+    let prev = TIME.load(Ordering::Relaxed) % n;
+    let k = if fwd { (prev + 1) % n } else { (prev + n - 1) % n };
+    if prev == 0 && k != 0 {
+        if let Some(hms) = crate::player::read_time() {
+            *TIME_ORIG.lock().unwrap_or_else(|e| e.into_inner()) = Some(hms);
+        }
+    }
     TIME.store(k, Ordering::Relaxed);
-    let (h, name) = TIMES[k - 1];
-    crate::player::set_time(g, h);
-    format!("time: {name} ({h}:00)")
+    match TIMES[k] {
+        (None, name) => {
+            if let Some((h, m, s)) = TIME_ORIG.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                crate::player::set_time_hms(g, h, m, s);
+            }
+            format!("{}: {}", tr(ROOT[31]), tr(name))
+        }
+        (Some(h), name) => {
+            crate::player::set_time(g, h);
+            format!("time: {name} ({h}:00)")
+        }
+    }
+}
+
+pub(crate) fn reset_time(g: &Game) {
+    TIME.store(0, Ordering::Relaxed);
+    if let Some((h, m, s)) = TIME_ORIG.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        crate::player::set_time_hms(g, h, m, s);
+    }
 }
 
 const DIRTS: [(&str, [f32; 3]); 6] = [("red", [0.8, 0.02, 0.02]), ("blue", [0.02, 0.1, 0.8]), ("green", [0.05, 0.6, 0.08]), ("gold", [0.8, 0.55, 0.1]), ("white", [0.9, 0.9, 0.9]), ("black", [0.02, 0.02, 0.02])];
@@ -2186,7 +2216,7 @@ fn slider(i: usize) -> Option<(Option<usize>, usize)> {
         187 => at(THEME.load(Ordering::Relaxed), THEMES.len()),
         98 => Some((Some(crate::lang::slider().0), crate::lang::slider().1)),
         52 => at(HERE.lock().unwrap().crime, 7),
-        31 => at1(TIME.load(Ordering::Relaxed), TIMES.len()),
+        31 => at(TIME.load(Ordering::Relaxed), TIMES.len()),
         12 => at1(DIRT.load(Ordering::Relaxed), DIRTS.len()),
         64 => at1(QUICK.load(Ordering::Relaxed), QUICK_PICKS.len()),
         135 => at(crate::law::DIFFICULTY.load(Ordering::Relaxed), crate::law::DIFFS.len()),
@@ -3555,7 +3585,7 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             79 => "Lucia's Criminal Profile (whoever you play): pick one, held until Natural",
             51 => "Puts a vest on if you have none and fills it",
             52 => "How the law knows you (suspect stars): Left / Right",
-            31 => "Morning, noon, evening, midnight: Left / Right",
+            31 => "Game, morning, noon, evening, midnight: Left / Right",
             29 => "Full health",
             13 => "Tops your wallet up to $20,000, or adds $1,000,000 with No Wallet Limit on",
             35 => "Tops the bank account up to the game's $400,000 limit",
@@ -3646,7 +3676,7 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             138 => "One calendar day at a time: Left / Right. Shop stock and world events follow the date",
             139 => "How fast a game minute passes: Left / Right (saved). Slow Motion is the world's speed; this is the clock's",
             140 => "The weather cycle's season: Left / Right (saved). Winter is there",
-            141 => "Left / Right: choose rain intensity. No Rain holds clear skies; other presets last until the weather changes.",
+            141 => "Left / Right: rain on top of any weather via the game's rain modules. Game hands it back",
             142 => "Wind strength: Left / Right",
             143 => "The sea, on the Beaufort scale: Left / Right. Calm for diving, hurricane for boats",
             144 => "A flash and a strike on whatever you aim at, or 25 m ahead when nothing is",
@@ -5637,7 +5667,7 @@ mod tests {
         assert!([50, 65, 79].iter().all(|i| SECTIONS[8].2.contains(i)));
         assert!([50, 65, 79].iter().all(|i| !SECTIONS[MONEY].2.contains(i)));
         assert_eq!((step1(0, 4, true), step1(0, 4, false), step1(4, 4, true), step1(1, 4, false), step1(3, 4, false)), (1, 4, 1, 4, 2));
-        assert!(slider(29).is_none() && slider(31) == Some((None, 4)));
+        assert!(slider(29).is_none() && slider(31) == Some((Some(0), 5)));
         assert_eq!(dim_reason(29, &Here::default()), Some("full"));
         assert_eq!(dim_reason(9, &Here::default()), Some("no waypoint"));
         assert_eq!(dim_reason(67, &Here::default()), Some("in car"));

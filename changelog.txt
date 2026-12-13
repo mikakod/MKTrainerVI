@@ -1,5 +1,11 @@
 MKTrainerVI
 
+0.0.24
+- Atmosphere > Rain: replaced the non-functional SET_RAIN call and legacy clear-sky override with the game's precipitation timecycle modules (Game, No Rain, Drizzle, Steady, Downpour). Tuning Rain (including No Rain) now applies on top of any chosen Weather without resetting or overwriting it, and stays active across weather switches and script updates.
+- Atmosphere > Weather & Wind: Weather presets no longer freeze the game's weather update (allowing Wind and atmosphere overrides to take effect), switch clouds immediately, and hand non-cycle weathers cleanly back to the weather cycle when returning to Game. Wind now properly hands control back on Game/reset and adds a Calm (0 m/s) preset.
+- Atmosphere > Time of Day: added a Game option to the cycle (Game, morning, noon, evening, midnight) that snapshots your in-game clock before overriding and restores it when returning to Game or resetting everything.
+- Character > Condition: fixed returning Sweat, Soak (including hair wetness), and Facial Mood back to Game so each properly clears on the player ped.
+
 0.0.23
 - Added 23 new optional quick-bind hotkeys (40 total) and organized Settings > Hotkeys into 6 category submenus (Player & Movement, Camera & World, Vehicles, Teleport, Police & Combat, Radio) with Menu Toggle, Prompt Action, and First Person at the top.
 - Added 7 built-in UI themes under Settings > Theme (Obsidian & Mint, Abyssal Teal, Emerald Carbon, Arctic Slate, Vice Neon, Gilded Noir, Crimson Steel) and redesigned the menu header logo for sharper legibility across all themes.

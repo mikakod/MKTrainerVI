@@ -11,8 +11,9 @@
 
 use crate::lang::tr;
 use crate::locate::Game;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::time::Instant;
 
 const SET_CLOCK_DATE: u64 = 0xA9D6_BE1D_FD52_CF6D; // (day, month, year)
 const GET_CLOCK_DAY_OF_MONTH: u64 = 0x3ABB_7F5A_20D0_2869;
@@ -21,7 +22,11 @@ const GET_CLOCK_YEAR: u64 = 0x73B5_B745_1EC9_235D;
 const _SET_MILLISECONDS_PER_GAME_MINUTE: u64 = 0xB725_3097_FB11_24C7; // ms per game minute
 const _RESET_MILLISECONDS_PER_GAME_MINUTE: u64 = 0xD20E_6BAF_34F4_CF18;
 const _SET_WEATHER_SEASON: u64 = 0x2976_2119_4AA4_E314; // season hash
-const SET_RAIN: u64 = 0xD97C_F029_E6C2_03FA; // intensity float
+const SET_RAIN: u64 = 0xD97C_F029_E6C2_03FA; // intensity float (unused by renderer; kept for reset)
+const SET_TRANSITION_TIMECYCLE_MODIFIER: u64 = 0x0B7E_27F3_006D_85F6; // (hash, seconds)
+const SET_TIMECYCLE_MODIFIER_STRENGTH: u64 = 0x3AB3_C0C8_0248_B363; // (strength)
+const GET_TIMECYCLE_MODIFIER_INDEX: u64 = 0x6C1D_4C2C_58FA_C6BD; // () -> i32
+const CLEAR_TIMECYCLE_MODIFIER: u64 = 0x29CB_6E04_F1C0_B50D;
 const SET_WIND_SPEED: u64 = 0x23FB_5660_2FF3_D27D;
 const _SET_OVERRIDE_BEAUFORT_SCALE: u64 = 0x077E_C096_03F2_1411; // (-1..12, on)
 const FORCE_LIGHTNING_FLASH: u64 = 0xAEF0_5F7F_C962_4A4D;
@@ -40,13 +45,31 @@ pub static FLOW: AtomicUsize = AtomicUsize::new(0);
 pub const SEASONS: [(&str, u32); 4] = [("Game", 0), ("Spring", 0x6A4F_DBC9), ("Summer", 0x91F6_D955), ("Winter", 0x3EAC_282A)];
 pub static SEASON: AtomicUsize = AtomicUsize::new(0);
 
-/// Rain intensity. Game hands it back; the engine owns the rest, so an
-/// override holds until the weather changes.
-const HELD_DRY: usize = 1;
-pub const RAINS: [(&str, Option<f32>); 5] = [("Game", None), ("No Rain", None), ("Drizzle", Some(0.25)), ("Steady", Some(0.6)), ("Downpour", Some(1.0))];
+/// Rain intensity via the game's precipitation timecycle modules (Kerosene):
+/// SET_RAIN stores a value nothing visible reads, so Rain applies the weather's
+/// `w_mod_precip_*` modules as the script timecycle modifier without touching
+/// the chosen Weather preset.
+pub const RAINS: [(&str, Option<&str>); 5] = [
+    ("Game", None),
+    ("No Rain", Some("w_mod_precip_0")),
+    ("Drizzle", Some("w_mod_precip_100_drizzle")),
+    ("Steady", Some("w_mod_precip_100_rain")),
+    ("Downpour", Some("w_mod_precip_100_heavyrain")),
+];
 pub static RAIN: AtomicUsize = AtomicUsize::new(0);
+static TC_HASH: AtomicU32 = AtomicU32::new(0);
+static TC_INDEX: AtomicI32 = AtomicI32::new(-1);
+static NEXT_TC_CHECK: AtomicU64 = AtomicU64::new(0);
 
-pub const WINDS: [(&str, f32); 5] = [("Game", -1.0), ("Breeze", 2.0), ("Strong", 5.0), ("Gale", 9.0), ("Storm", 14.0)];
+/// Wind speed override (m/s). Negative hands wind back to the weather engine.
+pub const WINDS: [(&str, f32); 6] = [
+    ("Game", -1.0),
+    ("Calm", 0.0),
+    ("Breeze", 3.0),
+    ("Strong", 6.0),
+    ("Gale", 9.0),
+    ("Storm", 14.0),
+];
 pub static WIND: AtomicUsize = AtomicUsize::new(0);
 
 /// Sea state on the Beaufort scale the override accepts; -1 clears it.
@@ -166,22 +189,96 @@ pub fn step_season(fwd: bool) -> String {
     format!("{}: {}", tr("Season"), tr(SEASONS[k].0))
 }
 
+fn now_ms() -> u64 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_millis() as u64 + 1
+}
+
+fn tc_apply_on_script_thread(hash: u32, seconds: f32) -> Option<()> {
+    use crate::scriptthread::native;
+    native(SET_TRANSITION_TIMECYCLE_MODIFIER, &[u64::from(hash), u64::from(seconds.to_bits())])?;
+    native(SET_TIMECYCLE_MODIFIER_STRENGTH, &[u64::from(1.0f32.to_bits())]);
+    let idx = native(GET_TIMECYCLE_MODIFIER_INDEX, &[]).map_or(-1, |r| r[0] as i32);
+    TC_INDEX.store(idx, Ordering::Relaxed);
+    Some(())
+}
+
+fn tc_clear_on_script_thread() {
+    use crate::scriptthread::native;
+    let hash = TC_HASH.swap(0, Ordering::Relaxed);
+    let ours = TC_INDEX.swap(-1, Ordering::Relaxed);
+    if hash != 0 && ours >= 0 {
+        let cur = native(GET_TIMECYCLE_MODIFIER_INDEX, &[]).map_or(-1, |r| r[0] as i32);
+        if cur == ours {
+            native(CLEAR_TIMECYCLE_MODIFIER, &[]);
+        }
+    }
+}
+
+fn apply_rain_on_script_thread(k: usize, seconds: f32) -> Option<()> {
+    let k = k % RAINS.len();
+    match RAINS[k].1 {
+        Some(name) => {
+            let hash = crate::garage::joaat(name);
+            TC_HASH.store(hash, Ordering::Relaxed);
+            tc_apply_on_script_thread(hash, seconds)?;
+            NEXT_TC_CHECK.store(now_ms() + 2000, Ordering::Relaxed);
+        }
+        None => {
+            tc_clear_on_script_thread();
+            crate::scriptthread::native(SET_RAIN, &[u64::from((-1.0f32).to_bits())]);
+        }
+    }
+    RAIN.store(k, Ordering::Relaxed);
+    Some(())
+}
+
+/// Called on the script thread right after Weather changes: a weather switch
+/// can drop the script timecycle modifier (Rain) and reset wind.
+pub(crate) fn reapply_after_weather_on_script_thread() {
+    let hash = TC_HASH.load(Ordering::Relaxed);
+    if hash != 0 {
+        let _ = tc_apply_on_script_thread(hash, 0.5);
+        NEXT_TC_CHECK.store(now_ms() + 2000, Ordering::Relaxed);
+    }
+    let wk = WIND.load(Ordering::Relaxed) % WINDS.len();
+    if wk != 0 {
+        let f = WINDS[wk].1;
+        crate::scriptthread::native(SET_WIND_SPEED, &[u64::from(f.to_bits())]);
+    }
+}
+
+/// Script-thread tick: every 2 s while a Rain timecycle module is active,
+/// put it back if a weather update or script cleared it.
+pub fn tick() {
+    let hash = TC_HASH.load(Ordering::Relaxed);
+    if hash == 0 {
+        return;
+    }
+    let now = now_ms();
+    if now < NEXT_TC_CHECK.load(Ordering::Relaxed) {
+        return;
+    }
+    NEXT_TC_CHECK.store(now + 2000, Ordering::Relaxed);
+    let ours = TC_INDEX.load(Ordering::Relaxed);
+    let cur = crate::scriptthread::native(GET_TIMECYCLE_MODIFIER_INDEX, &[]).map_or(-1, |r| r[0] as i32);
+    if cur != ours {
+        let _ = tc_apply_on_script_thread(hash, 0.5);
+    }
+}
+
 pub fn rain_index() -> usize {
-    if crate::toggles::is_on(crate::toggles::NO_RAIN) { HELD_DRY } else { RAIN.load(Ordering::Relaxed) }
+    RAIN.load(Ordering::Relaxed) % RAINS.len()
 }
 
 pub fn step_rain(fwd: bool) -> String {
     let result = crate::scriptthread::call(move || {
         let n = RAINS.len();
         let k = (rain_index() + if fwd { 1 } else { n - 1 }) % n;
-        crate::toggles::rain_hold(k == HELD_DRY)?;
-        // After releasing a hold, don't display it again if the preset fails.
-        if let Some(f) = RAINS[k].1 {
-            crate::scriptthread::native(SET_RAIN, &[u64::from(f.to_bits())])?;
-        }
-        RAIN.store(if k == HELD_DRY { 0 } else { k }, Ordering::Relaxed);
+        apply_rain_on_script_thread(k, 1.0)?;
         Some(k)
-    }).flatten();
+    })
+    .flatten();
     result.map_or_else(|| tr("could not change rain").into(), |k| format!("{}: {}", tr("Rain"), tr(RAINS[k].0)))
 }
 
@@ -189,14 +286,12 @@ pub fn step_rain(fwd: bool) -> String {
 pub fn step_wind(fwd: bool) -> String {
     let n = WINDS.len();
     let k = {
-        let v = WIND.load(Ordering::Relaxed);
+        let v = WIND.load(Ordering::Relaxed) % n;
         if fwd { (v + 1) % n } else { (v + n - 1) % n }
     };
     WIND.store(k, Ordering::Relaxed);
     let f = WINDS[k].1;
-    if f >= 0.0 {
-        let _ = crate::scriptthread::cmd(SET_WIND_SPEED, &[u64::from(f.to_bits())]);
-    }
+    let _ = crate::scriptthread::cmd(SET_WIND_SPEED, &[u64::from(f.to_bits())]);
     format!("{}: {}", tr("Wind"), tr(WINDS[k].0))
 }
 
@@ -268,22 +363,13 @@ pub fn restore(flow: Option<usize>, season: Option<usize>, rain: Option<usize>, 
     }
     if let Some(k) = rain.filter(|&k| k != 0) {
         let k = k % RAINS.len();
-        let _ = crate::scriptthread::call(move || {
-            crate::toggles::rain_hold(k == HELD_DRY)?;
-            if let Some(f) = RAINS[k].1 {
-                crate::scriptthread::native(SET_RAIN, &[u64::from(f.to_bits())])?;
-            }
-            RAIN.store(if k == HELD_DRY { 0 } else { k }, Ordering::Relaxed);
-            Some(())
-        });
+        let _ = crate::scriptthread::call(move || apply_rain_on_script_thread(k, 1.0));
     }
     if let Some(k) = wind.filter(|&k| k != 0) {
         let k = k % WINDS.len();
         WIND.store(k, Ordering::Relaxed);
         let f = WINDS[k].1;
-        if f >= 0.0 {
-            let _ = crate::scriptthread::cmd(SET_WIND_SPEED, &[u64::from(f.to_bits())]);
-        }
+        let _ = crate::scriptthread::cmd(SET_WIND_SPEED, &[u64::from(f.to_bits())]);
     }
     if let Some(k) = sea.filter(|&k| k != 0) {
         let k = k % SEAS.len();
@@ -293,17 +379,27 @@ pub fn restore(flow: Option<usize>, season: Option<usize>, rain: Option<usize>, 
     }
 }
 
-/// Before the hook goes away: the game's own minute length back, the sea
-/// state override cleared. Rain and wind are left to the weather engine,
-/// which owns them from frame to frame.
+/// Before the hook goes away (or Reset Everything): hand time flow, sea state,
+/// rain timecycle modifier, and wind speed back to the game.
 pub fn shutdown() {
-    if FLOW.load(Ordering::Relaxed) != 0 {
-        FLOW.store(0, Ordering::Relaxed);
+    if FLOW.swap(0, Ordering::Relaxed) != 0 {
         let _ = crate::scriptthread::cmd(_RESET_MILLISECONDS_PER_GAME_MINUTE, &[]);
     }
-    if SEA.load(Ordering::Relaxed) != 0 {
-        SEA.store(0, Ordering::Relaxed);
+    if SEA.swap(0, Ordering::Relaxed) != 0 {
         let _ = crate::scriptthread::cmd(_SET_OVERRIDE_BEAUFORT_SCALE, &[(-1i32) as i64 as u64, 1]);
+    }
+    let had_rain = RAIN.swap(0, Ordering::Relaxed) != 0 || TC_HASH.load(Ordering::Relaxed) != 0;
+    let had_wind = WIND.swap(0, Ordering::Relaxed) != 0;
+    if had_rain || had_wind {
+        let _ = crate::scriptthread::call(move || {
+            if had_rain {
+                tc_clear_on_script_thread();
+                crate::scriptthread::native(SET_RAIN, &[u64::from((-1.0f32).to_bits())]);
+            }
+            if had_wind {
+                crate::scriptthread::native(SET_WIND_SPEED, &[u64::from((-1.0f32).to_bits())]);
+            }
+        });
     }
 }
 
@@ -325,14 +421,12 @@ mod tests {
     }
 
     #[test]
-    fn legacy_no_rain_setting_selects_held_dry() {
-        let before = crate::toggles::bits();
-        let mask = 1u64 << crate::toggles::NO_RAIN;
-        crate::toggles::set_bits(mask);
+    fn rain_index_reads_rain_atomic() {
+        let before = RAIN.swap(1, Ordering::Relaxed);
         assert_eq!(RAINS[rain_index()].0, "No Rain");
-        crate::toggles::set_bits(0);
+        RAIN.store(0, Ordering::Relaxed);
         assert_eq!(RAINS[rain_index()].0, "Game");
-        crate::toggles::set_bits(before);
+        RAIN.store(before, Ordering::Relaxed);
     }
 
     #[test]
@@ -341,9 +435,11 @@ mod tests {
         assert!(FLOWS[1..].iter().all(|&(_, ms)| ms > 0));
         assert_eq!(SEASONS[1].1, 0x6A4F_DBC9);
         assert_eq!(SEASONS[3].1, 0x3EAC_282A);
-        assert_eq!(RAINS[HELD_DRY], ("No Rain", None));
-        assert!(RAINS[2..].iter().all(|&(_, f)| f.is_some_and(|x| (0.0..=1.0).contains(&x))));
-        assert!(WINDS[1..].iter().all(|&(_, f)| f > 0.0));
+        assert_eq!(RAINS[0], ("Game", None));
+        assert_eq!(RAINS[1], ("No Rain", Some("w_mod_precip_0")));
+        assert!(RAINS[1..].iter().all(|&(_, m)| m.is_some_and(|s| s.starts_with("w_mod_precip_"))));
+        assert_eq!(WINDS[0], ("Game", -1.0));
+        assert!(WINDS[1..].iter().all(|&(_, f)| f >= 0.0));
         assert!(SEAS.iter().all(|&(name, l)| !name.is_empty() && (-1..=12).contains(&l)));
     }
 }
