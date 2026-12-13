@@ -113,6 +113,7 @@ extern "system" fn on_tick() {
                 crate::radio::tick();
                 crate::character::tick();
                 crate::condition::tick();
+                crate::worldtime::tick();
                 crate::padmenu::block_game_controls();
             }
             run_affine();

@@ -49,6 +49,7 @@ pub const MOODS: [(&str, u32); 6] = [
     ("Sleeping", 0x0B41_6790),
 ];
 pub static MOOD: AtomicUsize = AtomicUsize::new(0);
+const MOOD_NORMAL: u32 = 0xD4C4_0235;
 const MOOD_PRIORITY: u64 = 3; // 0..6; mid so cutscenes can still take over
 
 pub static BREATH: AtomicBool = AtomicBool::new(false);
@@ -72,7 +73,11 @@ pub fn step_sweat(fwd: bool) -> String {
     let k = step(&SWEAT, SWEATS.len(), fwd);
     let f = SWEATS[k].1;
     if f < 0.0 {
-        let _ = crate::scriptthread::cmd(_CLEAR_PED_SWEAT, &[]);
+        let _ = crate::scriptthread::call(|| {
+            use crate::scriptthread::native;
+            let Some(p) = player() else { return };
+            native(_CLEAR_PED_SWEAT, &[p[0], p[1]]);
+        });
     } else {
         let _ = crate::scriptthread::call(move || {
             use crate::scriptthread::native;
@@ -89,7 +94,12 @@ pub fn step_soak(fwd: bool) -> String {
     let k = step(&SOAK, SOAKS.len(), fwd);
     let (f, height, hair) = (SOAKS[k].1, SOAKS[k].2, SOAKS[k].3);
     if f < 0.0 {
-        let _ = crate::scriptthread::cmd(CLEAR_PED_WETNESS, &[]);
+        let _ = crate::scriptthread::call(|| {
+            use crate::scriptthread::native;
+            let Some(p) = player() else { return };
+            native(CLEAR_PED_WETNESS, &[p[0], p[1]]);
+            native(_SET_PED_HAIR_WETNESS, &[p[0], p[1], u64::from(0.0f32.to_bits())]);
+        });
     } else {
         let _ = crate::scriptthread::call(move || {
             use crate::scriptthread::native;
@@ -100,6 +110,18 @@ pub fn step_soak(fwd: bool) -> String {
         });
     }
     format!("{}: {}", tr("Soak"), tr(SOAKS[k].0))
+}
+
+fn clear_mood() {
+    let _ = crate::scriptthread::call(|| {
+        use crate::scriptthread::native;
+        let Some(p) = player() else { return };
+        // Reset to moodnormal on the current script thread before clearing so
+        // _CLEAR_PLAYER_FACIAL_MOOD's owner-thread check always matches (even
+        // if the elected script thread changed) and the face relaxes right away.
+        native(_SET_PLAYER_FACIAL_MOOD, &[p[0], p[1], u64::from(MOOD_NORMAL), MOOD_PRIORITY]);
+        native(_CLEAR_PLAYER_FACIAL_MOOD, &[p[0], p[1]]);
+    });
 }
 
 /// Left / Right on the Facial Mood row.
@@ -113,7 +135,7 @@ pub fn step_mood(fwd: bool) -> String {
             native(_SET_PLAYER_FACIAL_MOOD, &[p[0], p[1], u64::from(hash), MOOD_PRIORITY]);
         });
     } else {
-        let _ = crate::scriptthread::cmd(_CLEAR_PLAYER_FACIAL_MOOD, &[]);
+        clear_mood();
     }
     format!("{}: {}", tr("Facial Mood"), tr(MOODS[k].0))
 }
@@ -194,7 +216,7 @@ pub fn restore(sweat: Option<usize>, soak: Option<usize>, mood: Option<usize>) {
 pub fn shutdown() {
     if MOOD.load(Ordering::Relaxed) != 0 {
         MOOD.store(0, Ordering::Relaxed);
-        let _ = crate::scriptthread::cmd(_CLEAR_PLAYER_FACIAL_MOOD, &[]);
+        clear_mood();
     }
 }
 

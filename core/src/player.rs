@@ -15,6 +15,9 @@ const GET_PED_MAX_HEALTH: u64 = 0x17CD_B10C_B8FF_5BE9;
 const SET_VEHICLE_FIXED: u64 = 0x562E_51A9_867E_ED7D;
 const SET_VEHICLE_DIRT_LEVEL: u64 = 0x116E_A2F5_8A73_CB9F;
 const SET_CLOCK_TIME: u64 = 0x04D2_1127_C5AD_3A60;
+const GET_CLOCK_HOURS: u64 = 0x3D4E_6E66_37D3_0DF7;
+const GET_CLOCK_MINUTES: u64 = 0x47DC_2440_B1E9_DDCE;
+const GET_CLOCK_SECONDS: u64 = 0x9D4A_0F7F_49EF_E541;
 
 pub static GOD: AtomicBool = AtomicBool::new(false);
 pub static AMMO: AtomicBool = AtomicBool::new(false);
@@ -196,16 +199,34 @@ pub fn fix_car(g: &Game, veh: u64) -> bool {
     .unwrap_or(false)
 }
 
-pub fn set_time(g: &Game, hour: i32) {
+pub fn read_time() -> Option<(i32, i32, i32)> {
+    crate::scriptthread::call(|| {
+        use crate::scriptthread::native;
+        let h = native(GET_CLOCK_HOURS, &[])?[0] as i32;
+        let m = native(GET_CLOCK_MINUTES, &[])?[0] as i32;
+        let s = native(GET_CLOCK_SECONDS, &[])?[0] as i32;
+        Some((h, m, s))
+    })
+    .flatten()
+    .filter(|&(h, m, s)| (0..24).contains(&h) && (0..60).contains(&m) && (0..60).contains(&s))
+}
+
+pub fn set_time_hms(g: &Game, hour: i32, minute: i32, second: i32) {
     let hour = hour.rem_euclid(24);
-    if cmd(SET_CLOCK_TIME, &[hour as u32 as u64, 0, 0, 0]).is_some() {
+    let minute = minute.rem_euclid(60);
+    let second = second.rem_euclid(60);
+    if cmd(SET_CLOCK_TIME, &[hour as u32 as u64, minute as u32 as u64, second as u32 as u64, 0]).is_some() {
         return;
     }
     let base = g.base;
     on_game(move || unsafe {
         let f: unsafe extern "system" fn(i32, i32, i32) = std::mem::transmute(base + 0x01ab_9b20);
-        f(hour, 0, 0);
+        f(hour, minute, second);
     });
+}
+
+pub fn set_time(g: &Game, hour: i32) {
+    set_time_hms(g, hour, 0, 0);
 }
 
 pub fn tick(g: &Game) {
