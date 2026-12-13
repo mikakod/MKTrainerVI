@@ -275,16 +275,24 @@ CONTROLS (saved in mods\\mktrainervi\\settings.txt)
     F11   Open / close menu (with a prompt visible, jumps straight to it)
     F6    Prompt Action (starts on F4 on Vodka, Larp, and Darner)
     F5    First Person  (starts on F3 on Vodka, Larp, and Darner)
-    Off   14 optional quick-binds: Noclip, Heal, Repair Car, Teleport to
-          Waypoint, Clear Wanted, Autopilot, God Mode, Never Wanted,
-          Instant Escape, Give Weapons, Summon Personal Vehicle, ESP,
-          Next Song, Previous Song.
+    Off   37 optional quick-binds grouped into 6 submenus (Player & Movement,
+          Camera & World, Vehicles, Teleport, Police & Combat, Radio):
+          God Mode, Heal, Armor, Noclip, Fly (Jetpack), Switch Jason / Lucia,
+          Free Camera, Hide HUD, Ghost Observer, ESP, Slow Motion, Skip
+          Checkpoint, Repair Car, Flip Upright, Boost Forward, Summon Personal
+          Vehicle, Bring Nearest Vehicle, Warp Into Last Spawn, Autopilot,
+          Teleport to Waypoint / Objective, Forward 50m, Nuke Waypoint,
+          Clear / Never Wanted, Instant Escape, Give Weapons, Infinite Ammo,
+          No Reload, Kill Nearby NPCs, Clear Area, Next / Previous Song,
+          Next / Previous Station, Radio On / Off, Capture Current Track.
           Press Enter to capture any key or Ctrl/Shift/Alt combo; Left/Right
           cycles F1-F12; Bksp clears an optional bind.
 
   Controller (on by default; toggle in Settings > Controller):
     Works with Xbox, PlayStation (DualSense/DS4 USB & BT), Switch Pro /
     8BitDo, licensed & generic HID pads via GameInput, XInput & Direct HID.
+    Menu navigation buttons are masked from the game while the pad drives
+    the menu; use Settings > Engage Controller to hand an open menu to pad.
     R1/RB + D-pad Left   Open / close menu
     D-pad Up / Down      Navigate (hold to scroll); L1/LB + Up/Down jumps 10
     D-pad Right / A / X  Open, run, or increment slider
@@ -318,34 +326,39 @@ MENU SECTIONS (11)
                  Fly Speed, Return to Start, Jetpack), Camera & HUD (First
                  Person, First Person in Vehicles, Free Cam, Hide HUD, Ghost)
   - Vehicles     Fix, Flip, Spawn Vehicle + Recents, Bring, Warp, Lock, Delete,
-                 Garage (Summon, Claim, Autopilot, Remove Tracker), Tuning &
-                 Repair, Customization, Controls (Speedometer)
+                 Garage (Summon, Claim, Remove Tracker), Tuning & Repair,
+                 Customization, Controls (Autopilot, Engine, Lights, Doors,
+                 Hazards, Speedometer)
   - Police       Clear / +1 / Max / Never Wanted, Instant Escape, Heat,
                  Wanted Difficulty, Random Cops, Frame Nearest, Police/All
                  Ignore, Suspect Stars & Lock
-  - Teleport     Waypoint, Objective, Named Locations by region, Nuke Waypoint,
-                 Forward 50m, Up 20m, 10 Named Saved Positions
+  - Teleport     Waypoint, Objective, Locations (Find Location + Recents +
+                 browse by region), Nuke Waypoint, Forward 50m, Up 20m,
+                 10 Named Saved Positions
   - Weapons      Give Weapons, Loadouts (presets + save carried), Infinite
-                 Ammo, No Reload, Special Ammo (Incendiary/Explosive), Anywhere
+                 Ammo, No Reload, Incendiary & Explosive Ammo, Weapons Anywhere
   - Money        Give Cash (Fill Wallet), Wallet & Bank, No Wallet Limit,
                  Fill / Empty Bank
   - World        Customizable ESP (modes, range, box/loot styles, themes,
                  labels), Atmosphere (weather, time, date, season, rain, wind,
                  sea, lightning, slow-mo), Population & Chaos, Props &
-                 Buildings, Riot, Killable Story NPCs, Story skips
+                 Buildings (auto-harvested, searchable), Riot, Killable Story
+                 NPCs, Story skips
   - People       Quick Pick, Spawn Person (x1/10/20) + Recents, Enemies, Copy
                  Nearest, 10 Saved People, Bodyguards, Nearby People,
                  NPC Inspector, Scenarios
-  - Character    Switch Jason/Lucia, Play as Nearest, Switch Model (Vicki,
-                 Mandy), Clothes & Clothes Catalog (gender filter), Body
-                 physics & shape, Condition, Relationship & Criminal Profiles
-  - Settings     Controller, Prompts, Alt + Mouse, Streamer Mode, Clean
-                 Recording Mode, Menu Position, Theme (7 palettes), Language
-                 (11 built-in), Hotkeys, Reset Everything, Unload MKTrainerVI
+  - Character    Switch Jason/Lucia, Play as Nearest, Back to Yourself, Switch
+                 Model (Vicki, Mandy), Clothes & Clothes Catalog (gender
+                 filter), Body physics & shape, Condition, Relationship &
+                 Criminal Profiles
   - Radio        Station, Now Playing, Duration, Find Song, Playback (skip,
                  restart, +/-15s, repeat), Stations (step, skip 30s, freeze,
                  nearest car radio), Library (Saved Tracks, Capture), Radio
                  On/Off, Mission Score & Stop Score
+  - Settings     Controller, Engage Controller, Prompts, Alt + Mouse, Streamer
+                 Mode, Clean Recording Mode, Menu Position, Theme (7 palettes),
+                 Language (17 built-in, auto-detected), Hotkeys (40 across 6
+                 submenus), About, Reset Everything, Unload MKTrainerVI
 
 Note: Back up your saves before experimenting. MKTrainerVI verifies the host
 executable before attaching and stays inactive on unsupported builds. Logs
