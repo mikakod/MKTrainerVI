@@ -11,6 +11,7 @@ MKTrainerVI reads controller input across three cooperating input layers and mer
 1. **Microsoft GameInput (`core/src/gameinput.rs`)**
    - Dynamically loads `GameInput.dll` (the launcher's own DLL if present, or `C:\Windows\System32\GameInput.dll`) and calls `GameInputCreate` using the GDK v0 COM layout (`IGameInput::GetCurrentReading` slot 4, `IGameInputReading::GetGamepadState` slot 22).
    - Latches the last good reading for 250 ms to ride out transient service hiccups and applies trigger hysteresis (`60/255` on, `30/255` off).
+   - **Menu-navigation input filter:** While the controller drives the menu (`padmenu::driving()`, activated via `R1`/`RB` + D-pad Left or **Settings > Engage Controller**), a self-contained x86-64 stub on `IGameInputReading::GetGamepadState` masks menu navigation buttons (`D-pad`, `A`, `B`, `Y`) from the game (with a 180 ms release tail on close) so D-pad Up never opens the in-game phone and menu inputs never leak into gameplay. The stub holds no pointers into `mktrainervi_core.dll` and resets immediately on unload or hot-reload.
    - Gracefully disables itself if `GameInput.dll` or `GameInputSvc` is absent (such as on older Windows 10 builds or under Wine/Proton without a launcher GameInput DLL).
 
 2. **Direct HID Reader (`core/src/padmenu.rs`)**
