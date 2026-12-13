@@ -5392,13 +5392,14 @@ mod tests {
             ("menu-garage", Some(14), Row::Action(71)),
             ("menu-police", Some(2), Row::Action(23)),
             ("menu-teleport", Some(3), Row::Action(9)),
-            ("menu-locations", Some(32), Row::Action(175)),
+            ("menu-locations", Some(32), Row::Action(212)),
             ("menu-weapons", Some(4), Row::Section(29)),
             ("menu-loadouts", Some(29), Row::Action(165)),
             ("menu-money", Some(5), Row::Action(13)),
             ("menu-world", Some(6), Row::Section(23)),
             ("menu-atmosphere", Some(26), Row::Action(41)),
             ("menu-esp", Some(23), Row::Action(55)),
+            ("menu-population", Some(21), Row::Action(73)),
             ("menu-people", Some(7), Row::Section(35)),
             ("menu-bodyguards", Some(35), Row::Action(47)),
             ("menu-npc-inspector", Some(30), Row::Action(169)),
@@ -5406,10 +5407,13 @@ mod tests {
             ("menu-clothes", Some(19), Row::Action(176)),
             ("menu-radio", Some(9), Row::Action(125)),
             ("menu-settings", Some(10), Row::Action(187)),
+            ("menu-about", Some(42), Row::Action(213)),
             ("menu-hotkeys", Some(24), Row::Action(92)),
             ("menu-hotkeys-player", Some(36), Row::Action(155)),
             ("menu-protections", Some(11), Row::Action(TOGGLE + 19)),
             ("menu-movement", Some(12), Row::Action(43)),
+            ("menu-camera-hud", Some(13), Row::Action(TOGGLE + 44)),
+            ("menu-tuning", Some(15), Row::Action(33)),
             ("menu-library", Some(28), Row::Action(127)),
         ];
         for &(name, section, ref row) in pages {
@@ -5425,6 +5429,21 @@ mod tests {
             set_search(&mut m, "heal".into());
         }
         shot_to(&dir, "menu-search");
+        end_search(&mut MENU.lock().unwrap());
+
+        // Location search preview (Teleport > Locations > Find Location)
+        {
+            let mut m = MENU.lock().unwrap();
+            go_to(&mut m, Some(32), Row::Action(212));
+            m.at = Some(Kind::Place);
+            m.path.clear();
+            m.in_recent = false;
+            m.sel.push(0);
+            rebuild(&mut m);
+            start_search(&mut m);
+            set_search(&mut m, "vice".into());
+        }
+        shot_to(&dir, "menu-locations-search");
         end_search(&mut MENU.lock().unwrap());
 
         // Catalog search preview (Spawn Vehicle with real shipped models)
