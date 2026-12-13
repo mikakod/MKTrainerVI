@@ -54,7 +54,7 @@ pub const NAMES: [&str; 45] = [
     "First Person in Vehicles",
 ];
 const AMMO: usize = 0;
-const RAGDOLL: usize = 1;
+pub(crate) const RAGDOLL: usize = 1;
 const FALL: usize = 2;
 const FOCUS: usize = 3;
 const PROOFS: usize = 4;
@@ -71,7 +71,7 @@ const SLOWMO: usize = 14;
 const FREEZE: usize = 15;
 const REGEN: usize = 16;
 pub const IGNORED: usize = 17;
-const STAGGER: usize = 18;
+pub(crate) const STAGGER: usize = 18;
 const BULLET: usize = 19;
 const FIRE: usize = 20;
 const FUEL: usize = 21;
@@ -196,7 +196,21 @@ const CLEAR_OVERRIDE_WEATHER: u64 = 0x9001_C33C_7F5C_670E;
 const GET_NEXT_WEATHER_TYPE_HASH_NAME: u64 = 0x09D5_557C_AEFD_E2C9;
 const GET_FORCED_WEATHER: u64 = 0x0A2C_87B3_22A9_F541;
 const SET_RANDOM_WEATHER_TYPE: u64 = 0x1354_C38D_91A5_8041;
-pub const WEATHERS: [(&str, &str); 8] = [("Game", ""), ("Sunny", "am_sunny"), ("Clear", "am_clear"), ("Overcast", "am_overcast"), ("Fog", "am_fog"), ("Rain", "am_heavyrain"), ("Storm", "thunderstorm"), ("Hurricane", "am_hurricane")];
+pub const WEATHERS: [(&str, &str); 13] = [
+    ("Game", ""),
+    ("Sunny", "am_sunny"),
+    ("Clear", "am_clear"),
+    ("Cloudy", "am_clouds"),
+    ("Overcast", "am_overcast"),
+    ("Haze", "am_haze"),
+    ("Fog", "am_fog"),
+    ("Drizzle", "am_drizzle"),
+    ("Rain", "am_rain"),
+    ("Heavy Rain", "am_heavyrain"),
+    ("Storm", "am_thunder_storm"),
+    ("Hurricane", "am_hurricane"),
+    ("Sandstorm", "sandstorm"),
+];
 pub static WEATHER: AtomicU32 = AtomicU32::new(0);
 static GAME_WEATHER: AtomicU32 = AtomicU32::new(0);
 pub const LEVELS: [f32; 4] = [1.0, 0.5, 0.25, 0.0];
@@ -374,14 +388,15 @@ pub fn set_weather(i: usize) -> String {
                 let cur = native(GET_NEXT_WEATHER_TYPE_HASH_NAME, &[]).map_or(0, |r| r[0] as u32);
                 GAME_WEATHER.store(cur, Ordering::Relaxed);
             }
-            // Keep weather updates unfrozen so wind/rain overrides still apply;
+            // Keep weather updates unfrozen so atmosphere overlays still apply;
             // `now=1, persist=1` already stops the cycle, and `flags=2` switches clouds immediately.
             native(SET_WEATHER_TYPE_FROZEN, &[0]);
             native(SET_WEATHER_TYPE, &[u64::from(crate::garage::joaat(ty)), 1, 1, 0, f(0.0), 2, 0]);
         }
-        crate::worldtime::reapply_after_weather_on_script_thread();
+        // Reset any Rain overlay back to Game so the newly chosen weather comes in clean.
+        crate::worldtime::clear_rain_on_script_thread();
         let now = native(GET_NEXT_WEATHER_TYPE_HASH_NAME, &[]).map_or(0, |r| r[0] as u32);
-        if ty.is_empty() || now == crate::garage::joaat(ty) || (ty == "thunderstorm" && now == 0xfa4d_667f) { format!("weather: {name}") } else { format!("weather: {name} did not take ({now:#x})") }
+        if ty.is_empty() || now == crate::garage::joaat(ty) { format!("weather: {name}") } else { format!("weather: {name} did not take ({now:#x})") }
     })
     .unwrap_or_else(|| "script thread not ready".into())
 }
@@ -575,10 +590,8 @@ fn apply(i: usize, c: &Ctx, first: bool, slow: bool) {
         SEE_THROUGH if sticky && !dev_off(DEV_ALPHA) => ent(SET_ENTITY_ALPHA, c.ped, &[SEE_THROUGH_ALPHA, 0]),
         FREECAM => free_cam(c, first),
         STRENGTH if !dev_off(DEV_STRENGTH) => strength(c),
-        JETPACK if !dev_off(DEV_JET) => jetpack(c, sticky),
-        HIDE_HUD if !dev_off(DEV_HUD) => {
-            native(PHOTO_MODE_THIS_FRAME, &[]);
-        }
+        JETPACK if !dev_off(DEV_JET) => crate::jetpack::tick(c.ped, c.veh.is_some(), first, sticky),
+        HIDE_HUD => hide_hud(!dev_off(DEV_HUD)),
         NO_BARS if !dev_off(DEV_BARS) => no_bars(),
         VIGNETTE_BIT => vignette(!dev_off(DEV_VIGNETTE)),
         CAR_FIX if slow => c.veh.into_iter().for_each(|v| ent(SET_VEHICLE_FIXED, v, &[])),
@@ -958,7 +971,8 @@ fn restore(i: usize, c: &Ctx) {
         SPEEDO => SPEED.store(f32::NAN.to_bits(), Ordering::Relaxed),
         SEE_THROUGH => ent(RESET_ENTITY_ALPHA, c.ped, &[]),
         FREECAM => cam_off(),
-        JETPACK => jet_off(c.ped),
+        JETPACK => crate::jetpack::off(c.ped, SHUTTING_DOWN.load(Ordering::Relaxed)),
+        HIDE_HUD => hide_hud_off(),
         NO_BARS => clear_no_bars(),
         STAGGER => {
             ent(CLEAR_RAGDOLL_BLOCKING_FLAGS, c.ped, &[ALL_RAGDOLL_BLOCKS]);
@@ -973,7 +987,7 @@ pub fn tick() {
         return;
     }
     let (on, done) = (ON.load(Ordering::Relaxed), DONE.load(Ordering::Relaxed));
-    if on == 0 && done == 0 && ONCE.load(Ordering::Relaxed) == 0 {
+    if on == 0 && done == 0 && ONCE.load(Ordering::Relaxed) == 0 && !crate::jetpack::needs_tick() {
         return;
     }
     let Some(p) = native(PLAYER_PED_ID, &[]) else { return };
@@ -1019,6 +1033,9 @@ pub fn tick() {
         } else if have {
             restore(i, &c);
         }
+    }
+    if on >> JETPACK & 1 == 0 && crate::jetpack::needs_tick() {
+        crate::jetpack::grace_tick(c.ped);
     }
     DONE.store(on, Ordering::Relaxed);
 }
@@ -1360,6 +1377,9 @@ pub fn shutdown() {
                     restore(i, &c);
                 }
             }
+            if crate::jetpack::needs_tick() {
+                crate::jetpack::force_restore(ped);
+            }
         } else {
             if active >> SLOWMO & 1 == 1 {
                 native(SET_TIME_SCALE, &[f(1.0)]);
@@ -1382,6 +1402,7 @@ pub fn shutdown() {
     if active >> NO_BARS & 1 == 1 {
         clear_no_bars();
     }
+    hide_hud_off();
     vignette_off();
 }
 
@@ -1390,7 +1411,6 @@ const HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY: u64 = 0xEEBC_5379_8491_8413;
 const GET_ENTITY_HEALTH: u64 = 0x158C_3F08_7DC9_7878;
 const SET_ENTITY_VELOCITY: u64 = 0x9169_2E90_E366_4484;
 const APPLY_FORCE_TO_ENTITY_CENTER_OF_MASS: u64 = 0xACCB_24C8_CE25_8313;
-const SET_PED_GRAVITY: u64 = 0x4952_69F5_600B_B849;
 const PUSH: f32 = 18.0;
 const LIFT: f32 = 7.0;
 static STRUCK: std::sync::Mutex<([u64; 2], u32)> = std::sync::Mutex::new(([0; 2], 0));
@@ -1421,39 +1441,85 @@ fn strength(c: &Ctx) {
     ent(APPLY_FORCE_TO_ENTITY_CENTER_OF_MASS, t, &[1, v[0], v[1], 0, 0, 1, 0]);
 }
 
-fn jetpack(c: &Ctx, sticky: bool) {
-    if c.veh.is_some() || is_on(NOCLIP) {
-        return;
-    }
-    if sticky {
-        ent(SET_PED_GRAVITY, c.ped, &[0]);
-        ent(SET_PED_CAN_RAGDOLL, c.ped, &[0]);
-    }
-    let Some(r) = native(GET_GAMEPLAY_CAM_ROT, &[2]).map(|r| vec_of(&r)).filter(|&r| finite3(r)) else { return };
-    let [pitch, _, yaw] = r.map(f32::to_radians);
-    let k = |vk: u16| if crate::pressed(vk) && !crate::menu::is_open() { 1.0 } else { 0.0 };
-    let (fwd, right, up) = (k(0x57) - k(0x53), k(0x44) - k(0x41), k(0x20) - k(0x11));
-    let speed = FLY[FLY_SPEED.load(Ordering::Relaxed) as usize % FLY.len()].1 * if crate::pressed(0x10) { 3.0 } else { 1.0 };
-    let (f3, r3) = ([yaw.sin() * pitch.cos(), yaw.cos() * pitch.cos(), pitch.sin()], [yaw.cos(), -yaw.sin(), 0.0]);
-    let v: [f32; 3] = std::array::from_fn(|i| speed * (f3[i] * fwd + r3[i] * right + if i == 2 { up } else { 0.0 }));
-    if !finite3(v) {
-        return;
-    }
-    if fwd != 0.0 {
-        ent(SET_ENTITY_HEADING, c.ped, &[f(yaw.to_degrees())]);
-    }
-    ent(SET_ENTITY_VELOCITY, c.ped, &crate::scriptthread::v3(v));
+const SCALEFORM_DRAW: u64 = 0x0538_A130;
+const SCALEFORM_DRAW_CODE: [u8; 16] = [
+    0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x20, 0x48,
+    0x89, 0xce, 0x48, 0x8b, 0x0a, 0x48, 0x89, 0xd7,
+];
+const USER_PAUSE_SET: u64 = 0x0222_6A70;
+const USER_PAUSE_CODE: [u8; 8] = [0xc6, 0x05, 0x02, 0xf8, 0x21, 0x05, 0x01, 0xc3];
+const USER_PAUSE_FLAG: u64 = 0x0744_6279;
+const HUD_FLAG_OFF: usize = 0x80;
+static HUD_AT: AtomicU64 = AtomicU64::new(0);
+static HUD_FLAG_PTR: AtomicU64 = AtomicU64::new(0);
+static HUD_FAILED: AtomicBool = AtomicBool::new(false);
+static HUD_LOCK: Mutex<()> = Mutex::new(());
+
+fn hide_hud_stub(base: u64, t: u64, back: u64) -> Vec<u8> {
+    let mut c = Vec::with_capacity(HUD_FLAG_OFF + 1);
+    // 0x00: mov rax, t + HUD_FLAG_OFF; cmp byte ptr [rax], 0; je +0x10 (.orig)
+    c.extend([0x48, 0xb8]);
+    c.extend((t + HUD_FLAG_OFF as u64).to_le_bytes());
+    c.extend([0x80, 0x38, 0x00, 0x74, 0x10]);
+    // 0x0f: mov rax, base + USER_PAUSE_FLAG; cmp byte ptr [rax], 0; jne +0x01 (.orig); ret
+    c.extend([0x48, 0xb8]);
+    c.extend((base + USER_PAUSE_FLAG).to_le_bytes());
+    c.extend([0x80, 0x38, 0x00, 0x75, 0x01, 0xc3]);
+    // 0x1f (.orig): original 7-byte prologue + abs jmp back
+    c.extend(&SCALEFORM_DRAW_CODE[..7]);
+    c.extend([0xff, 0x25, 0, 0, 0, 0]);
+    c.extend(back.to_le_bytes());
+    c.resize(HUD_FLAG_OFF, 0xcc);
+    c.push(1);
+    c
 }
 
-fn jet_off(ped: [u64; 2]) {
-    if !exists(ped) {
-        return;
+fn hide_hud(on: bool) {
+    if !on || SHUTTING_DOWN.load(Ordering::Relaxed) {
+        return hide_hud_off();
     }
-    ent(SET_PED_GRAVITY, ped, &[1]);
-    ent(SET_PED_CAN_RAGDOLL, ped, &[u64::from(!is_on(RAGDOLL))]);
+    let _guard = HUD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if HUD_AT.load(Ordering::SeqCst) == 0 && !HUD_FAILED.load(Ordering::Relaxed) {
+        let b = crate::scriptthread::game_base();
+        if b == 0 {
+            return;
+        }
+        let site = b + SCALEFORM_DRAW;
+        let expect = u64::from_le_bytes(SCALEFORM_DRAW_CODE[..8].try_into().unwrap());
+        let ok = crate::mem::read::<[u8; 16]>(site) == Some(SCALEFORM_DRAW_CODE)
+            && crate::mem::read::<[u8; 8]>(b + USER_PAUSE_SET) == Some(USER_PAUSE_CODE)
+            && crate::vmhook::patch_with(site, expect, |t, back| {
+                HUD_FLAG_PTR.store(t + HUD_FLAG_OFF as u64, Ordering::SeqCst);
+                hide_hud_stub(b, t, back)
+            }, 2);
+        if ok {
+            HUD_AT.store(site, Ordering::SeqCst);
+            crate::log!("toggles: hide HUD on (Scaleform draw hooked)");
+        } else {
+            HUD_FLAG_PTR.store(0, Ordering::SeqCst);
+            HUD_FAILED.store(true, Ordering::Relaxed);
+            crate::log!("toggles: hide HUD unavailable, unexpected code at {site:#x}");
+        }
+    }
+    let flag = HUD_FLAG_PTR.load(Ordering::SeqCst);
+    if flag != 0 {
+        unsafe { (flag as *mut u8).write_volatile(1) };
+    }
 }
 
-const PHOTO_MODE_THIS_FRAME: u64 = 0x21A3_A404_2A77_F3DC;
+pub fn hide_hud_off() {
+    let _guard = HUD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let flag = HUD_FLAG_PTR.swap(0, Ordering::SeqCst);
+    if flag != 0 {
+        unsafe { (flag as *mut u8).write_volatile(0) };
+    }
+    let site = HUD_AT.swap(0, Ordering::SeqCst);
+    if site != 0 {
+        let expect = u64::from_le_bytes(SCALEFORM_DRAW_CODE[..8].try_into().unwrap());
+        unsafe { crate::vmhook::store_code(site, expect) };
+        crate::log!("toggles: hide HUD off (Scaleform draw restored)");
+    }
+}
 const CREATE_CAMERA: u64 = 0x15B9_93B9_A832_0786;
 const DEFAULT_SCRIPTED_CAMERA: u64 = 0x0192_86A9;
 const SET_CAM_ACTIVE: u64 = 0x9EC7_FF37_78D6_A435;
@@ -1575,6 +1641,27 @@ mod tests {
         assert_eq!((VIGNETTES[5].0, f(pink), f(pink + 12)), ("Pink", 1.0, 0.6));
         assert_eq!((VIGNETTES[1].0, f(PRESETS + 16 + 12)), ("Off", 0.0));
         assert!(c.len() <= 0x1000);
+    }
+
+    #[test]
+    fn hide_hud_stub_layout() {
+        use super::{HUD_FLAG_OFF, SCALEFORM_DRAW_CODE, USER_PAUSE_FLAG};
+        let (b, t, back) = (0x7ff0_0000_0000u64, 0x7fef_0000_0000u64, 0x7ff0_0538_a137u64);
+        let c = super::hide_hud_stub(b, t, back);
+        let q = |at: usize| u64::from_le_bytes(c[at..at + 8].try_into().unwrap());
+        assert_eq!(c[0..2], [0x48, 0xb8]);
+        assert_eq!(q(2), t + HUD_FLAG_OFF as u64);
+        assert_eq!(c[10..15], [0x80, 0x38, 0x00, 0x74, 0x10]);
+        assert_eq!(c[15..17], [0x48, 0xb8]);
+        assert_eq!(q(17), b + USER_PAUSE_FLAG);
+        assert_eq!(c[25..31], [0x80, 0x38, 0x00, 0x75, 0x01, 0xc3]);
+        // .orig starts at 31 (0x1f): 15 + 0x10 == 31, 30 + 0x01 == 31
+        assert_eq!(&c[31..38], &SCALEFORM_DRAW_CODE[..7]);
+        assert_eq!(c[38..44], [0xff, 0x25, 0, 0, 0, 0]);
+        assert_eq!(q(44), back);
+        assert!(c[52..HUD_FLAG_OFF].iter().all(|&x| x == 0xcc));
+        assert_eq!(c[HUD_FLAG_OFF], 1);
+        assert_eq!(c.len(), HUD_FLAG_OFF + 1);
     }
 
     #[test]

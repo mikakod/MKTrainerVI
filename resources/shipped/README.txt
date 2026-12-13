@@ -26,6 +26,8 @@ Kerosene has **no** radio song library. Songs are harvested from local
 playtesting runs and folded here with `tools/gen_shipped_catalogs.py`
 (`copy_radio`):
 
+- radio_stations.txt — station key hash → display name (e.g. `a7e557a1 VCRR`),
+  so station labels resolve on cold start without an external `radio_names.txt`.
 - songs.cache.txt — **playable** cold paths: `liveHex stationHex Artist - Song`.
   This is what Find Song can Enter-start without a prior listen. Keep this
   current; it is the song equivalent of the vehicle/ped caches.

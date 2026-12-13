@@ -51,6 +51,7 @@ fn embed_bytes(name: &str) -> Option<Vec<u8>> {
             "clothes.catalog.txt" => return Some(include_bytes!("../../resources/shipped/clothes.catalog.txt").to_vec()),
             "songs.cache.txt" => return Some(include_bytes!("../../resources/shipped/songs.cache.txt").to_vec()),
             "radio_songs.txt" => return Some(include_bytes!("../../resources/shipped/radio_songs.txt").to_vec()),
+            "radio_stations.txt" => return Some(include_bytes!("../../resources/shipped/radio_stations.txt").to_vec()),
             _ => {}
         }
     }

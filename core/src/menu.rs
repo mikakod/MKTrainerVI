@@ -327,7 +327,7 @@ enum Row {
     TrackPage,
 }
 
-const SYNONYMS: [(&str, &[&str]); 54] = [
+const SYNONYMS: [(&str, &[&str]); 51] = [
     ("defaults", &["reset"]),
     ("criminal", &["jason:", "lucia:"]),
     ("profile", &["jason:", "lucia:", "relationship"]),
@@ -371,14 +371,11 @@ const SYNONYMS: [(&str, &[&str]); 54] = [
     ("frame", &["report", "police"]),
     ("dj", &["radio", "skip station 30s"]),
     ("calendar", &["date", "clock"]),
-    ("winter", &["season", "weather"]),
-    ("summer", &["season", "weather"]),
-    ("spring", &["season", "weather"]),
-    ("atmosphere", &["weather", "season", "rain", "wind"]),
+    ("atmosphere", &["weather", "rain", "sea state"]),
     ("playback", &["next song", "restart", "station"]),
     ("library", &["find song", "saved tracks", "capture"]),
     ("smite", &["lightning"]),
-    ("storm", &["weather", "sea state", "wind"]),
+    ("storm", &["weather", "sea state", "rain"]),
     ("wet", &["soak", "rain"]),
     ("diving", &["breath", "soak"]),
     ("face", &["mood", "facial"]),
@@ -506,7 +503,7 @@ const OLD_RADIO: [(&str, &str, &[usize]); 3] = [
 
 // Menu IA: vitality → chase → cash; World hubs Atmosphere; Radio splits Playback / Stations / Library;
 // Settings anchors the bottom; identity (relationship + profiles) lives under Character. OLD_SECTIONS is the prior layout.
-const SECTIONS: [(&str, &str, &[usize]); 43] = [
+const SECTIONS: [(&str, &str, &[usize]); 44] = [
     // 0 Player — vitality, then abilities, then submenus
     ("Player", "God Mode, Heal, Armor, Stamina, Focus, Regen, Run Speed, Strength, No Ragdoll, Protections, Movement, Camera & HUD", &[26, 29, 51, 28, TOGGLE + 3, TOGGLE + 16, 164, TOGGLE + 38, TOGGLE + 1, SUB + 11, SUB + 12, SUB + 13]),
     // 1 Vehicles
@@ -525,8 +522,8 @@ const SECTIONS: [(&str, &str, &[usize]); 43] = [
     ("People", "Quick Pick, Spawn Person & Enemies, Copy Nearest, Saved People, Bodyguards, Nearby People, NPC Inspector, Scenarios", &[64, 45, 46, 44, 63, 99, 88, 89, SUB + 35, 54, SUB + 30, SUB + 31]),
     // 8 Character — appearance + identity (Back to Yourself surfaces here when borrowed)
     ("Character", "Switch Jason / Lucia, Play as Nearest Person, Back to Yourself, Switch Model, Clothes, Body, Condition, Relationship, Criminal Profiles", &[76, 77, 78, SUB + 18, SUB + 19, SUB + 20, SUB + 25, 50, 65, 79]),
-    // 9 Radio — status, Find Song, then transport / station / library hubs, then power and score tools
-    ("Radio", "Station, Now Playing, Duration, Find Song, Playback, Stations, Library, Radio On / Off, Mission Score, Stop Score", &[117, 120, 151, 125, SUB + 27, SUB + 34, SUB + 28, 128, 181, 182]),
+    // 9 Radio — status, Find Song, then transport / station / library hubs, custom radio, then power and score tools
+    ("Radio", "Station, Now Playing, Duration, Find Song, Playback, Stations, Library, Custom Radio, Radio On / Off, Mission Score, Stop Score", &[117, 120, 151, 125, SUB + 27, SUB + 34, SUB + 28, SUB + 43, 128, 181, 182]),
     // 10 Settings — bottom anchor
     ("Settings", "Controller, Engage Controller, Prompts, Alt + Mouse, Streamer Mode, Clean Recording Mode, Menu Position, Theme, Language, Hotkeys, About, Reset Everything, Unload MKTrainerVI", &[114, 211, 115, 183, 116, 163, 42, 187, 98, SUB + 24, SUB + 42, 80, 91]),
     // 11+ submenus
@@ -545,7 +542,7 @@ const SECTIONS: [(&str, &str, &[usize]); 43] = [
     ("ESP", "ESP, ESP Range, ESP Box Style, Loot Style, ESP Colours, Box Proportions, ESP Labels", &[55, 56, 105, 106, 107, 108, 109]),
     ("Hotkeys", "Menu Toggle, Prompt Action, First Person, and 37 quick-binds grouped by Player, Camera & World, Vehicles, Teleport, Police & Combat, and Radio", &[92, 93, 112, SUB + 36, SUB + 37, SUB + 38, SUB + 39, SUB + 40, SUB + 41]),
     ("Condition", "Sweat, Soak, Facial Mood, Infinite Breath, Clean Up", &[145, 146, 147, 148, 149]),
-    ("Atmosphere", "Weather, Time of Day, Date, Time Flow, Season, Rain, Wind, Sea State, Lightning, Freeze Time, Slow Motion", &[41, 31, 138, 139, 140, 141, 142, 143, 144, TOGGLE + 15, TOGGLE + 14]),
+    ("Atmosphere", "Weather, Time of Day, Date, Time Flow, Rain, Sea State, Lightning, Freeze Time, Slow Motion", &[41, 31, 138, 139, 141, 143, 144, TOGGLE + 15, TOGGLE + 14]),
     ("Playback", "Next Song, Previous Song, Restart Track, Back 15s, Forward 15s, Repeat", &[124, 150, 121, 122, 123, 131]),
     ("Library", "Saved Tracks, Capture Current Track", &[127, 126]),
     ("Loadouts", "Built-in presets and your saved loadouts (clear places, then give — nothing dropped)", &[165, 166, 167]),
@@ -564,6 +561,8 @@ const SECTIONS: [(&str, &str, &[usize]); 43] = [
     ("Radio", "Hotkeys for Next Song, Previous Song, Next Station, Previous Station, Radio On / Off, and Capture Current Track", &[153, 154, 197, 198, 199, 200]),
     // 42: About
     ("About", "Version, Author, License, Launcher, Build, Credits, GitHub, Support on Ko-fi", &[213, 214, 215, 216, 217, 218, 219, 220]),
+    // 43: Custom Radio (Local Folder + Spotify)
+    ("Custom Radio", "Source, Volume, Shuffle, Subfolders, Spatial Audio, Track Notifications, Rescan Folder", &[221, 222, 223, 224, 225, 226, 227]),
 ];
 
 fn parent(k: usize) -> Option<usize> {
@@ -596,7 +595,7 @@ fn var_group(v: &(String, u32, bool)) -> &'static str {
     }
 }
 
-  const ROOT: [&str; 221] = [
+  const ROOT: [&str; 228] = [
     "Props", "Buildings", "Spawn Vehicle", "Bring Nearest Vehicle", "Delete Last Vehicle", "Forward 50m", "Up 20m", "Saved Positions", "(retired: Go to saved position)", "Teleport to Waypoint", "Warp Into Last Spawn", "Delete Spawned Vehicles", "Dirt Colour", "Give Cash (Fill Wallet)", "Paint (Next Colour)", "Paint Finish (Next)", "Respawn as Next Variant", "Respawn with Next Upgrade", "Unique Look (Next)", "Randomize Looks", "Copy Owned Car to Free Garage", "Remove Owned Car", "Claim Vehicle", "Clear Wanted Level & Heat", "Wanted Level +1", "Never Wanted",
     "God Mode", "Infinite Ammo", "Infinite Stamina", "Heal", "Fix Vehicle", "Time of Day",
     "Remove Tracker", "Max Out Upgrades", "Call Vehicle from Garage", "Fill the Bank",
@@ -629,7 +628,7 @@ fn var_group(v: &(String, u32, bool)) -> &'static str {
     "Next Song", "Find Song", "Capture Current Track", "Saved Tracks", "Radio On / Off", "Freeze Station",
     "Skip Station 30s", "Repeat", /* 131: was Music Only; now session-only loop */ "Nearest Car Radio",
     "Instant Escape", "Frame Nearest Ped", "Wanted Difficulty", "Random Cops", "Heat",
-    "Date", "Time Flow", "Season", "Rain", "Wind", "Sea State", "Lightning",
+    "Date", "Time Flow", "(retired)", "Rain", "(retired)", "Sea State", "Lightning",
     "Sweat", "Soak", "Facial Mood", "Infinite Breath", "Clean Up",
     "Previous Song",
     "Duration",
@@ -668,6 +667,8 @@ fn var_group(v: &(String, u32, bool)) -> &'static str {
     "Find Location",
     // 213..=220: Settings > About
     "Version", "Author", "License", "Launcher", "Build", "Credits", "GitHub", "Support on Ko-fi",
+    // 221..=227: Radio > Custom Radio
+    "Source", "Volume", "Shuffle", "Subfolders", "Spatial Audio", "Track Notifications", "Rescan Folder",
 ];
 
 const GITHUB_URL: &str = "https://github.com/mikakod/MKTrainerVI";
@@ -1528,9 +1529,7 @@ fn row_label(m: &Menu, r: &Row) -> String {
             137 => format!("{}: {}", tr(ROOT[137]), crate::law::heat_label()),
             138 => format!("{}: {}", tr(ROOT[138]), crate::worldtime::date_line()),
             139 => format!("{}: {}", tr(ROOT[139]), tr(crate::worldtime::FLOWS[crate::worldtime::FLOW.load(Ordering::Relaxed) % crate::worldtime::FLOWS.len()].0)),
-            140 => format!("{}: {}", tr(ROOT[140]), tr(crate::worldtime::SEASONS[crate::worldtime::SEASON.load(Ordering::Relaxed) % crate::worldtime::SEASONS.len()].0)),
             141 => format!("{}: {}", tr(ROOT[141]), tr(crate::worldtime::RAINS[crate::worldtime::rain_index()].0)),
-            142 => format!("{}: {}", tr(ROOT[142]), tr(crate::worldtime::WINDS[crate::worldtime::WIND.load(Ordering::Relaxed) % crate::worldtime::WINDS.len()].0)),
             143 => format!("{}: {}", tr(ROOT[143]), tr(crate::worldtime::SEAS[crate::worldtime::SEA.load(Ordering::Relaxed) % crate::worldtime::SEAS.len()].0)),
             145 => format!("{}: {}", tr(ROOT[145]), tr(crate::condition::SWEATS[crate::condition::SWEAT.load(Ordering::Relaxed) % crate::condition::SWEATS.len()].0)),
             146 => format!("{}: {}", tr(ROOT[146]), tr(crate::condition::SOAKS[crate::condition::SOAK.load(Ordering::Relaxed) % crate::condition::SOAKS.len()].0)),
@@ -1547,6 +1546,13 @@ fn row_label(m: &Menu, r: &Row) -> String {
             218 => format!("{}: WorldSmith, Kerosene, openrage, gtadb.org", tr(ROOT[218])),
             219 => format!("{}: github.com/mikakod/MKTrainerVI", tr(ROOT[219])),
             220 => format!("{}: ko-fi.com/mikakod", tr(ROOT[220])),
+            221 => crate::custom_radio::mode_line(),
+            222 => crate::custom_radio::volume_line(),
+            223 => crate::custom_radio::shuffle_line(),
+            224 => crate::custom_radio::subfolders_line(),
+            225 => crate::custom_radio::spatial_line(),
+            226 => crate::custom_radio::toasts_line(),
+            227 => tr(ROOT[227]).to_string(),
             32 if TRACKED.load(Ordering::Relaxed) => format!("{}  \u{25cf}  {}", tr(ROOT[32]), tr("advanced tracker in this car")),
             _ => ROOT.get(*i).map_or_else(String::new, |&s| tr(s).to_string()),
         },
@@ -1880,12 +1886,17 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
         218 => "WorldSmith, Kerosene, openrage, gtadb.org (CC BY 4.0)".into(),
         219 => open_url(GITHUB_URL, "GitHub"),
         220 => open_url(KOFI_URL, "Ko-fi"),
+        221 => crate::custom_radio::step_mode(true),
+        222 => crate::custom_radio::step_volume(true),
+        223 => crate::custom_radio::toggle_shuffle(),
+        224 => crate::custom_radio::toggle_subfolders(),
+        225 => crate::custom_radio::toggle_spatial(),
+        226 => crate::custom_radio::toggle_toasts(),
+        227 => crate::custom_radio::rescan_folder(),
         137 => crate::law::report(),
         138 => crate::worldtime::step_date(true),
         139 => crate::worldtime::step_flow(true),
-        140 => crate::worldtime::step_season(true),
         141 => crate::worldtime::step_rain(true),
-        142 => crate::worldtime::step_wind(true),
         143 => crate::worldtime::step_sea(true),
         144 => crate::worldtime::lightning(g),
         145 => crate::condition::step_sweat(true),
@@ -2236,9 +2247,7 @@ fn slider(i: usize) -> Option<(Option<usize>, usize)> {
         135 => at(crate::law::DIFFICULTY.load(Ordering::Relaxed), crate::law::DIFFS.len()),
         138 => Some((None, 0)),
         139 => at(crate::worldtime::FLOW.load(Ordering::Relaxed), crate::worldtime::FLOWS.len()),
-        140 => at(crate::worldtime::SEASON.load(Ordering::Relaxed), crate::worldtime::SEASONS.len()),
         141 => at(crate::worldtime::rain_index(), crate::worldtime::RAINS.len()),
-        142 => at(crate::worldtime::WIND.load(Ordering::Relaxed), crate::worldtime::WINDS.len()),
         143 => at(crate::worldtime::SEA.load(Ordering::Relaxed), crate::worldtime::SEAS.len()),
         145 => at(crate::condition::SWEAT.load(Ordering::Relaxed), crate::condition::SWEATS.len()),
         146 => at(crate::condition::SOAK.load(Ordering::Relaxed), crate::condition::SOAKS.len()),
@@ -2311,9 +2320,7 @@ fn slide_back(g: &Game, i: usize) -> String {
         135 => crate::law::step_difficulty(false),
         138 => crate::worldtime::step_date(false),
         139 => crate::worldtime::step_flow(false),
-        140 => crate::worldtime::step_season(false),
         141 => crate::worldtime::step_rain(false),
-        142 => crate::worldtime::step_wind(false),
         143 => crate::worldtime::step_sea(false),
         145 => crate::condition::step_sweat(false),
         146 => crate::condition::step_soak(false),
@@ -2341,20 +2348,23 @@ fn teleport_xy(g: &Game, ped: u64, x: f32, y: f32, what: &str) -> String {
     }
     let _guard = Unfreeze(g, e);
     crate::scriptthread::entity_cmd(g.base, e, 0x294E_68AB_8261_0485, &[1]);
+    // The first ground reading at a far spot usually comes from the coarse heightmap
+    // (collision not streamed yet) and can be tens of metres high. Stay frozen until
+    // real collision answers twice in a row with the same height.
     let mut settled = None;
-    for step in 0..15 {
+    let mut last: Option<f32> = None;
+    for _ in 0..60 {
         if !crate::nap(std::time::Duration::from_millis(100)) {
             return "cancelled".into();
         }
-        if step >= 2
-            && let Some(z2) = crate::spawn::ground_z(g, x, y, z + 50.0)
-        {
+        let Some(z2) = crate::spawn::ground_z_exact(g, x, y, 1000.0) else { continue };
+        if last.is_some_and(|l| (l - z2).abs() < 0.25) {
             settled = Some(z2);
-            if (z2 - z).abs() > 0.5 || step >= 4 {
-                break;
-            }
+            break;
         }
+        last = Some(z2);
     }
+    let settled = settled.or(last);
     if let Some(z2) = settled {
         crate::spawn::teleport(g, e, [x, y, z2 + 1.2]);
     }
@@ -3468,7 +3478,7 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
 
 const FLY_KEYS: [(usize, &str); 3] = [
     (TOGGLE + 35, "Free camera: WASD move, Space/Ctrl up/down, Shift faster, mouse look"),
-    (TOGGLE + 39, "Fly: WASD along the camera, Space up, Ctrl down, Shift faster"),
+    (TOGGLE + 39, "Jetpack: Space/RT climb, Ctrl/LT descend, WASD/L-Stick steer, Shift/RB boost"),
     (TOGGLE + 23, "Noclip: WASD move, Space/Ctrl up/down, Shift faster"),
 ];
 
@@ -3500,7 +3510,7 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
         Row::Action(i) => match *i {
             t if t == TOGGLE + 43 => "Left / Right: the game's own, off, or a black, red, pink, cyan or orange edge (saved)",
             t if t == TOGGLE + crate::toggles::AUTO_FPP => "First person when you get in a vehicle, back to normal when you get out (saved)",
-            t @ TOGGLE.. => ["The clip never runs dry", "Never fall over", "Falls do not hurt", "Focus meter always full", "Explosions do not hurt you", "People walking around: Left / Right", "Moving cars: Left / Right; parked cars stay", "Nitrous never runs out", "Retired", "The police leave you alone", "Bullets explode", "The car you drive takes no damage", "Repairs the car you drive every second", "Keeps the car you drive spotless", "Everything moves in slow motion", "The clock stops", "Health comes back quickly", "Nobody reacts to you", "Hits, bumps and blasts do not knock you over", "Bullets do not hurt you", "Fire does not hurt you", "The tank of the car you drive stays full", "Clear sky, held", "Fly through anything: WASD, Space up, Ctrl down, Shift faster", "Weapons out where the game holsters them", "Retired: Character > Relationship Status", "Keeps the suspect stars you have now", "Holds skip while a cutscene plays", "Presses Skip on the mission failed screen (offered from the third fail)", "First-person camera, on foot and in cars", "Cash on hand has no $20,000 cap", "Your speed in km/h and mph while you drive (menu closed)", "Sprint up to half again as fast", "You turn half see-through", "Drivers around you drive fast and hard", "Fly the camera: mouse turns, WASD, Space up, Ctrl down, Shift faster", "No HUD on screen", "Bullets set people on fire (the game's own cheat)", "Your punches and kicks send people flying", "Real flight: WASD along the camera, Space up, Ctrl down, Shift faster; no key hovers", "People within 40 m arm up and fight each other; off calms them", "Story characters around you can be killed (missions may break); off protects them again", "Removes cinematic black letterbox bars"].get(t - TOGGLE).copied().unwrap_or(""),
+            t @ TOGGLE.. => ["The clip never runs dry", "Never fall over", "Falls do not hurt", "Focus meter always full", "Explosions do not hurt you", "People walking around: Left / Right", "Moving cars: Left / Right; parked cars stay", "Nitrous never runs out", "Retired", "The police leave you alone", "Bullets explode", "The car you drive takes no damage", "Repairs the car you drive every second", "Keeps the car you drive spotless", "Everything moves in slow motion", "The clock stops", "Health comes back quickly", "Nobody reacts to you", "Hits, bumps and blasts do not knock you over", "Bullets do not hurt you", "Fire does not hurt you", "The tank of the car you drive stays full", "Clear sky, held", "Fly through anything: WASD, Space up, Ctrl down, Shift faster", "Weapons out where the game holsters them", "Retired: Character > Relationship Status", "Keeps the suspect stars you have now", "Holds skip while a cutscene plays", "Presses Skip on the mission failed screen (offered from the third fail)", "First-person camera, on foot and in cars", "Cash on hand has no $20,000 cap", "Your speed in km/h and mph while you drive (menu closed)", "Sprint up to half again as fast", "You turn half see-through", "Drivers around you drive fast and hard", "Fly the camera: mouse turns, WASD, Space up, Ctrl down, Shift faster", "No HUD on screen", "Bullets set people on fire (the game's own cheat)", "Your punches and kicks send people flying", "Physics jetpack: Space/RT take off & climb, Ctrl/LT descend, WASD/L-Stick steer, Shift/RB boost; release to hover", "People within 40 m arm up and fight each other; off calms them", "Story characters around you can be killed (missions may break); off protects them again", "Removes cinematic black letterbox bars"].get(t - TOGGLE).copied().unwrap_or(""),
             0 => "Browse and spawn props",
             1 => "Browse and spawn buildings",
             2 => "Pick any vehicle by name",
@@ -3697,9 +3707,7 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             137 => "Score, pursuers and whether the law has eyes on you; Enter reads it again",
             138 => "One calendar day at a time: Left / Right. Shop stock and world events follow the date",
             139 => "How fast a game minute passes: Left / Right (saved). Slow Motion is the world's speed; this is the clock's",
-            140 => "The weather cycle's season: Left / Right (saved). Winter is there",
             141 => "Left / Right: rain on top of any weather via the game's rain modules. Game hands it back",
-            142 => "Wind strength: Left / Right",
             143 => "The sea, on the Beaufort scale: Left / Right. Calm for diving, hurricane for boats",
             144 => "A flash and a strike on whatever you aim at, or 25 m ahead when nothing is",
             145 => "Sweat on the character you play: Left / Right",
@@ -3715,6 +3723,13 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             218 => "Built with WorldSmith, Kerosene, openrage, and gtadb.org (CC BY 4.0)",
             219 => "Enter: open github.com/mikakod/MKTrainerVI in your default browser",
             220 => "Enter: open ko-fi.com/mikakod in your default browser to support development",
+            221 => "Custom Radio source on WKTT: Off, Local Folder (music/ beside DLL), or Spotify Desktop",
+            222 => "Custom Radio master volume (0% to 100%)",
+            223 => "Shuffle local music folder playlist",
+            224 => "Include subfolders when scanning the local music folder",
+            225 => "3D exterior muffling and attenuation when outside your vehicle",
+            226 => "Log track changes when Custom Radio is active",
+            227 => "Rescan the local music folder for audio files (MP3, FLAC, WAV, M4A, AAC, WMA)",
             _ => "",
         },
         Row::Search => "Enter, or Tab on any page: type to find any row",
@@ -5691,8 +5706,6 @@ mod tests {
         crate::toggles::WEATHER.store(2, Ordering::Relaxed); // Clear
         TIME.store(3, Ordering::Relaxed); // evening
         crate::worldtime::set_preview_date(14, 7, 2026);
-        crate::worldtime::SEASON.store(2, Ordering::Relaxed); // Summer
-        crate::worldtime::WIND.store(2, Ordering::Relaxed);
         crate::worldtime::SEA.store(2, Ordering::Relaxed);
         crate::esp::MODE.store(3, Ordering::Relaxed); // People & vehicles
         crate::esp::RANGE.store(2, Ordering::Relaxed); // 200 m
@@ -5968,7 +5981,8 @@ mod tests {
         assert!([181, 182].iter().all(|i| all.contains(i)));
         assert!(all.contains(&150));
         assert!((133..=137).all(|i| all.contains(&i)));
-        assert!((138..=144).all(|i| all.contains(&i)));
+        assert!([138, 139, 141, 143, 144].iter().all(|i| all.contains(i)));
+        assert!(!all.contains(&140) && !all.contains(&142));
         assert!((145..=149).all(|i| all.contains(&i)));
         assert!((153..=160).all(|i| all.contains(&i)));
         assert!((188..=210).all(|i| all.contains(&i)));
@@ -6141,9 +6155,7 @@ mod tests {
                 .chain(esp::LABEL_MODES.iter().copied())
                 .chain(crate::law::DIFFS.iter().map(|d| d.0))
                 .chain(crate::worldtime::FLOWS.iter().map(|f| f.0))
-                .chain(crate::worldtime::SEASONS.iter().map(|s| s.0))
                 .chain(crate::worldtime::RAINS.iter().map(|r| r.0))
-                .chain(crate::worldtime::WINDS.iter().map(|w| w.0))
                 .chain(crate::worldtime::SEAS.iter().map(|s| s.0))
                 .chain(crate::worldtime::MONTHS.iter().copied())
                 .chain(crate::condition::SWEATS.iter().map(|s| s.0))

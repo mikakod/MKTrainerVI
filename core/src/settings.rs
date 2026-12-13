@@ -9,7 +9,7 @@ static LAST: Mutex<String> = Mutex::new(String::new());
 fn current() -> String {
     let b = |f: &AtomicBool| u8::from(f.load(Ordering::Relaxed));
     format!(
-        "toggles={:x}\npeople={}\ntraffic={}\nweather={}\nesp_mode={}\nesp_range={}\nesp_box={}\nesp_loot={}\nesp_theme={}\nesp_shape={}\nesp_labels={}\ncrime_lock={}\ngod={}\nammo={}\nstamina={}\nnever_wanted={}\nmenu_corner={}\nmenu_theme={}\nfly_speed={}\nguards={}\nbody_physics={}\nbody_physics2={}\nkey_open={:x}\nkey_act={:x}\nvignette={}\nlang={}\nlang_chosen=1\nwelcome_seen={}\nkey_fp={:x}\nkey_noclip={:x}\nkey_heal={:x}\nkey_repair={:x}\nkey_waypoint={:x}\nkey_wanted={:x}\nkey_autopilot={:x}\nkey_god={:x}\nkey_never_wanted={:x}\nkey_escape={:x}\nkey_weapons={:x}\nkey_summon={:x}\nkey_esp={:x}\nkey_next_song={:x}\nkey_prev_song={:x}\nkey_boost={:x}\nkey_freecam={:x}\nkey_hide_hud={:x}\nkey_slowmo={:x}\nkey_objective={:x}\nkey_forward_50={:x}\nkey_flip={:x}\nkey_bring_veh={:x}\nkey_warp_last={:x}\nkey_next_station={:x}\nkey_prev_station={:x}\nkey_radio_power={:x}\nkey_capture_track={:x}\nkey_armor={:x}\nkey_inf_ammo={:x}\nkey_no_reload={:x}\nkey_kill_near={:x}\nkey_clear_area={:x}\nkey_nuke_wp={:x}\nkey_jetpack={:x}\nkey_ghost_obs={:x}\nkey_switch_lead={:x}\nkey_skip_cp={:x}\npad_on={}\nprompts={}\nalt_mouse={}\nstreamer={}\nlaw_diff={}\nlaw_cops={}\nworld_flow={}\nworld_season={}\nworld_rain={}\nworld_wind={}\nworld_sea={}\ncondition_sweat={}\ncondition_soak={}\ncondition_mood={}\ncondition_breath={}\nrun_speed={}\nclean_rec={}\n",
+        "toggles={:x}\npeople={}\ntraffic={}\nweather={}\nesp_mode={}\nesp_range={}\nesp_box={}\nesp_loot={}\nesp_theme={}\nesp_shape={}\nesp_labels={}\ncrime_lock={}\ngod={}\nammo={}\nstamina={}\nnever_wanted={}\nmenu_corner={}\nmenu_theme={}\nfly_speed={}\nguards={}\nbody_physics={}\nbody_physics2={}\nkey_open={:x}\nkey_act={:x}\nvignette={}\nlang={}\nlang_chosen=1\nwelcome_seen={}\nkey_fp={:x}\nkey_noclip={:x}\nkey_heal={:x}\nkey_repair={:x}\nkey_waypoint={:x}\nkey_wanted={:x}\nkey_autopilot={:x}\nkey_god={:x}\nkey_never_wanted={:x}\nkey_escape={:x}\nkey_weapons={:x}\nkey_summon={:x}\nkey_esp={:x}\nkey_next_song={:x}\nkey_prev_song={:x}\nkey_boost={:x}\nkey_freecam={:x}\nkey_hide_hud={:x}\nkey_slowmo={:x}\nkey_objective={:x}\nkey_forward_50={:x}\nkey_flip={:x}\nkey_bring_veh={:x}\nkey_warp_last={:x}\nkey_next_station={:x}\nkey_prev_station={:x}\nkey_radio_power={:x}\nkey_capture_track={:x}\nkey_armor={:x}\nkey_inf_ammo={:x}\nkey_no_reload={:x}\nkey_kill_near={:x}\nkey_clear_area={:x}\nkey_nuke_wp={:x}\nkey_jetpack={:x}\nkey_ghost_obs={:x}\nkey_switch_lead={:x}\nkey_skip_cp={:x}\npad_on={}\nprompts={}\nalt_mouse={}\nstreamer={}\nlaw_diff={}\nlaw_cops={}\nworld_flow={}\nworld_rain={}\nworld_sea={}\ncondition_sweat={}\ncondition_soak={}\ncondition_mood={}\ncondition_breath={}\nrun_speed={}\nclean_rec={}\n",
         crate::toggles::saved_bits(),
         crate::toggles::LEVEL[0].load(Ordering::Relaxed),
         crate::toggles::LEVEL[1].load(Ordering::Relaxed),
@@ -82,9 +82,7 @@ fn current() -> String {
         crate::law::DIFFICULTY.load(Ordering::Relaxed),
         u8::from(crate::law::COPS.load(Ordering::Relaxed)),
         crate::worldtime::FLOW.load(Ordering::Relaxed),
-        crate::worldtime::SEASON.load(Ordering::Relaxed),
         crate::worldtime::rain_index(),
-        crate::worldtime::WIND.load(Ordering::Relaxed),
         crate::worldtime::SEA.load(Ordering::Relaxed),
         crate::condition::SWEAT.load(Ordering::Relaxed),
         crate::condition::SOAK.load(Ordering::Relaxed),
@@ -96,6 +94,7 @@ fn current() -> String {
         + &crate::positions::to_settings()
         + &crate::people::saved_to_settings()
         + &crate::radio::saved_to_settings()
+        + &crate::custom_radio::to_settings()
 }
 
 fn reputation() -> String {
@@ -133,6 +132,21 @@ pub fn save() {
             *last = now;
         }
     }
+}
+
+pub fn save_throttled() {
+    if !LOADED.load(Ordering::Relaxed) {
+        return;
+    }
+    static LAST_CHECK: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    {
+        let mut last = LAST_CHECK.lock().unwrap_or_else(|p| p.into_inner());
+        if last.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(1)) {
+            return;
+        }
+        *last = Some(std::time::Instant::now());
+    }
+    save();
 }
 
 pub fn load(g: &Game) {
@@ -202,9 +216,7 @@ pub fn load(g: &Game) {
     }
     crate::worldtime::restore(
         get("world_flow").and_then(|v| v.parse::<usize>().ok()),
-        get("world_season").and_then(|v| v.parse::<usize>().ok()),
-        get("world_rain").and_then(|v| v.parse::<usize>().ok()).or(old_no_rain.then_some(1)),
-        get("world_wind").and_then(|v| v.parse::<usize>().ok()),
+        get("world_rain").and_then(|v| v.parse::<usize>().ok()).or(old_no_rain.then_some(crate::worldtime::RAIN_NONE)),
         get("world_sea").and_then(|v| v.parse::<usize>().ok()),
     );
     crate::condition::restore(
@@ -221,6 +233,7 @@ pub fn load(g: &Game) {
     crate::positions::from_settings(&|k| get(k).map(str::to_string));
     crate::people::saved_from_settings(&|k| get(k).map(str::to_string));
     crate::radio::saved_from_settings(&|k| get(k).map(str::to_string));
+    crate::custom_radio::from_settings(&|k| get(k).map(str::to_string));
     let parse_bind = |k: &str, optional: bool| -> Option<u32> {
         let v = u32::from_str_radix(get(k)?, 16).ok()?;
         if v == 0 {
@@ -432,9 +445,7 @@ pub fn reset_all(g: &Game) -> String {
     crate::menu::reset_time(g);
     crate::worldtime::shutdown();
     crate::condition::shutdown();
-    crate::worldtime::SEASON.store(0, Ordering::Relaxed);
     crate::worldtime::RAIN.store(0, Ordering::Relaxed);
-    crate::worldtime::WIND.store(0, Ordering::Relaxed);
     crate::condition::BREATH.store(false, Ordering::Relaxed);
     crate::condition::SWEAT.store(0, Ordering::Relaxed);
     crate::condition::SOAK.store(0, Ordering::Relaxed);

@@ -1,0 +1,29 @@
+# Radio station display names (station key hash -> display name).
+# Shipped so station labels resolve on cold start without radio_names.txt.
+0d1d1def Leonida Jazz Radio
+1e46dd6f Radio La Ola
+2d31ab60 Radio On-U
+35725241 Bodega the DJ
+384436e8 DJ Stevie J
+52d5c2c4 Symphony FM
+5869fb39 The Chamber 106.6
+6c585bec Emotion 98.3
+840b24d4 Bonus Tracks
+89290e4e Flash FM
+8aa15692 WKTT
+914c61b6 The Vault Radio
+a7e557a1 VCRR
+a9a65866 Cocoteo FM
+acbc6409 Worldwide FM
+bd3ee99f Gloriana Blues Radio
+bd4f1e73 Honey FM
+c93a6878 V-Rock
+cbc02b72 Dirty South Classics
+cbecb4f9 Stockyard FM
+cef0eb91 Weazel News
+e3d4f136 CircoLoco Records Radio
+ef31c3e4 Kaleidoscope FM
+f2082835 Back Country Radio
+f3992334 AfroBank FM
+f7aa5da0 Vice City FM
+fd094486 Mud Club

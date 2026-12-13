@@ -55,6 +55,12 @@ const _STRING_TO_TEXT_LABEL: u64 = 0x05F3_3D59_1702_14EA;
 /// Looks up RadioStationSettings (type 0x36) by the station key hash.
 const _CHANGE_ENTITY_RADIO_STATION: u64 = 0xBB47_85FF_35F1_69D8;
 const GET_VEHICLE_PED_IS_USING: u64 = 0xE5D1_5782_9F6B_52FE;
+const GET_GAMEPLAY_CAM_COORD: u64 = 0xF467_A691_A6AC_DFDF;
+const GET_GAMEPLAY_CAM_ROT: u64 = 0xA7D6_A859_FDAD_2D4A;
+const IS_VEHICLE_ENGINE_ON: u64 = 0xD336_13CF_E552_CF8A;
+const IS_COLLISION_MARKED_OUTSIDE: u64 = 0xAE81_DA4D_0D6E_C694;
+const GET_VEHICLE_DOOR_ANGLE_RATIO: u64 = 0x098A_5D55_219F_EBD4;
+const GET_VEHICLE_CLASS: u64 = 0xB9A1_D69F_41F0_839E;
 
 // PAD fallback if the entity setter refuses (control names unverified on VI)
 const SET_CONTROL_VALUE_NEXT_FRAME: u64 = 0x045C_4FA1_175D_A798;
@@ -778,7 +784,15 @@ fn parse_names(text: &str) -> HashMap<u32, String> {
 
 fn names_map() -> &'static HashMap<u32, String> {
     static NAMES: std::sync::OnceLock<HashMap<u32, String>> = std::sync::OnceLock::new();
-    NAMES.get_or_init(|| parse_names(&crate::props::data_text("radio_names.txt").unwrap_or_default()))
+    NAMES.get_or_init(|| {
+        let mut map = parse_names(&crate::props::data_text("radio_stations.txt").unwrap_or_default());
+        let aud_entries: Vec<(u32, String)> = map.iter().map(|(&h, n)| (aud_hash(h), n.clone())).collect();
+        for (ah, n) in aud_entries {
+            map.entry(ah).or_insert(n);
+        }
+        map.extend(parse_names(&crate::props::data_text("radio_names.txt").unwrap_or_default()));
+        map
+    })
 }
 
 fn names() -> HashMap<u32, String> {
@@ -804,7 +818,8 @@ fn names_has(t: u32) -> bool {
 }
 
 fn label_for(hash: u32) -> String {
-    if let Some(n) = names().get(&hash) {
+    let map = names_map();
+    if let Some(n) = map.get(&hash).or_else(|| map.get(&aud_hash(hash))) {
         return n.clone();
     }
     if let Some((_, l)) = STATIONS.lock().unwrap_or_else(|p| p.into_inner()).iter().find(|(h, _)| *h == hash) {
@@ -1113,6 +1128,9 @@ pub fn station_line() -> String {
 /// Row label: artist and song for what is playing (titles from live cache / files).
 /// Untitled airtime (hash-only / no sane Artist - Song) is ads/talk — show Intermission.
 pub fn now_line() -> String {
+    if crate::custom_radio::is_tuned() {
+        return crate::custom_radio::now_playing().unwrap_or_else(|| tr("Custom Radio").into());
+    }
     match SNAP.lock().unwrap_or_else(|p| p.into_inner()).track {
         Some((t, _, d)) if d > 0.1 => {
             let name = track_name(t);
@@ -1129,6 +1147,9 @@ pub fn now_line() -> String {
 
 /// Row label: playhead and length of the current track.
 pub fn duration_line() -> String {
+    if crate::custom_radio::is_tuned() {
+        return crate::custom_radio::duration_line();
+    }
     match SNAP.lock().unwrap_or_else(|p| p.into_inner()).track {
         Some((_, t, d)) if d > 0.1 => format!("{} / {}", mmss(t), mmss(d)),
         Some(_) => tr("between songs").into(),
@@ -1169,6 +1190,10 @@ pub fn repeat_line() -> &'static str {
 pub fn toggle_repeat() -> String {
     let on = !REPEAT.load(Ordering::Relaxed);
     REPEAT.store(on, Ordering::Relaxed);
+    crate::custom_radio::set_repeat(on);
+    if crate::custom_radio::is_tuned() {
+        return if on { tr("repeat on").into() } else { tr("repeat off").into() };
+    }
     if on {
         let target = {
             let s = SNAP.lock().unwrap_or_else(|p| p.into_inner());
@@ -1309,6 +1334,9 @@ fn seek(target: f32) -> Result<String, String> {
 
 /// Restart the current track from the top.
 pub fn restart() -> String {
+    if crate::custom_radio::is_tuned() {
+        return crate::custom_radio::restart();
+    }
     match seek(0.0) {
         Ok(_) => tr("track from the top").into(),
         Err(e) => e,
@@ -1317,6 +1345,9 @@ pub fn restart() -> String {
 
 /// Jump forward or back inside the current track.
 pub fn nudge(delta: f32) -> String {
+    if crate::custom_radio::is_tuned() {
+        return crate::custom_radio::nudge(delta);
+    }
     let now = with_station(|h| {
         use crate::scriptthread::native;
         Some(f32::from_bits(native(_GET_CURRENT_TRACK_TIME, &[u64::from(h)]).map_or(0, |r| r[0] as u32)))
@@ -1419,6 +1450,9 @@ fn settle_track_start(h: u32, before: Option<u32>) {
 /// Next song on this station: skip past the **end** of the current track, then
 /// seek the new one to 0. Retries a few times to step over DJ/ads when named.
 pub fn skip_song() -> String {
+    if crate::custom_radio::is_tuned() {
+        return crate::custom_radio::next_track();
+    }
     if play_busy() {
         return tr("still starting the previous song").into();
     }
@@ -1466,6 +1500,9 @@ pub fn skip_song() -> String {
 /// (confirmed on 1.0.2.1 — `-time` / `-120` leave the same sound-name at 0:00).
 /// Play the prior heard track on this station via the same pending path as Saved.
 pub fn skip_song_back() -> String {
+    if crate::custom_radio::is_tuned() {
+        return crate::custom_radio::prev_track();
+    }
     if play_busy() {
         return tr("still starting the previous song").into();
     }
@@ -1977,15 +2014,12 @@ fn log_queue_head(station_obj: u64) {
     );
 }
 
-/// Arm pending, then skip past the *end* of the current track so `0x245E880`
-/// runs and consumes `+0x630`. Live: a short in-track jump (~1.25 s) never
-/// clears pending — only crossing the real track boundary does. One rem+ε
-/// skip per attempt; extra full skips mid-wait dump the schedule. Must be on
-/// the script thread (natives, no nested `call`).
-fn request_pending_and_advance(station: u32, station_obj: u64, track: u32, settings: u64) {
+/// Skip past the *end* of the current track so `0x245E880` runs and consumes
+/// `+0x630` (or advances past a filler when our track is already queued). Must
+/// be on the script thread (natives, no nested `call`).
+fn advance_past_current(station: u32, station_obj: u64, tag: &str) {
     use crate::scriptthread::native;
     log_queue_head(station_obj);
-    request_pending(station_obj, track, settings);
     let rem = f32::from_bits(
         native(_GET_CURRENT_TRACK_TIME_REMAINING, &[u64::from(station)])
             .map(|r| r[0] as u32)
@@ -2004,8 +2038,18 @@ fn request_pending_and_advance(station: u32, station_obj: u64, track: u32, setti
         .filter(|r| r[0] != 0)
         .map(|r| r[0] as u32);
     crate::log!(
-        "radio: boundary skip rem={rem:.2}s jump={jump:.2}s ok={ok} pending630={pending:08x} now={now:08x?}"
+        "radio: boundary skip ({tag}) rem={rem:.2}s jump={jump:.2}s ok={ok} pending630={pending:08x} now={now:08x?}"
     );
+}
+
+/// Arm pending, then skip past the *end* of the current track so `0x245E880`
+/// runs and consumes `+0x630`. Live: a short in-track jump (~1.25 s) never
+/// clears pending — only crossing the real track boundary does. One rem+ε
+/// skip per attempt; extra full skips mid-wait dump the schedule. Must be on
+/// the script thread (natives, no nested `call`).
+fn request_pending_and_advance(station: u32, station_obj: u64, track: u32, settings: u64) {
+    request_pending(station_obj, track, settings);
+    advance_past_current(station, station_obj, "arm");
 }
 
 fn playing_any(station: u32, hashes: &[u32]) -> bool {
@@ -2026,7 +2070,15 @@ enum PendingPoll {
 
 /// Fast poll: 50 ms steps. Drain as soon as a wrong `now` is stable for ~150 ms
 /// with our request still alive — do not sit for seconds before the next rem+ε.
-fn poll_pending(station: u32, hashes: &[u32], station_obj: u64, max_ms: u64) -> PendingPoll {
+/// Clears `+0x630` as soon as a *newly* queued entry for our track appears so
+/// subsequent boundaries (e.g. draining a filler) do not enqueue a second copy.
+fn poll_pending(
+    station: u32,
+    hashes: &[u32],
+    station_obj: u64,
+    initial_entries: &[u64],
+    max_ms: u64,
+) -> PendingPoll {
     let steps = (max_ms / 50).max(1) as usize;
     let mut wrong_streak = 0u8;
     for i in 0..steps {
@@ -2037,8 +2089,13 @@ fn poll_pending(station: u32, hashes: &[u32], station_obj: u64, max_ms: u64) -> 
             crate::log!("radio: poll stopping: play out of time");
             return PendingPoll::TimedOut;
         }
-        let pending = crate::mem::read::<u32>(station_obj + STATION_PENDING_HASH).unwrap_or(0);
-        let queued = hashes.iter().any(|&h| queue_has_track(station_obj, h));
+        let mut pending = crate::mem::read::<u32>(station_obj + STATION_PENDING_HASH).unwrap_or(0);
+        let newly_queued = has_new_queue_entry(station_obj, hashes, initial_entries);
+        if newly_queued && pending != 0 && matches_any(pending, hashes) {
+            clear_pending(station_obj);
+            crate::log!("radio: cleared pending {pending:08x} once newly queued");
+            pending = crate::mem::read::<u32>(station_obj + STATION_PENDING_HASH).unwrap_or(0);
+        }
         let pending_ours = pending != 0 && matches_any(pending, hashes);
         let now = now_playing(station);
         let wrong = now.is_some_and(|n| !matches_any(n, hashes));
@@ -2046,12 +2103,12 @@ fn poll_pending(station: u32, hashes: &[u32], station_obj: u64, max_ms: u64) -> 
             crate::log!(
                 "radio: poll queue_count={} queued={} now={now:08x?} pending630={pending:08x} wrong_streak={wrong_streak}",
                 queue_count(station_obj),
-                queued
+                newly_queued
             );
         }
-        if wrong && (queued || pending_ours || pending == 0) {
-            // pending==0 + wrong + queued: selector consumed pending into queue
-            // behind the filler — still drain.
+        if wrong && (newly_queued || pending_ours || pending == 0) {
+            // pending==0 + wrong + newly_queued: selector consumed pending into queue
+            // behind the filler — drain without re-arming.
             wrong_streak = wrong_streak.saturating_add(1);
             if wrong_streak >= 3 {
                 return PendingPoll::DrainFiller;
@@ -2067,9 +2124,9 @@ fn poll_pending(station: u32, hashes: &[u32], station_obj: u64, max_ms: u64) -> 
         PendingPoll::Landed
     } else {
         let pending = crate::mem::read::<u32>(station_obj + STATION_PENDING_HASH).unwrap_or(0);
-        let queued = hashes.iter().any(|&h| queue_has_track(station_obj, h));
+        let newly_queued = has_new_queue_entry(station_obj, hashes, initial_entries);
         let pending_ours = pending != 0 && matches_any(pending, hashes);
-        if queued || pending_ours {
+        if newly_queued || pending_ours {
             PendingPoll::DrainFiller
         } else {
             PendingPoll::TimedOut
@@ -2180,8 +2237,21 @@ fn force_track(station: u32, track: u32, hashes: &[u32]) -> Option<u32> {
             crate::log!("radio: force via type-12 hash {h:08x}");
             Some((obj, None))
         } else if let Some((arm, settings)) = resolve_type0f_on_thread(&hashes_for_call) {
+            let mut check_hashes = hashes_for_call.clone();
+            if !check_hashes.iter().any(|&h| same_track(h, arm)) {
+                check_hashes.push(arm);
+            }
+            let initial_entries = matching_queue_entries(obj, &check_hashes);
             request_pending_and_advance(station, obj, arm, settings);
-            Some((obj, Some((arm, settings))))
+            let now_playing_ours = native(GET_CURRENT_TRACK_SOUND_NAME, &[u64::from(station)])
+                .filter(|r| r[0] != 0)
+                .map(|r| r[0] as u32)
+                .is_some_and(|n| matches_any(n, &check_hashes));
+            if has_new_queue_entry(obj, &check_hashes, &initial_entries) || now_playing_ours {
+                clear_pending(obj);
+                crate::log!("radio: cleared pending {arm:08x} immediately after arm+skip");
+            }
+            Some((obj, Some((arm, settings, initial_entries))))
         } else {
             crate::log!("radio: no type-0f/0x12 in pool; not mutating the station");
             Some((obj, None))
@@ -2195,7 +2265,8 @@ fn force_track(station: u32, track: u32, hashes: &[u32]) -> Option<u32> {
     );
 
     let mut match_hashes = hashes.to_vec();
-    if let Some((arm, _)) = pending_arm {
+    if let Some((arm, _, _)) = pending_arm.as_ref() {
+        let arm = *arm;
         if !match_hashes.iter().any(|&h| same_track(h, arm)) {
             match_hashes.push(arm);
         }
@@ -2220,7 +2291,7 @@ fn force_track(station: u32, track: u32, hashes: &[u32]) -> Option<u32> {
         return landed_hash();
     }
 
-    let (Some(o), Some((arm, settings))) = (obj, pending_arm) else {
+    let (Some(o), Some((arm, settings, initial_entries))) = (obj, pending_arm) else {
         return None;
     };
     // Same logic as before, faster polls: drain fillers as soon as a wrong
@@ -2230,7 +2301,7 @@ fn force_track(station: u32, track: u32, hashes: &[u32]) -> Option<u32> {
             crate::log!("radio: drain {drain} stopping: play out of time");
             break;
         }
-        match poll_pending(station, &match_hashes, o, 900) {
+        match poll_pending(station, &match_hashes, o, &initial_entries, 900) {
             PendingPoll::Landed => {
                 // A superseded job must not seek-0 again — that restarts the
                 // track the takeover already started ("same song twice").
@@ -2247,17 +2318,28 @@ fn force_track(station: u32, track: u32, hashes: &[u32]) -> Option<u32> {
                     return None;
                 }
                 let pending = crate::mem::read::<u32>(o + STATION_PENDING_HASH).unwrap_or(0);
-                let queued = match_hashes.iter().any(|&h| queue_has_track(o, h));
+                let newly_queued = has_new_queue_entry(o, &match_hashes, &initial_entries);
                 let pending_ours = pending != 0 && matches_any(pending, match_hashes.as_slice());
                 crate::log!(
-                    "radio: drain {drain} queued={queued} pending630={pending:08x} pending_ours={pending_ours} now={:08x?}",
+                    "radio: drain {drain} queued={newly_queued} pending630={pending:08x} pending_ours={pending_ours} now={:08x?}",
                     now_playing(station)
                 );
-                if !queued && !pending_ours && pending != 0 {
+                if !newly_queued && !pending_ours && pending != 0 {
                     break;
                 }
+                let drain_hashes = match_hashes.clone();
+                let drain_initial = initial_entries.clone();
                 let _ = crate::scriptthread::call(move || {
-                    request_pending_and_advance(station, o, arm, settings);
+                    if newly_queued {
+                        clear_pending(o);
+                        advance_past_current(station, o, "drain");
+                    } else {
+                        request_pending_and_advance(station, o, arm, settings);
+                        if has_new_queue_entry(o, &drain_hashes, &drain_initial) {
+                            clear_pending(o);
+                            crate::log!("radio: cleared pending {arm:08x} after drain arm");
+                        }
+                    }
                 });
             }
             PendingPoll::TimedOut => {
@@ -2430,27 +2512,47 @@ fn station_info(station: u32) -> Option<(u64, Vec<u32>)> {
     Some((obj, lists))
 }
 
-/// Whether the station's live queue already holds an entry for this track.
-/// True means `_FORCE_RADIO_STATION_TRACK` found the metadata and queued it;
-/// the remaining problem is activation, not lookup.
-fn queue_has_track(station_obj: u64, track: u32) -> bool {
+/// Pure check: whether `current` contains at least one queue entry pointer
+/// not present in the pre-arm `initial` snapshot.
+fn has_new_entry(current: &[u64], initial: &[u64]) -> bool {
+    current.iter().any(|e| !initial.contains(e))
+}
+
+/// Every non-zero entry pointer in the station's live queue whose track meta
+/// name matches one of `hashes`.
+fn matching_queue_entries(station_obj: u64, hashes: &[u32]) -> Vec<u64> {
     use crate::mem::read;
-    let Some(arr) = read::<u64>(station_obj + 0x18) else { return false };
-    let Some(count) = read::<u32>(station_obj + 0x14) else { return false };
+    let Some(arr) = read::<u64>(station_obj + 0x18) else { return Vec::new() };
+    let Some(count) = read::<u32>(station_obj + 0x14) else { return Vec::new() };
     if arr == 0 || count > 4096 {
-        return false;
+        return Vec::new();
     }
+    let mut entries = Vec::new();
     for i in 0..u64::from(count) {
         let Some(entry) = read::<u64>(arr + i * 8) else { continue };
         if entry == 0 {
             continue;
         }
         let Some(meta) = read::<u64>(entry + 0x2f8) else { continue };
-        if meta != 0 && read::<u32>(meta + 8).is_some_and(|h| same_track(h, track)) {
-            return true;
+        if meta != 0 && read::<u32>(meta + 8).is_some_and(|h| matches_any(h, hashes)) {
+            entries.push(entry);
         }
     }
-    false
+    entries
+}
+
+/// Whether the station queue now holds at least one entry for `hashes` that was
+/// not present in `initial_entries` (distinguishes a freshly scheduled copy from
+/// an old played-out entry still sitting in the rolling window).
+fn has_new_queue_entry(station_obj: u64, hashes: &[u32], initial_entries: &[u64]) -> bool {
+    has_new_entry(&matching_queue_entries(station_obj, hashes), initial_entries)
+}
+
+/// Whether the station's live queue already holds an entry for this track.
+/// True means `_FORCE_RADIO_STATION_TRACK` found the metadata and queued it;
+/// the remaining problem is activation, not lookup.
+fn queue_has_track(station_obj: u64, track: u32) -> bool {
+    !matching_queue_entries(station_obj, &[track]).is_empty()
 }
 
 // ---- Station schedule scan -------------------------------------------------
@@ -3260,9 +3362,312 @@ pub fn toggle_freeze() -> String {
     }
 }
 
+fn is_outside_at(pos: [f32; 3]) -> Option<bool> {
+    let args = crate::scriptthread::v3(pos);
+    crate::scriptthread::native(IS_COLLISION_MARKED_OUTSIDE, &args).map(|r| r[0] & 0xff != 0)
+}
+
+/// Inspects a vehicle's `audRadioEmitter` (ONLY call on known vehicle script handles).
+/// Returns `Some((is_wktt, is_active))`.
+fn vehicle_emitter_state(veh_handle: [u64; 2]) -> Option<(bool, bool)> {
+    let base = crate::scriptthread::game_base();
+    if base == 0 {
+        return None;
+    }
+    let mut handle = veh_handle;
+    let resolve: unsafe extern "system" fn(*mut [u64; 2]) -> u64 =
+        unsafe { std::mem::transmute(base + 0x0035_0170) };
+    let physical = unsafe { resolve(&mut handle) };
+    if physical == 0
+        || !crate::mem::ptr_ok(physical)
+        || crate::mem::read::<u8>(physical + 0x30) != Some(2)
+    {
+        return None;
+    }
+    let audio_fn: unsafe extern "system" fn(u64) -> u64 =
+        unsafe { std::mem::transmute(base + 0x0183_B4C0) };
+    let emitter = unsafe { audio_fn(physical) };
+    if emitter == 0 || !crate::mem::ptr_ok(emitter) {
+        return None;
+    }
+    let st = crate::mem::read::<u64>(emitter + 0x1c0).unwrap_or(0);
+    let on = crate::mem::read::<u8>(emitter + 0x3d7).unwrap_or(0) == 1;
+    let state = crate::mem::read::<u32>(emitter + 0x38c).unwrap_or(0);
+    let is_custom = crate::custom_radio::station_hook::station_is_custom(st);
+    let is_active = on || (1..=4).contains(&state);
+    Some((is_custom, is_active))
+}
+
+fn query_player_station() -> Option<u32> {
+    use crate::scriptthread::native;
+    let idx = native(GET_PLAYER_RADIO_STATION_INDEX, &[]).map(|r| r[0] as u32 as i32);
+    if !idx.is_none_or(|i| (0..0xff).contains(&i)) {
+        return None;
+    }
+    idx.and_then(|i| native(GET_RADIO_STATION_NAME, &[i as u64]))
+        .map(|r| r[0] as u32)
+        .filter(|&h| h != 0)
+        .or_else(|| {
+            native(_GET_PLAYER_RADIO_STATION_HASH, &[])
+                .map(|r| r[0] as u32)
+                .filter(|&h| h != 0)
+        })
+}
+
+fn vehicle_is_open_air(v: [u64; 2]) -> bool {
+    use crate::scriptthread::native;
+    if let Some(cls) = native(GET_VEHICLE_CLASS, &[v[0], v[1]]).map(|r| r[0] as u32) {
+        // 8 = Motorcycles, 13 = Cycles, 14 = Boats
+        if matches!(cls, 8 | 13 | 14) {
+            return true;
+        }
+    }
+    (0..6).any(|d| {
+        native(GET_VEHICLE_DOOR_ANGLE_RATIO, &[v[0], v[1], d])
+            .is_some_and(|r| f32::from_bits(r[0] as u32) > 0.12)
+    })
+}
+
+fn nearby_wktt_vehicles(base: u64, listener_pos: [f32; 3], radius: f32) -> Vec<(u64, [f32; 3])> {
+    use crate::custom_radio::station_hook::{emitter_is_active_wktt, vehicle_ptr_emitter};
+    use crate::mem::{ptr_ok, read};
+    let ptr = |x: u64| read::<u64>(x).filter(|&v| ptr_ok(v)).unwrap_or(0);
+    let pool = ptr(base + crate::build::BUILDS[0].offsets.entity_pools + 2 * 8);
+    if pool == 0 {
+        return Vec::new();
+    }
+    let storage = ptr(pool);
+    let elem = u64::from(read::<u32>(pool + 8).unwrap_or(0));
+    let n = read::<u32>(pool + 0x0c).unwrap_or(0);
+    let flags = ptr(pool + 0x28);
+    let occ = read::<u32>(pool + 0x30).unwrap_or(0);
+    if storage == 0 || flags == 0 || occ == 0 || !(1..=0x4_0000).contains(&elem) {
+        return Vec::new();
+    }
+    let r2 = radius * radius;
+    let mut out = Vec::new();
+    for i in 0..u64::from(n.min(65536)) {
+        if read::<u32>(flags + i * 4).unwrap_or(0) & occ != occ {
+            continue;
+        }
+        let v = storage + i * elem;
+        let Some(pos) = crate::game::world_position(v) else {
+            continue;
+        };
+        if !pos.iter().all(|x| x.is_finite()) {
+            continue;
+        }
+        let dx = pos[0] - listener_pos[0];
+        let dy = pos[1] - listener_pos[1];
+        let dz = pos[2] - listener_pos[2];
+        if dx * dx + dy * dy + dz * dz > r2 {
+            continue;
+        }
+        if let Some(em) = vehicle_ptr_emitter(v) {
+            if emitter_is_active_wktt(em) {
+                out.push((v, pos));
+            }
+        }
+    }
+    out
+}
+
 /// Runs on the game script thread: keeps a held song pinned.
 pub fn tick() {
-    use crate::scriptthread::native;
+    use crate::custom_radio::spatial::{
+        EmitterProfile, MODE_INTERIOR, SpatialParams, combine_spatial, compute_emitter_spatial,
+    };
+    use crate::custom_radio::station_hook::{CUSTOM_STATION_KEY, active_wktt_world_emitters};
+    use crate::scriptthread::{GET_ENTITY_COORDS, PLAYER_PED_ID, native, to_v3};
+    static LAST_CR: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    static RECENT_VEHS: Mutex<Vec<[u64; 2]>> = Mutex::new(Vec::new());
+
+    crate::custom_radio::headbang::check_exit_fast();
+
+    if crate::custom_radio::mode() != crate::custom_radio::SourceMode::Off {
+        let mut last_cr = LAST_CR.lock().unwrap_or_else(|p| p.into_inner());
+        if last_cr.is_none_or(|t| t.elapsed() >= Duration::from_millis(25)) {
+            *last_cr = Some(std::time::Instant::now());
+            let ped = native(PLAYER_PED_ID, &[]).filter(|r| r[0] != 0);
+            let veh = ped
+                .and_then(|p| native(GET_VEHICLE_PED_IS_USING, &[p[0], p[1], 0]))
+                .filter(|r| r[0] != 0);
+            let player_wktt = POWER.load(Ordering::Relaxed)
+                && query_player_station() == Some(CUSTOM_STATION_KEY);
+
+            let (want_play, in_veh, direct_stereo, spatial_params) = if let Some(v) = veh {
+                let vh = [v[0], v[1]];
+                let engine_on = native(IS_VEHICLE_ENGINE_ON, &vh)
+                    .is_some_and(|r| r[0] & 0xff != 0);
+                let (audible, via_car) = if !player_wktt {
+                    let mut recent = RECENT_VEHS.lock().unwrap_or_else(|p| p.into_inner());
+                    recent.retain(|r| r[0] != vh[0]);
+                    (false, false)
+                } else if engine_on {
+                    let mut recent = RECENT_VEHS.lock().unwrap_or_else(|p| p.into_inner());
+                    recent.retain(|r| r[0] != vh[0]);
+                    recent.insert(0, vh);
+                    recent.truncate(4);
+                    (true, true)
+                } else {
+                    match vehicle_emitter_state(vh) {
+                        Some((true, true)) => {
+                            let mut recent = RECENT_VEHS.lock().unwrap_or_else(|p| p.into_inner());
+                            recent.retain(|r| r[0] != vh[0]);
+                            recent.insert(0, vh);
+                            recent.truncate(4);
+                            (true, true)
+                        }
+                        Some((true, false)) => {
+                            let is_cycle = native(GET_VEHICLE_CLASS, &vh)
+                                .is_some_and(|r| r[0] as u32 == 13);
+                            (is_cycle, false)
+                        }
+                        Some((false, _)) | None => (true, false),
+                    }
+                };
+                let sp = if audible {
+                    SpatialParams::DIRECT
+                } else {
+                    SpatialParams::SILENT
+                };
+                (audible, via_car, true, sp)
+            } else if player_wktt {
+                // Priority 1: Clef earbuds / headphones on foot
+                (true, false, true, SpatialParams::DIRECT)
+            } else {
+                // Priority 2: World 3D emitters (stereos/boomboxes + nearby/recent WKTT vehicles)
+                let listener = crate::esp::camera_listener().or_else(|| {
+                    let cam_pos = native(GET_GAMEPLAY_CAM_COORD, &[])
+                        .map(|r| to_v3(&r))
+                        .or_else(|| {
+                            ped.and_then(|p| native(GET_ENTITY_COORDS, &[p[0], p[1], 0]).map(|r| to_v3(&r)))
+                        })
+                        .filter(|p| p.iter().all(|x| x.is_finite()))?;
+                    let yaw = native(GET_GAMEPLAY_CAM_ROT, &[2])
+                        .map(|r| to_v3(&r)[2].to_radians())
+                        .unwrap_or(0.0);
+                    let fwd = [yaw.sin(), yaw.cos(), 0.0];
+                    let right = [yaw.cos(), -yaw.sin(), 0.0];
+                    Some((cam_pos, fwd, right))
+                });
+
+                if let Some((lp, fwd, right)) = listener {
+                    let base = crate::scriptthread::game_base();
+                    let listener_outside = is_outside_at(lp);
+                    let mut contribs = Vec::new();
+
+                    for e in active_wktt_world_emitters() {
+                        if e.is_frontend {
+                            contribs.push(SpatialParams::DIRECT);
+                        } else {
+                            let occluded = listener_outside
+                                .zip(is_outside_at(e.pos))
+                                .is_some_and(|(a, b)| a != b);
+                            contribs.push(compute_emitter_spatial(
+                                lp,
+                                fwd,
+                                right,
+                                e.pos,
+                                e.max_distance,
+                                EmitterProfile::OpenAir,
+                                occluded,
+                            ));
+                        }
+                    }
+
+                    let mut seen_veh_ptrs: Vec<u64> = Vec::new();
+                    if base != 0 {
+                        for (vptr, veh_pos) in nearby_wktt_vehicles(base, lp, 40.0) {
+                            seen_veh_ptrs.push(vptr);
+                            let vh = crate::scriptthread::handle_of(base, vptr);
+                            let profile = if vh[0] != 0 && vehicle_is_open_air(vh) {
+                                EmitterProfile::VehicleOpen
+                            } else {
+                                EmitterProfile::VehicleClosed
+                            };
+                            let occluded = listener_outside
+                                .zip(is_outside_at(veh_pos))
+                                .is_some_and(|(a, b)| a != b);
+                            contribs.push(compute_emitter_spatial(
+                                lp,
+                                fwd,
+                                right,
+                                veh_pos,
+                                34.0,
+                                profile,
+                                occluded,
+                            ));
+                        }
+                    }
+
+                    {
+                        let mut recent = RECENT_VEHS.lock().unwrap_or_else(|p| p.into_inner());
+                        recent.retain(|&lv| {
+                            let Some(veh_pos) = native(GET_ENTITY_COORDS, &[lv[0], lv[1], 0])
+                                .map(|r| to_v3(&r))
+                                .filter(|p| p.iter().all(|x| x.is_finite()))
+                            else {
+                                return false;
+                            };
+                            if base != 0 {
+                                let mut h = lv;
+                                let resolve: unsafe extern "system" fn(*mut [u64; 2]) -> u64 =
+                                    unsafe { std::mem::transmute(base + 0x0035_0170) };
+                                let vptr = unsafe { resolve(&mut h) };
+                                if vptr != 0 && seen_veh_ptrs.contains(&vptr) {
+                                    return true;
+                                }
+                            }
+                            let veh_st = vehicle_emitter_state(lv);
+                            if let Some((false, _)) = veh_st {
+                                return false;
+                            }
+                            let active = native(IS_VEHICLE_ENGINE_ON, &[lv[0], lv[1]])
+                                .is_some_and(|r| r[0] & 0xff != 0)
+                                || veh_st == Some((true, true));
+                            if active && POWER.load(Ordering::Relaxed) {
+                                let profile = if vehicle_is_open_air(lv) {
+                                    EmitterProfile::VehicleOpen
+                                } else {
+                                    EmitterProfile::VehicleClosed
+                                };
+                                let occluded = listener_outside
+                                    .zip(is_outside_at(veh_pos))
+                                    .is_some_and(|(a, b)| a != b);
+                                contribs.push(compute_emitter_spatial(
+                                    lp,
+                                    fwd,
+                                    right,
+                                    veh_pos,
+                                    34.0,
+                                    profile,
+                                    occluded,
+                                ));
+                            }
+                            true
+                        });
+                    }
+
+                    let combined = combine_spatial(&contribs);
+                    let direct = (combined.mode & MODE_INTERIOR) != 0;
+                    let on = direct || !combined.gain.is_quiet();
+                    (on, false, direct, combined)
+                } else {
+                    (false, false, false, SpatialParams::SILENT)
+                }
+            };
+
+            crate::custom_radio::tick(
+                want_play,
+                in_veh,
+                direct_stereo,
+                spatial_params,
+                ped.map(|r| [r[0], r[1]]),
+                veh.map(|r| [r[0], r[1]]),
+            );
+        }
+    }
     static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
     let Some((h, pin)) = *HOLD.lock().unwrap_or_else(|p| p.into_inner()) else { return };
     let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
@@ -3275,6 +3680,7 @@ pub fn tick() {
 
 /// Unfreezes a held song and brings the radio back before the hook goes away.
 pub fn shutdown() {
+    crate::custom_radio::shutdown();
     let handles = std::mem::take(&mut *PLAY_THREADS.lock().unwrap_or_else(|p| p.into_inner()));
     for t in handles {
         let _ = t.join();
@@ -3935,5 +4341,25 @@ mod tests {
         assert_eq!(pool_block_per_object(&bytes), Some(0x0000_0026_387c_093b));
         assert!(pool_block_per_object(&bytes[..0x10]).is_none());
         assert!(pool_block_per_object(&[0u8; 0x18]).is_none());
+    }
+
+    #[test]
+    fn has_new_entry_detects_only_newly_queued_entries() {
+        // Fresh request with no pre-existing copy in the rolling queue.
+        assert!(!has_new_entry(&[], &[]));
+        assert!(has_new_entry(&[0x1000], &[]));
+        // Unchanged played-out entry still in the rolling window must not look newly queued.
+        assert!(!has_new_entry(&[0x1000], &[0x1000]));
+        // Played-out entry + newly appended copy at a new pointer -> newly queued.
+        assert!(has_new_entry(&[0x1000, 0x2000], &[0x1000]));
+    }
+
+    #[cfg(feature = "shipped")]
+    #[test]
+    fn shipped_station_names_resolve_full_and_29bit_hashes() {
+        assert_eq!(label_for(0xa7e5_57a1), "VCRR");
+        assert_eq!(label_for(0x07e5_57a1), "VCRR");
+        assert_eq!(label_for(0x8929_0e4e), "Flash FM");
+        assert_eq!(label_for(0xc93a_6878), "V-Rock");
     }
 }

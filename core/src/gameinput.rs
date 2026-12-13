@@ -66,6 +66,12 @@ static TRIG: AtomicU32 = AtomicU32::new(0);
 static LAST: AtomicU64 = AtomicU64::new(0);
 const LATCH_MS: u64 = 250;
 
+static AX_LX: AtomicU32 = AtomicU32::new(0);
+static AX_LY: AtomicU32 = AtomicU32::new(0);
+static AX_LT: AtomicU32 = AtomicU32::new(0);
+static AX_RT: AtomicU32 = AtomicU32::new(0);
+static AX_AT: AtomicU64 = AtomicU64::new(0);
+
 /// GameInputGamepadState.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -667,25 +673,17 @@ pub(crate) fn unblock_game_pad() {
     }
 }
 
-/// The current pad state as PAD_* bits, from every gamepad together. Cheap
-/// enough to poll each tick: it is the same call a game loop makes.
-pub(crate) fn gamepad_mask() -> u32 {
-    let Some(gi) = create() else { return 0 };
-    let now = unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() };
-    let latched = || {
-        let p = LAST.load(Ordering::Relaxed);
-        if now.saturating_sub(p >> 32) < LATCH_MS { (p & 0xffff_ffff) as u32 } else { 0 }
-    };
-    let Some(get_reading) = (unsafe {
+fn poll_state() -> Option<(u64, GamepadState)> {
+    let gi = create()?;
+    let now = unsafe { GetTickCount64() };
+    let get_reading = unsafe {
         slot::<unsafe extern "system" fn(*mut c_void, u32, *mut c_void, *mut *mut c_void) -> i32>(gi.0, 4)
-    }) else {
-        return latched();
-    };
+    }?;
     let mut reading: *mut c_void = std::ptr::null_mut();
     if unsafe { get_reading(gi.0, KIND_GAMEPAD, std::ptr::null_mut(), &mut reading) } != 0
         || reading.is_null()
     {
-        return latched();
+        return None;
     }
     let raw_get_gamepad = unsafe { raw_slot(reading, SLOT_GAMEPAD_STATE) };
     let release = unsafe { slot::<unsafe extern "system" fn(*mut c_void) -> u32>(reading, 2) };
@@ -693,14 +691,14 @@ pub(crate) fn gamepad_mask() -> u32 {
         if let Some(release) = release {
             unsafe { release(reading) };
         }
-        return latched();
+        return None;
     };
     let orig = orig_of(raw_get_gamepad);
     if !executable(orig) {
         if let Some(release) = release {
             unsafe { release(reading) };
         }
-        return latched();
+        return None;
     }
     let get_gamepad: unsafe extern "system" fn(*mut c_void, *mut GamepadState) -> u8 =
         unsafe { std::mem::transmute(orig) };
@@ -711,12 +709,56 @@ pub(crate) fn gamepad_mask() -> u32 {
         unsafe { release(reading) };
     }
     if !ok {
-        return latched();
+        return None;
     }
+    let clean = |v: f32| if v.is_finite() { v } else { 0.0 };
+    AX_LX.store(clean(st.left_thumb_x).to_bits(), Ordering::Relaxed);
+    AX_LY.store(clean(st.left_thumb_y).to_bits(), Ordering::Relaxed);
+    AX_LT.store(clean(st.left_trigger).to_bits(), Ordering::Relaxed);
+    AX_RT.store(clean(st.right_trigger).to_bits(), Ordering::Relaxed);
+    AX_AT.store(now, Ordering::Relaxed);
+    Some((now, st))
+}
+
+/// The current pad state as PAD_* bits, from every gamepad together. Cheap
+/// enough to poll each tick: it is the same call a game loop makes.
+pub(crate) fn gamepad_mask() -> u32 {
+    if create().is_none() {
+        return 0;
+    }
+    let now = unsafe { GetTickCount64() };
+    let latched = || {
+        let p = LAST.load(Ordering::Relaxed);
+        if now.saturating_sub(p >> 32) < LATCH_MS { (p & 0xffff_ffff) as u32 } else { 0 }
+    };
+    let Some((now, st)) = poll_state() else {
+        return latched();
+    };
     let (mask, trig) = mask_of(&st, TRIG.load(Ordering::Relaxed));
     TRIG.store(trig, Ordering::Relaxed);
     LAST.store((now << 32) | u64::from(mask), Ordering::Relaxed);
     mask
+}
+
+/// Returns `(left_thumb_x, left_thumb_y, left_trigger, right_trigger)`.
+pub(crate) fn gamepad_axes() -> (f32, f32, f32, f32) {
+    if !crate::game_focused() || create().is_none() {
+        return (0.0, 0.0, 0.0, 0.0);
+    }
+    let now = unsafe { GetTickCount64() };
+    let last_at = AX_AT.load(Ordering::Relaxed);
+    if last_at == 0 || now.saturating_sub(last_at) > 25 {
+        let _ = poll_state();
+    }
+    let at = AX_AT.load(Ordering::Relaxed);
+    if at == 0 || now.saturating_sub(at) > LATCH_MS {
+        return (0.0, 0.0, 0.0, 0.0);
+    }
+    let load = |a: &AtomicU32| {
+        let v = f32::from_bits(a.load(Ordering::Relaxed));
+        if v.is_finite() { v } else { 0.0 }
+    };
+    (load(&AX_LX), load(&AX_LY), load(&AX_LT), load(&AX_RT))
 }
 
 fn mask_of(st: &GamepadState, prev_trig: u32) -> (u32, u32) {

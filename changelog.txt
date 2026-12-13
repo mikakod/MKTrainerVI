@@ -1,5 +1,11 @@
 MKTrainerVI
 
+0.0.26
+- Custom Radio (Experimental): replace WKTT with your own Local Folder (music/ beside the DLL — MP3, FLAC, WAV, M4A, AAC, WMA) or Spotify Desktop, with Shuffle, Subfolders, Master Volume, Rescan, 3D positional exterior audio, in-car headbanging, and support for vehicles (including Nearest Car Radio and nearby vehicles) plus Clef earbuds/headphones. Note: this is an experimental feature; world stereos and boomboxes are not yet supported.
+- Physics-Driven Fly / Jetpack: rebuilt Fly / Jetpack with smooth hover, responsive flight control, 4 speed tiers, and soft-landing / high-fall recovery.
+- Atmosphere Cleanup: removed the non-functional Season and Wind rows from World > Atmosphere.
+- Input & Stability: improved controller/gamepad handling, hotkey focus checks, and ped/radio stability.
+
 0.0.25
 - The menu overlay now skips redrawing when nothing on screen has changed and reuses its fonts and logo between frames, so it sits lighter on your system and stays smoother while open.
 - Vehicle lists now load faster when opening the vehicle catalogs.

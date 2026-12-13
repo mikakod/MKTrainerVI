@@ -23,8 +23,15 @@ pub fn read_bytes(at: u64, len: usize) -> Option<Vec<u8>> {
 }
 
 pub fn read<T: Copy>(at: u64) -> Option<T> {
-    let b = read_bytes(at, size_of::<T>())?;
-    Some(unsafe { (b.as_ptr() as *const T).read_unaligned() })
+    if size_of::<T>() > MAX_READ_BYTES {
+        return None;
+    }
+    let mut buf = std::mem::MaybeUninit::<T>::uninit();
+    let mut got = 0usize;
+    let ok = unsafe {
+        ReadProcessMemory(GetCurrentProcess(), at as *const _, buf.as_mut_ptr().cast(), size_of::<T>(), &mut got)
+    };
+    (ok != 0 && got == size_of::<T>()).then(|| unsafe { buf.assume_init() })
 }
 
 pub fn ptr_ok(at: u64) -> bool {
@@ -55,4 +62,16 @@ pub fn is_writable(at: u64, len: usize) -> bool {
         cur = next;
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stack_read_succeeds_and_null_fails() {
+        let val: u64 = 0x1234_5678_9abc_def0;
+        assert_eq!(read::<u64>(&val as *const u64 as u64), Some(val));
+        assert_eq!(read::<u64>(0), None);
+    }
 }

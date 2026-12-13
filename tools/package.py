@@ -340,8 +340,8 @@ MENU SECTIONS (11)
   - Money        Give Cash (Fill Wallet), Wallet & Bank, No Wallet Limit,
                  Fill / Empty Bank
   - World        Customizable ESP (modes, range, box/loot styles, themes,
-                 labels), Atmosphere (weather, time, date, season, rain, wind,
-                 sea, lightning, slow-mo), Population & Chaos, Props &
+                 labels), Atmosphere (weather, time, date, time flow, rain,
+                 sea state, lightning, slow-mo), Population & Chaos, Props &
                  Buildings (auto-harvested, searchable), Riot, Killable Story
                  NPCs, Story skips
   - People       Quick Pick, Spawn Person (x1/10/20) + Recents, Enemies, Copy
@@ -351,10 +351,10 @@ MENU SECTIONS (11)
                  Model (Vicki, Mandy), Clothes & Clothes Catalog (gender
                  filter), Body physics & shape, Condition, Relationship &
                  Criminal Profiles
-  - Radio        Station, Now Playing, Duration, Find Song, Playback (skip,
-                 restart, +/-15s, repeat), Stations (step, skip 30s, freeze,
-                 nearest car radio), Library (Saved Tracks, Capture), Radio
-                 On/Off, Mission Score & Stop Score
+  - Radio        Station, Now Playing, Duration, Custom Radio (Experimental),
+                 Find Song, Playback (skip, restart, +/-15s, repeat), Stations
+                 (step, skip 30s, freeze, nearest car radio), Library (Saved
+                 Tracks, Capture), Radio On/Off, Mission Score & Stop Score
   - Settings     Controller, Engage Controller, Prompts, Alt + Mouse, Streamer
                  Mode, Clean Recording Mode, Menu Position, Theme (7 palettes),
                  Language (17 built-in, auto-detected), Hotkeys (40 across 6

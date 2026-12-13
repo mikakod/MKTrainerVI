@@ -255,6 +255,52 @@ pub(crate) fn pressed_opt(key: &AtomicU32) -> bool {
     pressed_bind(key.load(Ordering::Relaxed))
 }
 
+pub(crate) fn pressed_opt_focused(key: &AtomicU32) -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+    let bind = key.load(Ordering::Relaxed);
+    bind != 0
+        && unsafe { GetAsyncKeyState((bind & 0xffff) as i32) as u16 & 0x8000 != 0 }
+        && current_mods() == (bind & MOD_MASK)
+}
+
+pub(crate) fn pad_axes() -> (f32, f32, f32, f32) {
+    if !crate::game_focused() {
+        return (0.0, 0.0, 0.0, 0.0);
+    }
+    let stick = |v: f32| {
+        if !v.is_finite() || v.abs() < 0.18 {
+            0.0
+        } else {
+            ((v.abs() - 0.18) / 0.82).min(1.0) * v.signum()
+        }
+    };
+    let trig = |v: f32| {
+        if !v.is_finite() || v < 0.05 {
+            0.0
+        } else {
+            ((v - 0.05) / 0.95).clamp(0.0, 1.0)
+        }
+    };
+    let (gx, gy, gl, gr) = crate::gameinput::gamepad_axes();
+    let (mut lx, mut ly, mut lt, mut rt) = (stick(gx), stick(gy), trig(gl), trig(gr));
+    let Some(get) = xinput() else {
+        return (lx, ly, lt, rt);
+    };
+    let pick = |cur: f32, cand: f32| if cand.abs() > cur.abs() { cand } else { cur };
+    for slot in 0..4u32 {
+        let mut st = State::default();
+        if unsafe { get(slot, &mut st) } != 0 {
+            continue;
+        }
+        let g = &st.gamepad;
+        lx = pick(lx, stick(f32::from(g.thumb_lx) / 32767.0));
+        ly = pick(ly, stick(f32::from(g.thumb_ly) / 32767.0));
+        lt = pick(lt, trig(f32::from(g.left_trigger) / 255.0));
+        rt = pick(rt, trig(f32::from(g.right_trigger) / 255.0));
+    }
+    (lx, ly, lt, rt)
+}
+
 pub(crate) fn pad_buttons() -> u16 {
     if !crate::game_focused() {
         return 0;
