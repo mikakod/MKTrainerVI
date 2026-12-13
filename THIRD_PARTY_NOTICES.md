@@ -4,9 +4,10 @@ MKTrainerVI is Copyright (C) 2026 mikakod and contributors and is licensed
 under the GNU General Public License, version 3 or later (GPL-3.0-or-later).
 The full license text is in [LICENSE](LICENSE).
 
-MKTrainerVI is built on several trainers and mod menus. This file collects the
-notices and license texts for the projects whose code, research, or data is
-used by MKTrainerVI or shipped with it.
+MKTrainerVI incorporates research, data, and select features inspired by or
+adapted from several community projects. This file collects the notices and
+license texts for the projects whose code, research, or data is used by
+MKTrainerVI or shipped with it.
 
 Using this code? MKTrainerVI is created by mikakod and contributors and
 licensed under GPL-3.0-or-later. If you use or adapt it, keep the author
@@ -17,8 +18,8 @@ applies to any fork or adaptation that keeps its code or art.
 
 ## WorldSmithTrainer
 
-MKTrainerVI builds on WorldSmithTrainer by **worldsmithh and the worldsmith
-contributors**.
+MKTrainerVI includes research and select features inspired by or adapted from
+WorldSmithTrainer by **worldsmithh and the worldsmith contributors**.
 
 - Source: <https://github.com/worldsmithh/WorldSmithTrainerVI>
 - License: GPL-3.0-or-later (see [LICENSE](LICENSE))
