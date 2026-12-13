@@ -55,6 +55,7 @@ const _STRING_TO_TEXT_LABEL: u64 = 0x05F3_3D59_1702_14EA;
 /// Looks up RadioStationSettings (type 0x36) by the station key hash.
 const _CHANGE_ENTITY_RADIO_STATION: u64 = 0xBB47_85FF_35F1_69D8;
 const GET_VEHICLE_PED_IS_USING: u64 = 0xE5D1_5782_9F6B_52FE;
+const IS_PED_SITTING_IN_ANY_VEHICLE: u64 = 0x1246_0107_7D95_5A79;
 const GET_GAMEPLAY_CAM_COORD: u64 = 0xF467_A691_A6AC_DFDF;
 const GET_GAMEPLAY_CAM_ROT: u64 = 0xA7D6_A859_FDAD_2D4A;
 const IS_VEHICLE_ENGINE_ON: u64 = 0xD336_13CF_E552_CF8A;
@@ -3492,14 +3493,25 @@ pub fn tick() {
             let veh = ped
                 .and_then(|p| native(GET_VEHICLE_PED_IS_USING, &[p[0], p[1], 0]))
                 .filter(|r| r[0] != 0);
+            // Wait until seated before switching to the interior cabin branch so
+            // door-opening / boarding animations keep Clef earbuds or exterior
+            // vehicle audio alive without a drop.
+            let seated = veh.is_some()
+                && ped.is_some_and(|p| {
+                    native(IS_PED_SITTING_IN_ANY_VEHICLE, &[p[0], p[1]])
+                        .is_some_and(|r| r[0] & 0xff != 0)
+                });
             let player_wktt = POWER.load(Ordering::Relaxed)
                 && query_player_station() == Some(CUSTOM_STATION_KEY);
 
-            let (want_play, in_veh, direct_stereo, spatial_params) = if let Some(v) = veh {
+            let (want_play, in_veh, direct_stereo, spatial_params) = if let Some(v) = veh.filter(|_| seated) {
                 let vh = [v[0], v[1]];
                 let engine_on = native(IS_VEHICLE_ENGINE_ON, &vh)
                     .is_some_and(|r| r[0] & 0xff != 0);
-                let (audible, via_car) = if !player_wktt {
+                let veh_st = vehicle_emitter_state(vh);
+                let seated_wktt = player_wktt
+                    || (POWER.load(Ordering::Relaxed) && veh_st == Some((true, true)));
+                let (audible, via_car) = if !seated_wktt {
                     let mut recent = RECENT_VEHS.lock().unwrap_or_else(|p| p.into_inner());
                     recent.retain(|r| r[0] != vh[0]);
                     (false, false)
@@ -3510,7 +3522,7 @@ pub fn tick() {
                     recent.truncate(4);
                     (true, true)
                 } else {
-                    match vehicle_emitter_state(vh) {
+                    match veh_st {
                         Some((true, true)) => {
                             let mut recent = RECENT_VEHS.lock().unwrap_or_else(|p| p.into_inner());
                             recent.retain(|r| r[0] != vh[0]);
