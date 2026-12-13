@@ -38,6 +38,10 @@ const APPCOMMAND_MEDIA_PLAY_PAUSE: isize = 14 << 16;
 
 const BLOCK_FRAMES: usize = 1024;
 const PRIME_BLOCKS: usize = 4;
+const PAUSE_GRACE_UNPAUSED: Duration = Duration::from_millis(750);
+const PAUSE_GRACE_MENU: Duration = Duration::from_millis(150);
+const APPCOMMAND_SETTLE: Duration = Duration::from_millis(600);
+const MAX_RESUME_ATTEMPTS: u8 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AudioRoute {
@@ -240,12 +244,14 @@ pub fn toggle_play_pause() -> bool {
 }
 
 /// Pauses Spotify if it is currently playing (remembers that we paused it).
-pub fn pause_if_playing() {
+pub fn pause_if_playing() -> bool {
     if let Some(t) = poll() {
         if t.playing && send_appcommand(APPCOMMAND_MEDIA_PLAY_PAUSE) {
             MOD_PAUSED.store(true, Ordering::Relaxed);
+            return true;
         }
     }
+    false
 }
 
 /// Resumes Spotify only if we previously paused it.
@@ -434,6 +440,9 @@ pub fn push_state(want_play: bool, direct_stereo: bool, params: SpatialParams, v
 
 fn controller_thread(shared: Arc<ControllerShared>) {
     let mut was_tuned = false;
+    let mut untuned_since: Option<Instant> = None;
+    let mut last_appcommand: Option<Instant> = None;
+    let mut resume_attempts: u8 = 0;
     let mut last_sync = Instant::now() - Duration::from_secs(10);
     let mut last_applied: Option<(bool, i32, i32, i32)> = None;
     let mut known_route = AudioRoute::None;
@@ -444,17 +453,46 @@ fn controller_thread(shared: Arc<ControllerShared>) {
             *guard
         };
 
-        let _ = poll();
-        let effective_play = st.want_play && !crate::custom_radio::is_gameplay_paused();
+        let track = poll();
+        let gameplay_paused = crate::custom_radio::is_gameplay_paused();
+        let effective_play = st.want_play && !gameplay_paused;
+        let cmd_settled = last_appcommand.is_none_or(|t| t.elapsed() >= APPCOMMAND_SETTLE);
 
-        if effective_play && !was_tuned {
-            log!("custom_radio: tuned/resumed WKTT (Spotify, direct_stereo={})", st.direct_stereo);
-            resume_if_mod_paused();
-        } else if !effective_play && was_tuned {
-            log!("custom_radio: paused/tuned away WKTT (Spotify)");
-            pause_if_playing();
+        if effective_play {
+            untuned_since = None;
+            if !was_tuned {
+                log!("custom_radio: tuned/resumed WKTT (Spotify, direct_stereo={})", st.direct_stereo);
+                was_tuned = true;
+                resume_attempts = 0;
+            }
+            if MOD_PAUSED.load(Ordering::Relaxed) && cmd_settled {
+                if track.as_ref().is_some_and(|t| t.playing) {
+                    MOD_PAUSED.store(false, Ordering::Relaxed);
+                    resume_attempts = 0;
+                } else if track.is_some() {
+                    if resume_attempts < MAX_RESUME_ATTEMPTS {
+                        if send_appcommand(APPCOMMAND_MEDIA_PLAY_PAUSE) {
+                            last_appcommand = Some(Instant::now());
+                            resume_attempts += 1;
+                            log!("custom_radio: resuming Spotify (attempt {})", resume_attempts);
+                        }
+                    } else {
+                        MOD_PAUSED.store(false, Ordering::Relaxed);
+                    }
+                }
+            }
+        } else {
+            let since = *untuned_since.get_or_insert_with(Instant::now);
+            let grace = if gameplay_paused { PAUSE_GRACE_MENU } else { PAUSE_GRACE_UNPAUSED };
+            if was_tuned && since.elapsed() >= grace && cmd_settled {
+                log!("custom_radio: paused/tuned away WKTT (Spotify)");
+                if pause_if_playing() {
+                    last_appcommand = Some(Instant::now());
+                }
+                was_tuned = false;
+                resume_attempts = 0;
+            }
         }
-        was_tuned = effective_play;
 
         let (eff, balance) = if !effective_play {
             (0.0, [1.0, 1.0])

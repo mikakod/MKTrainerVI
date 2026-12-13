@@ -329,7 +329,6 @@ Community translation tables in [`translations/`](translations) compile directly
 - Keep strings concise so rows fit cleanly inside the `420 px` command card without truncation.
 - Preserve keybind names, units, and symbols (`F11`, `F6`, `F5`, `Tab`, `Enter`, `Bksp`, `Left / Right`, `WASD`, `m`, `km/h`, `$20,000`).
 - Ensure valid TOML (escape inner quotes as `\"`). `cargo test --release` validates every `.toml` file automatically.
-- Only submit original translations (do not copy strings from game files).
 - Pull requests with new languages, corrections, or improvements to existing translations are always welcome.
 
 ### Environment Variables
