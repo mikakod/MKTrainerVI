@@ -367,3 +367,26 @@ flowchart LR
 > **Using or adapting this code?** MKTrainerVI is created by **mikakod** and contributors under **GPL-3.0-or-later**. Keep all author credits and notices — including **worldsmith by worldsmithh**, **Kerosene**, **openrage**, and **gtadb.org** — release your changes under the same license, and see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for full terms.
 
 <p align="center"><sub>Single-player use only. Not affiliated with the game's publisher or any launcher project.</sub></p>
+
+
+
+<img width="444" height="525" alt="16-hotkeys" src="https://github.com/user-attachments/assets/dc89e65e-138c-47c1-a361-b197c696ae82" />
+<img width="444" height="639" alt="15-settings" src="https://github.com/user-attachments/assets/d82a0382-f628-4297-b5ff-80c3341dd2b7" />
+<img width="444" height="335" alt="14-search" src="https://github.com/user-attachments/assets/b15600f3-7ae0-4852-95c0-056ced0b3586" />
+<img width="444" height="563" alt="13-radio-vice-neon" src="https://github.com/user-attachments/assets/9d4a421d-7f08-4e14-97d8-98d5c13e2cf8" />
+<img width="444" height="373" alt="12-money-gilded-noir" src="https://github.com/user-attachments/assets/b1cc9a55-4afe-43f7-a794-8ba23297670c" />
+<img width="444" height="449" alt="11-teleport" src="https://github.com/user-attachments/assets/88744ed2-dcff-4b84-b763-14672f79ec68" />
+<img width="444" height="449" alt="10-esp-emerald-carbon" src="https://github.com/user-attachments/assets/e174eba4-cdee-4d2b-bf8f-5e9809cf4477" />
+<img width="444" height="601" alt="09-atmosphere-abyssal-teal" src="https://github.com/user-attachments/assets/f7dfe609-58b6-421d-89f9-35e1779aa197" />
+<img width="444" height="639" alt="08-police-crimson-steel" src="https://github.com/user-attachments/assets/c8b98821-8e1d-4a09-b670-f71f83c0450c" />
+<img width="444" height="449" alt="07-weapons" src="https://github.com/user-attachments/assets/edf62920-36cc-4bdd-a3e7-72efcb82413b" />
+<img width="444" height="411" alt="06-controls-arctic-slate" src="https://github.com/user-attachments/assets/ec932d5a-9001-4fd0-9e01-cb6dfb621d14" />
+<img width="444" height="639" alt="05-vehicles" src="https://github.com/user-attachments/assets/28f511fd-6b30-4dd7-a390-7faa4b95d394" />
+<img width="444" height="525" alt="04-character" src="https://github.com/user-attachments/assets/2f0a0a8d-2d39-4893-b7af-08280afab9bc" />
+<img width="444" height="601" alt="03-people" src="https://github.com/user-attachments/assets/fe4da484-aba6-4c44-ad11-7cb0d82996c8" />
+<img width="444" height="639" alt="02-player" src="https://github.com/user-attachments/assets/73f9806a-8375-4da6-bf01-c5d413eb9091" />
+<img width="444" height="639" alt="01-main-menu" src="https://github.com/user-attachments/assets/6bb07d24-8dc3-4560-a6a2-7f2e2cd13914" />
+<img width="444" height="487" alt="20-about" src="https://github.com/user-attachments/assets/1b1b94e2-d388-4d89-b211-9aee0689dbb6" />
+<img width="444" height="487" alt="19-camera-hud" src="https://github.com/user-attachments/assets/765a572c-68fa-418d-ba54-aa0b3df5171a" />
+<img width="444" height="639" alt="18-locations-search" src="https://github.com/user-attachments/assets/328ed910-f61a-41ec-a6be-60b25730e7bd" />
+<img width="444" height="639" alt="17-vehicles-catalog" src="https://github.com/user-attachments/assets/d8e4b703-a492-4cb3-a093-2ca443dea876" />
