@@ -62,11 +62,26 @@ pub(crate) fn set_enabled(on: bool) {
     ENABLED.store(on, Ordering::Relaxed);
     if !on {
         DRIVING.store(false, Ordering::Relaxed);
+        crate::gameinput::unblock_game_pad();
     }
 }
 
 pub(crate) fn driving() -> bool {
     DRIVING.load(Ordering::Relaxed)
+}
+
+/// Hands control of the already-open menu to the gamepad immediately,
+/// matching opening it with R1 (RB) + D-pad left.
+pub(crate) fn engage() -> bool {
+    if !enabled() {
+        ENABLED.store(true, Ordering::Relaxed);
+    }
+    let was_driving = DRIVING.swap(true, Ordering::Relaxed);
+    crate::gameinput::block_game_pad(300);
+    if !was_driving {
+        log!("pad: Engage Controller, the controller drives the menu");
+    }
+    !was_driving
 }
 
 pub(crate) fn hid_mask() -> u32 {
@@ -87,6 +102,7 @@ pub fn stop() {
     }
     DRIVING.store(false, Ordering::Relaxed);
     GAMEPADS.store(0, Ordering::Relaxed);
+    crate::gameinput::unblock_game_pad();
 }
 
 const DELAY: Duration = Duration::from_millis(450);
@@ -134,10 +150,14 @@ fn run() {
                 log!("pad: {} gamepad interface(s) open (any pad Windows knows)", pads.len());
                 pad_count = pads.len();
             }
+            if enabled() {
+                crate::gameinput::ensure_game_filter();
+            }
         }
         GAMEPADS.store(if crate::game_focused() { read_pads(&mut pads) } else { 0 }, Ordering::Relaxed);
         if !enabled() {
             DRIVING.store(false, Ordering::Relaxed);
+            crate::gameinput::unblock_game_pad();
             prev = 0;
             dpad = 0;
             stale = 0;
@@ -154,23 +174,28 @@ fn run() {
             if open && driving() {
                 crate::menu::remote("close");
                 DRIVING.store(false, Ordering::Relaxed);
+                // Short tail so releasing the close combo does not leak into the game.
+                crate::gameinput::block_game_pad(180);
                 log!("pad: R1 / RB + D-pad left closes the menu");
             } else {
                 if !open {
                     crate::menu::remote("open");
                 }
                 DRIVING.store(true, Ordering::Relaxed);
+                crate::gameinput::block_game_pad(300);
                 log!("pad: R1 / RB + D-pad left, the controller drives the menu");
             }
             continue;
         }
         if driving() && !open {
             DRIVING.store(false, Ordering::Relaxed);
+            crate::gameinput::block_game_pad(180);
         }
         if !driving() {
             dpad = 0;
             continue;
         }
+        crate::gameinput::block_game_pad(300);
         // L1 (LB) + D-pad up / down jumps ten rows, like PgUp / PgDn.
         if held & PAD_LB != 0 {
             if down & PAD_DPAD_UP != 0 && now.duration_since(page_at) >= RELEASE {
@@ -253,9 +278,13 @@ const BLOCKED: [&str; 16] = [
 ];
 
 pub(crate) fn block_game_controls() {
+    if enabled() {
+        crate::gameinput::ensure_game_filter();
+    }
     if !driving() {
         return;
     }
+    crate::gameinput::block_game_pad(300);
     const DISABLE_CONTROL_ACTION: u64 = 0xf863_0943_0166_4992;
     for name in BLOCKED {
         crate::scriptthread::native(DISABLE_CONTROL_ACTION, &[0, u64::from(crate::garage::joaat(name)), 1]);

@@ -20,10 +20,17 @@ use crate::hotkey::{
 };
 use crate::log;
 use std::ffi::c_void;
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, Ordering};
 use windows_sys::Win32::Foundation::FreeLibrary;
-use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
+use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
+use windows_sys::Win32::System::Memory::{
+    MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE_READ, PAGE_GUARD,
+    PAGE_NOACCESS, PAGE_READWRITE, VirtualAlloc, VirtualFree, VirtualProtect, VirtualQuery,
+};
+use windows_sys::Win32::System::SystemInformation::GetTickCount64;
+use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
 /// GameInputKindGamepad.
 const KIND_GAMEPAD: u32 = 0x0004_0000;
@@ -137,16 +144,462 @@ fn probe_device(gi: *mut c_void) -> bool {
     ok
 }
 
+/// One vtable slot off a COM object, as a raw pointer.
+unsafe fn raw_slot(obj: *mut c_void, index: usize) -> *const c_void {
+    unsafe {
+        let vt = *(obj as *const *const *const c_void);
+        *(vt.add(index))
+    }
+}
+
 /// One vtable slot off a COM object, as a typed function pointer.
 ///
 /// # Safety
 /// `slot` must be a valid method index for this interface.
 unsafe fn slot<T>(obj: *mut c_void, index: usize) -> T {
     unsafe {
-        let vt = *(obj as *const *const *const c_void);
-        let fp = *(vt.add(index));
+        let fp = raw_slot(obj, index);
         assert_eq!(std::mem::size_of::<T>(), std::mem::size_of::<*const c_void>());
         std::mem::transmute_copy(&fp)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// GameInput GetGamepadState filter
+//
+// Compatibility layers (Larp, Vodka, Darner, VIctory, etc.) deliver controller
+// input to the game through the Xbox GDK GameInput interface imported by the
+// game image (GameInput.dll!GameInputCreate). While the mod menu is open via
+// controller (`padmenu::driving()`), we mask the menu's navigation buttons
+// (D-pad Up/Down/Left/Right, A, B, Y) out of IGameInputReading::GetGamepadState
+// so D-pad Up does not open the in-game phone and menu navigation never leaks
+// into gameplay.
+//
+// The hook is a tiny self-contained x86-64 stub allocated in its own memory
+// with zero pointers into this DLL, so unloading or hot-reloading MKTrainerVI
+// can never leave the game calling into unmapped code. It only masks buttons
+// while `GetTickCount64() < until`, which expires automatically if we stop
+// renewing and resets immediately to 0 on unload.
+// ---------------------------------------------------------------------------
+
+const SLOT_GAMEPAD_STATE: usize = 22;
+
+/// Buttons hidden from the game while the controller drives the mod menu:
+/// D-pad (including D-pad Up, which opens the in-game phone), A, B, and Y.
+const NAV_BLOCK: u32 = GI_A | GI_B | GI_Y | GI_DPAD_UP | GI_DPAD_DOWN | GI_DPAD_LEFT | GI_DPAD_RIGHT;
+
+/// Magic tag ("MKGI") identifying a StubData block created by MKTrainerVI so a
+/// hot-reloaded copy reuses the existing vtable stub instead of stacking one.
+const STUB_MAGIC: u32 = 0x4947_4B4D;
+
+#[repr(C)]
+struct StubData {
+    orig: *const c_void, // +0x00: original IGameInputReading::GetGamepadState
+    until: AtomicU64,    // +0x08: mask buttons while GetTickCount64() < until
+    now: *const c_void,  // +0x10: kernel32!GetTickCount64
+    keep: u32,           // +0x18: bitmask ANDed into state.buttons (!NAV_BLOCK)
+    magic: u32,          // +0x1C: STUB_MAGIC
+}
+
+// Self-contained x86-64 wrapper for:
+//   extern "system" fn(reading: *mut c_void, state: *mut GamepadState) -> u8
+//
+// 00: 53                   push rbx
+// 01: 56                   push rsi
+// 02: 57                   push rdi
+// 03: 48 83 EC 20          sub rsp, 0x20           ; 16-byte aligned before call
+// 07: 48 89 D6             mov rsi, rdx            ; save state pointer
+// 0A: 48 BB <imm64>        mov rbx, &StubData      ; imm64 at offset 12..20
+// 14: FF 13                call qword ptr [rbx]    ; orig(rcx, rdx) -> al
+// 16: 89 C7                mov edi, eax            ; preserve return value
+// 18: 84 C0                test al, al
+// 1A: 74 1A                je .done
+// 1C: 48 85 F6             test rsi, rsi
+// 1F: 74 15                je .done
+// 21: 48 83 7B 08 00       cmp qword ptr [rbx+8], 0 ; fast path when inactive
+// 26: 74 0E                je .done
+// 28: FF 53 10             call qword ptr [rbx+0x10] ; GetTickCount64()
+// 2B: 48 3B 43 08          cmp rax, qword ptr [rbx+8]
+// 2F: 73 05                jae .done
+// 31: 8B 43 18             mov eax, dword ptr [rbx+0x18]
+// 34: 21 06                and dword ptr [rsi], eax ; state.buttons &= keep
+// 36: .done:
+// 36: 89 F8                mov eax, edi
+// 38: 48 83 C4 20          add rsp, 0x20
+// 3C: 5F                   pop rdi
+// 3D: 5E                   pop rsi
+// 3E: 5B                   pop rbx
+// 3F: C3                   ret
+#[rustfmt::skip]
+const STUB_TMPL: [u8; 64] = [
+    0x53, 0x56, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x89, 0xD6, 0x48, 0xBB,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0xFF, 0x13, 0x89, 0xC7, 0x84, 0xC0, 0x74, 0x1A, 0x48, 0x85, 0xF6, 0x74,
+    0x15, 0x48, 0x83, 0x7B, 0x08, 0x00, 0x74, 0x0E, 0xFF, 0x53, 0x10, 0x48,
+    0x3B, 0x43, 0x08, 0x73, 0x05, 0x8B, 0x43, 0x18, 0x21, 0x06, 0x89, 0xF8,
+    0x48, 0x83, 0xC4, 0x20, 0x5F, 0x5E, 0x5B, 0xC3,
+];
+const STUB_IMM_OFFSET: usize = 12;
+
+static GAME_GI: Mutex<Option<Gi>> = Mutex::new(None);
+static GAME_GI_FAILED: AtomicBool = AtomicBool::new(false);
+static FILTER_DONE: AtomicBool = AtomicBool::new(false);
+static FILTER_NEXT_TRY: AtomicU64 = AtomicU64::new(0);
+static STUBS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
+fn readable(addr: *const c_void, len: usize) -> bool {
+    if addr.is_null() || len == 0 {
+        return false;
+    }
+    let mut mbi: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+    if unsafe { VirtualQuery(addr, &mut mbi, std::mem::size_of::<MEMORY_BASIC_INFORMATION>()) } == 0 {
+        return false;
+    }
+    if mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) != 0 {
+        return false;
+    }
+    let start = addr as usize;
+    let region_end = (mbi.BaseAddress as usize).saturating_add(mbi.RegionSize);
+    start.checked_add(len).is_some_and(|end| end <= region_end)
+}
+
+/// If `code` is an MKTrainerVI GetGamepadState stub, returns its `StubData` pointer.
+fn stub_at(code: *const c_void) -> Option<*mut StubData> {
+    if !readable(code, STUB_TMPL.len()) {
+        return None;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(code as *const u8, STUB_TMPL.len()) };
+    for (i, &b) in bytes.iter().enumerate() {
+        if (STUB_IMM_OFFSET..STUB_IMM_OFFSET + 8).contains(&i) {
+            continue;
+        }
+        if b != STUB_TMPL[i] {
+            return None;
+        }
+    }
+    let ptr_val = u64::from_le_bytes(bytes[STUB_IMM_OFFSET..STUB_IMM_OFFSET + 8].try_into().ok()?);
+    let data = ptr_val as *mut StubData;
+    if !readable(data as *const c_void, std::mem::size_of::<StubData>()) {
+        return None;
+    }
+    let magic = unsafe { (*data).magic };
+    (magic == STUB_MAGIC).then_some(data)
+}
+
+/// Unwraps our own stub so `gamepad_mask()` always reads raw, unfiltered buttons.
+fn orig_of(fn_ptr: *const c_void) -> *const c_void {
+    if let Some(data) = stub_at(fn_ptr) {
+        unsafe { (*data).orig }
+    } else {
+        fn_ptr
+    }
+}
+
+fn tick_count64_addr() -> *const c_void {
+    let name: Vec<u16> = "kernel32.dll".encode_utf16().chain(std::iter::once(0)).collect();
+    let k32 = unsafe { GetModuleHandleW(name.as_ptr()) };
+    if k32.is_null() {
+        return std::ptr::null();
+    }
+    unsafe { GetProcAddress(k32, c"GetTickCount64".as_ptr() as *const u8) }
+        .map_or(std::ptr::null(), |f| f as *const c_void)
+}
+
+/// Allocates a permanent `StubData` + executable stub wrapping `orig`.
+fn make_stub(orig: *const c_void) -> Option<(*mut StubData, *const c_void)> {
+    let now_fn = tick_count64_addr();
+    if now_fn.is_null() {
+        return None;
+    }
+    let data_mem = unsafe {
+        VirtualAlloc(std::ptr::null(), std::mem::size_of::<StubData>(), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE)
+    } as *mut StubData;
+    if data_mem.is_null() {
+        return None;
+    }
+    unsafe {
+        data_mem.write(StubData {
+            orig,
+            until: AtomicU64::new(0),
+            now: now_fn,
+            keep: !NAV_BLOCK,
+            magic: STUB_MAGIC,
+        });
+    }
+    let code_mem = unsafe {
+        VirtualAlloc(std::ptr::null(), STUB_TMPL.len(), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE)
+    } as *mut u8;
+    if code_mem.is_null() {
+        unsafe { VirtualFree(data_mem as *mut c_void, 0, MEM_RELEASE) };
+        return None;
+    }
+    let mut buf = STUB_TMPL;
+    buf[STUB_IMM_OFFSET..STUB_IMM_OFFSET + 8].copy_from_slice(&(data_mem as u64).to_le_bytes());
+    unsafe {
+        std::ptr::copy_nonoverlapping(buf.as_ptr(), code_mem, buf.len());
+        let mut old = 0u32;
+        if VirtualProtect(code_mem as *const c_void, buf.len(), PAGE_EXECUTE_READ, &mut old) == 0 {
+            VirtualFree(code_mem as *mut c_void, 0, MEM_RELEASE);
+            VirtualFree(data_mem as *mut c_void, 0, MEM_RELEASE);
+            return None;
+        }
+        FlushInstructionCache(GetCurrentProcess(), code_mem as *const c_void, buf.len());
+    }
+    Some((data_mem, code_mem as *const c_void))
+}
+
+fn register_stub(data: *mut StubData) {
+    let addr = data as usize;
+    let mut list = STUBS.lock().unwrap_or_else(|p| p.into_inner());
+    if !list.contains(&addr) {
+        list.push(addr);
+    }
+}
+
+fn hook_reading_vtable(vtbl: *mut *const c_void) -> bool {
+    if vtbl.is_null() || !readable(unsafe { vtbl.add(SLOT_GAMEPAD_STATE) } as *const c_void, std::mem::size_of::<*const c_void>()) {
+        return false;
+    }
+    let slot_ptr = unsafe { vtbl.add(SLOT_GAMEPAD_STATE) };
+    let cur = unsafe { *slot_ptr };
+    if let Some(existing) = stub_at(cur) {
+        // Keep mask up to date in case a reloaded version changed NAV_BLOCK.
+        unsafe { (*existing).keep = !NAV_BLOCK };
+        register_stub(existing);
+        return true;
+    }
+    if !readable(cur, 1) {
+        return false;
+    }
+    let Some((data, code)) = make_stub(cur) else {
+        return false;
+    };
+    let mut old = 0u32;
+    if unsafe { VirtualProtect(slot_ptr as *const c_void, std::mem::size_of::<*const c_void>(), PAGE_READWRITE, &mut old) } == 0 {
+        return false;
+    }
+    let atomic_slot = unsafe { &*(slot_ptr as *const AtomicPtr<c_void>) };
+    atomic_slot.store(code as *mut c_void, Ordering::Release);
+    unsafe { VirtualProtect(slot_ptr as *const c_void, std::mem::size_of::<*const c_void>(), old, &mut old) };
+    register_stub(data);
+    true
+}
+
+fn read_cstr_ci(addr: u64, expected_lower: &str) -> bool {
+    let Some(bytes) = crate::mem::read_bytes(addr, expected_lower.len() + 1) else {
+        return false;
+    };
+    bytes[expected_lower.len()] == 0
+        && bytes[..expected_lower.len()]
+            .iter()
+            .zip(expected_lower.bytes())
+            .all(|(&a, b)| a.to_ascii_lowercase() == b)
+}
+
+/// Finds `GameInputCreate` via the game image's PE import directory.
+fn find_game_input_create_iat(base: u64) -> Option<Create> {
+    if crate::mem::read::<u16>(base)? != 0x5A4D {
+        return None;
+    }
+    let lfanew = u64::from(crate::mem::read::<u32>(base + 0x3C)?);
+    if crate::mem::read::<u32>(base + lfanew)? != 0x0000_4550 {
+        return None;
+    }
+    let image_size = u64::from(crate::mem::read::<u32>(base + lfanew + 80)?);
+    let num_dirs = crate::mem::read::<u32>(base + lfanew + 132)?;
+    if num_dirs <= 1 {
+        return None;
+    }
+    let import_rva = u64::from(crate::mem::read::<u32>(base + lfanew + 144)?);
+    if import_rva == 0 || import_rva >= image_size {
+        return None;
+    }
+    for idx in 0..512u64 {
+        let desc = base + import_rva + idx * 20;
+        let orig_ft = u64::from(crate::mem::read::<u32>(desc)?);
+        let name_rva = u64::from(crate::mem::read::<u32>(desc + 12)?);
+        let first_thunk = u64::from(crate::mem::read::<u32>(desc + 16)?);
+        if name_rva == 0 {
+            break;
+        }
+        if name_rva >= image_size || first_thunk == 0 || first_thunk >= image_size {
+            continue;
+        }
+        if !read_cstr_ci(base + name_rva, "gameinput.dll") {
+            continue;
+        }
+        for i in 0..64u64 {
+            let fn_addr = crate::mem::read::<u64>(base + first_thunk + i * 8)?;
+            if fn_addr == 0 {
+                break;
+            }
+            let matched = if orig_ft == 0 || orig_ft >= image_size {
+                true
+            } else {
+                let thunk = crate::mem::read::<u64>(base + orig_ft + i * 8)?;
+                if thunk & (1u64 << 63) != 0 {
+                    (thunk & 0xFFFF) == 1
+                } else {
+                    thunk < image_size && read_cstr_ci(base + thunk + 2, "gameinputcreate")
+                }
+            };
+            if matched && (fn_addr < base || fn_addr >= base + image_size) && (fn_addr >> 63) == 0 {
+                return Some(unsafe { std::mem::transmute::<u64, Create>(fn_addr) });
+            }
+        }
+        return None;
+    }
+    None
+}
+
+/// Fallback for layers (Larp, Vodka, Darner) that clear or advance the PE
+/// import directory header after binding: locate the `"GameInput.dll\0"` name
+/// and its 20-byte `IMAGE_IMPORT_DESCRIPTOR` in readable non-executable sections.
+fn find_game_input_create_by_name(base: u64) -> Option<Create> {
+    if crate::mem::read::<u16>(base)? != 0x5A4D {
+        return None;
+    }
+    let lfanew = u64::from(crate::mem::read::<u32>(base + 0x3C)?);
+    if crate::mem::read::<u32>(base + lfanew)? != 0x0000_4550 {
+        return None;
+    }
+    let num_sections = crate::mem::read::<u16>(base + lfanew + 6)?;
+    let opt_size = u64::from(crate::mem::read::<u16>(base + lfanew + 20)?);
+    let image_size = u64::from(crate::mem::read::<u32>(base + lfanew + 80)?);
+    let first_sec = base + lfanew + 24 + opt_size;
+    const NEEDLE: &[u8] = b"GameInput.dll\0";
+    const IMAGE_SCN_MEM_EXECUTE: u32 = 0x2000_0000;
+    const IMAGE_SCN_MEM_READ: u32 = 0x4000_0000;
+
+    for si in 0..u64::from(num_sections) {
+        let sh = first_sec + si * 40;
+        let vsize = u64::from(crate::mem::read::<u32>(sh + 8)?);
+        let vaddr = u64::from(crate::mem::read::<u32>(sh + 12)?);
+        let chars = crate::mem::read::<u32>(sh + 36)?;
+        if (chars & IMAGE_SCN_MEM_EXECUTE) != 0 || (chars & IMAGE_SCN_MEM_READ) == 0 || vaddr >= image_size {
+            continue;
+        }
+        let len = vsize.min(image_size - vaddr) as usize;
+        let Some(sec) = crate::mem::read_bytes(base + vaddr, len) else {
+            continue;
+        };
+        let mut pos = 0usize;
+        while pos + NEEDLE.len() <= sec.len() {
+            let Some(rel) = sec[pos..].windows(NEEDLE.len()).position(|w| w == NEEDLE) else {
+                break;
+            };
+            let hit = pos + rel;
+            pos = hit + 1;
+            let name_rva = (vaddr as usize + hit) as u32;
+            let needle_rva = name_rva.to_le_bytes();
+            let mut j = 12usize;
+            while j + 8 <= sec.len() {
+                if sec[j..j + 4] == needle_rva {
+                    let orig_ft = u64::from(u32::from_le_bytes(sec[j - 12..j - 8].try_into().ok()?));
+                    let first_thunk = u64::from(u32::from_le_bytes(sec[j + 4..j + 8].try_into().ok()?));
+                    if first_thunk != 0 && first_thunk < image_size && orig_ft < image_size {
+                        if let Some(fn_addr) = crate::mem::read::<u64>(base + first_thunk) {
+                            if fn_addr != 0 && (fn_addr < base || fn_addr >= base + image_size) && (fn_addr >> 63) == 0 {
+                                return Some(unsafe { std::mem::transmute::<u64, Create>(fn_addr) });
+                            }
+                        }
+                    }
+                }
+                j += 4;
+            }
+        }
+    }
+    None
+}
+
+fn game_gi() -> Option<Gi> {
+    if GAME_GI_FAILED.load(Ordering::Relaxed) {
+        return None;
+    }
+    let mut slot = GAME_GI.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(gi) = *slot {
+        return Some(gi);
+    }
+    let base = crate::scriptthread::game_base();
+    if base == 0 {
+        return None;
+    }
+    let create = find_game_input_create_iat(base).or_else(|| find_game_input_create_by_name(base));
+    let Some(create) = create else {
+        GAME_GI_FAILED.store(true, Ordering::Relaxed);
+        log!("pad: game image has no bound GameInputCreate; falling back to script control blocking only");
+        return None;
+    };
+    let mut gi: *mut c_void = std::ptr::null_mut();
+    if unsafe { create(&mut gi) } != 0 || gi.is_null() {
+        GAME_GI_FAILED.store(true, Ordering::Relaxed);
+        log!("pad: game GameInputCreate failed; falling back to script control blocking only");
+        return None;
+    }
+    *slot = Some(Gi(gi));
+    Some(Gi(gi))
+}
+
+fn try_hook_gi(gi: Gi) -> bool {
+    let get_reading = unsafe {
+        slot::<unsafe extern "system" fn(*mut c_void, u32, *mut c_void, *mut *mut c_void) -> i32>(gi.0, 4)
+    };
+    let mut reading: *mut c_void = std::ptr::null_mut();
+    if unsafe { get_reading(gi.0, KIND_GAMEPAD, std::ptr::null_mut(), &mut reading) } != 0 || reading.is_null() {
+        return false;
+    }
+    let vtbl = unsafe { *(reading as *const *mut *const c_void) };
+    let hooked = hook_reading_vtable(vtbl);
+    let release = unsafe { slot::<unsafe extern "system" fn(*mut c_void) -> u32>(reading, 2) };
+    unsafe { release(reading) };
+    hooked
+}
+
+/// Installs the `IGameInputReading::GetGamepadState` filter on the game's
+/// GameInput instance once a gamepad reading is available. Throttled to avoid
+/// repeated scans before a controller is active.
+pub(crate) fn ensure_game_filter() {
+    if FILTER_DONE.load(Ordering::Relaxed) || GAME_GI_FAILED.load(Ordering::Relaxed) {
+        return;
+    }
+    let now = unsafe { GetTickCount64() };
+    let next = FILTER_NEXT_TRY.load(Ordering::Relaxed);
+    if now < next {
+        return;
+    }
+    FILTER_NEXT_TRY.store(now.saturating_add(1500), Ordering::Relaxed);
+    let Some(gi) = game_gi() else {
+        return;
+    };
+    if try_hook_gi(gi) {
+        FILTER_DONE.store(true, Ordering::Relaxed);
+        log!("pad: GameInput filter installed on GetGamepadState (blocks D-pad / A / B / Y from game while controller menu is open)");
+    }
+}
+
+/// Masks menu navigation buttons (including D-pad Up, which opens the in-game
+/// phone) out of the game's `GetGamepadState` for the next `duration_ms` ms.
+pub(crate) fn block_game_pad(duration_ms: u64) {
+    if !FILTER_DONE.load(Ordering::Relaxed) {
+        // Attempt immediately when the controller menu opens so frame 0 is covered.
+        FILTER_NEXT_TRY.store(0, Ordering::Relaxed);
+        ensure_game_filter();
+    }
+    let until = unsafe { GetTickCount64() }.saturating_add(duration_ms);
+    let list = STUBS.lock().unwrap_or_else(|p| p.into_inner());
+    for &addr in list.iter() {
+        let data = addr as *mut StubData;
+        unsafe { (*data).until.store(until, Ordering::Relaxed) };
+    }
+}
+
+/// Immediately restores all gamepad buttons to the game (used on unload or when
+/// controller menu support is disabled).
+pub(crate) fn unblock_game_pad() {
+    let list = STUBS.lock().unwrap_or_else(|p| p.into_inner());
+    for &addr in list.iter() {
+        let data = addr as *mut StubData;
+        unsafe { (*data).until.store(0, Ordering::Relaxed) };
     }
 }
 
@@ -168,7 +621,9 @@ pub(crate) fn gamepad_mask() -> u32 {
     {
         return latched();
     }
-    let get_gamepad = unsafe { slot::<unsafe extern "system" fn(*mut c_void, *mut GamepadState) -> u8>(reading, 22) };
+    let raw_get_gamepad = unsafe { raw_slot(reading, SLOT_GAMEPAD_STATE) };
+    let get_gamepad: unsafe extern "system" fn(*mut c_void, *mut GamepadState) -> u8 =
+        unsafe { std::mem::transmute(orig_of(raw_get_gamepad)) };
     let release = unsafe { slot::<unsafe extern "system" fn(*mut c_void) -> u32>(reading, 2) };
     let mut st = GamepadState::default();
     // bool returns arrive in AL only, so read the byte, not the word.
@@ -307,5 +762,69 @@ mod tests {
         let (m, t) = mask_of(&GamepadState { right_trigger: 0.5, ..GamepadState::default() }, 0);
         assert_ne!(m & PAD_RT, 0);
         assert_ne!(mask_of(&edge, t).0 & PAD_RT, 0);
+    }
+
+    #[test]
+    fn stub_data_layout_matches_machine_code_offsets() {
+        assert_eq!(std::mem::offset_of!(StubData, orig), 0x00);
+        assert_eq!(std::mem::offset_of!(StubData, until), 0x08);
+        assert_eq!(std::mem::offset_of!(StubData, now), 0x10);
+        assert_eq!(std::mem::offset_of!(StubData, keep), 0x18);
+        assert_eq!(std::mem::offset_of!(StubData, magic), 0x1C);
+    }
+
+    #[test]
+    fn get_gamepad_state_stub_masks_nav_only_while_active() {
+        unsafe extern "system" fn mock_ok(_reading: *mut c_void, st: *mut GamepadState) -> u8 {
+            unsafe {
+                (*st).buttons = GI_DPAD_UP | GI_DPAD_DOWN | GI_DPAD_LEFT | GI_DPAD_RIGHT | GI_A | GI_B | GI_Y | GI_X | GI_RB | GI_MENU;
+                (*st).left_trigger = 0.75;
+            }
+            1
+        }
+        unsafe extern "system" fn mock_fail(_reading: *mut c_void, _st: *mut GamepadState) -> u8 {
+            0
+        }
+
+        let (data, code) = make_stub(mock_ok as *const c_void).expect("stub allocation");
+        assert_eq!(stub_at(code), Some(data));
+        assert_eq!(orig_of(code), mock_ok as *const c_void);
+        assert_eq!(stub_at(mock_ok as *const c_void), None);
+        assert_eq!(orig_of(mock_ok as *const c_void), mock_ok as *const c_void);
+
+        let wrapped: unsafe extern "system" fn(*mut c_void, *mut GamepadState) -> u8 =
+            unsafe { std::mem::transmute(code) };
+
+        // Inactive (until == 0): every button passes through.
+        let mut st = GamepadState::default();
+        assert_eq!(unsafe { wrapped(std::ptr::null_mut(), &mut st) }, 1);
+        assert_ne!(st.buttons & GI_DPAD_UP, 0);
+        assert_ne!(st.buttons & GI_A, 0);
+        assert_eq!(st.left_trigger, 0.75);
+
+        // Active (until in the future): D-pad / A / B / Y are masked, others stay.
+        let now = unsafe { GetTickCount64() };
+        unsafe { (*data).until.store(now + 5_000, Ordering::Relaxed) };
+        let mut st = GamepadState::default();
+        assert_eq!(unsafe { wrapped(std::ptr::null_mut(), &mut st) }, 1);
+        assert_eq!(st.buttons & NAV_BLOCK, 0);
+        assert_eq!(st.buttons, GI_X | GI_RB | GI_MENU);
+        assert_eq!(st.left_trigger, 0.75);
+
+        // Expired (until <= now): every button passes through again.
+        unsafe { (*data).until.store(now.saturating_sub(1), Ordering::Relaxed) };
+        let mut st = GamepadState::default();
+        assert_eq!(unsafe { wrapped(std::ptr::null_mut(), &mut st) }, 1);
+        assert_ne!(st.buttons & GI_DPAD_UP, 0);
+        assert_ne!(st.buttons & GI_B, 0);
+
+        // When orig returns false (0), the stub returns 0 and leaves state alone.
+        let (data_fail, code_fail) = make_stub(mock_fail as *const c_void).expect("fail stub allocation");
+        unsafe { (*data_fail).until.store(now + 5_000, Ordering::Relaxed) };
+        let wrapped_fail: unsafe extern "system" fn(*mut c_void, *mut GamepadState) -> u8 =
+            unsafe { std::mem::transmute(code_fail) };
+        let mut st = GamepadState { buttons: GI_DPAD_UP, ..GamepadState::default() };
+        assert_eq!(unsafe { wrapped_fail(std::ptr::null_mut(), &mut st) }, 0);
+        assert_eq!(st.buttons, GI_DPAD_UP);
     }
 }
