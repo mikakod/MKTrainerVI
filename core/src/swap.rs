@@ -225,6 +225,10 @@ pub fn is_borrowed() -> bool {
     ORIGINAL.lock().unwrap().is_some()
 }
 
+pub(crate) fn original_ped() -> Option<[u64; 2]> {
+    *ORIGINAL.lock().unwrap_or_else(|p| p.into_inner())
+}
+
 pub fn back_to_me() -> String {
     let _gate = UNLOADING.lock().unwrap_or_else(|p| p.into_inner());
     match return_original() {
