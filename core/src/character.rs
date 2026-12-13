@@ -146,14 +146,14 @@ fn force_temper(c: usize, k: usize) -> i32 {
     if condition(ch) != 0 {
         native(SET_TEMPER_CONDITION, &[ch, 0]);
     }
-    let mut v = TARGET.lock().unwrap()[k];
+    let mut v = TARGET.lock().unwrap_or_else(|p| p.into_inner())[k];
     let mut lv = 6;
     for _ in 0..60 {
         native(SET_TEMPER_VALUE, &[ch, f(v)]);
         lv = level(ch);
         match LEVELS.iter().position(|&l| l == lv) {
             Some(r) if r == k => {
-                TARGET.lock().unwrap()[k] = v;
+                TARGET.lock().unwrap_or_else(|p| p.into_inner())[k] = v;
                 break;
             }
             Some(r) if r > k => v -= 10.0,
@@ -211,7 +211,7 @@ pub fn temper_scan() -> String {
         }
         native(SET_TEMPER_VALUE, &[ch, f(v0)]);
         native(SET_TEMPER_CONDITION, &[ch, c0 as u64]);
-        let mut t = TARGET.lock().unwrap();
+        let mut t = TARGET.lock().unwrap_or_else(|p| p.into_inner());
         for (j, &(top, lv)) in edges.iter().enumerate() {
             let Some(k) = LEVELS.iter().position(|&l| l == lv) else { continue };
             if k < 3 {
@@ -231,7 +231,7 @@ pub(crate) fn tick() {
         return;
     }
     {
-        let mut next = NEXT.lock().unwrap();
+        let mut next = NEXT.lock().unwrap_or_else(|p| p.into_inner());
         if next.is_some_and(|t| Instant::now() < t) {
             return;
         }

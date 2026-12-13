@@ -22,11 +22,11 @@ fn clean_name(name: &str) -> String {
 }
 
 pub fn has_slot(slot: usize) -> bool {
-    slot < COUNT && SLOTS.lock().unwrap()[slot].is_some()
+    slot < COUNT && SLOTS.lock().unwrap_or_else(|p| p.into_inner())[slot].is_some()
 }
 
 pub fn rename(slot: usize, name: &str) -> String {
-    let mut slots = SLOTS.lock().unwrap();
+    let mut slots = SLOTS.lock().unwrap_or_else(|p| p.into_inner());
     if let Some(Some(s)) = slots.get_mut(slot) {
         s.name = clean_name(name);
         format!("Slot {} renamed", slot + 1)
@@ -38,7 +38,7 @@ pub fn rename(slot: usize, name: &str) -> String {
 pub fn to_settings() -> String {
     SLOTS
         .lock()
-        .unwrap()
+        .unwrap_or_else(|p| p.into_inner())
         .iter()
         .enumerate()
         .filter_map(|(k, s)| {
@@ -54,7 +54,7 @@ pub fn to_settings() -> String {
 }
 
 pub fn from_settings(get: &dyn Fn(&str) -> Option<String>) {
-    let mut slots = SLOTS.lock().unwrap();
+    let mut slots = SLOTS.lock().unwrap_or_else(|p| p.into_inner());
     for (k, s) in slots.iter_mut().enumerate() {
         *s = get(&format!("slot{}", k + 1)).and_then(|v| parse(&v)).map(|mut slot| {
             if let Some(name) = get(&format!("slot{}_name", k + 1)) {
@@ -76,7 +76,7 @@ fn parse(v: &str) -> Option<Slot> {
 }
 
 pub fn label(slot: usize) -> String {
-    match SLOTS.lock().unwrap().get(slot).and_then(|s| s.as_ref()) {
+    match SLOTS.lock().unwrap_or_else(|p| p.into_inner()).get(slot).and_then(|s| s.as_ref()) {
         Some(s) if !s.name.is_empty() => format!("{}  ({:.0}, {:.0})", s.name, s.p[0], s.p[1]),
         Some(s) => format!("{} {}: {:.0}, {:.0}{}", tr("Slot"), slot + 1, s.p[0], s.p[1], if s.car { format!(" {}", tr("(car)")) } else { String::new() }),
         None => format!("{} {}: {}", tr("Slot"), slot + 1, tr("empty")),

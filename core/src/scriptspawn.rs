@@ -71,7 +71,7 @@ pub fn probe() -> bool {
     BASE.store(crate::scriptthread::game_base(), std::sync::atomic::Ordering::Relaxed);
     static SEEN: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
     let prog = program();
-    let mut seen = SEEN.lock().unwrap();
+    let mut seen = SEEN.lock().unwrap_or_else(|p| p.into_inner());
     if !seen.contains(&prog) {
         seen.push(prog);
         let count = read::<u32>(prog + 0x144).unwrap_or(0);

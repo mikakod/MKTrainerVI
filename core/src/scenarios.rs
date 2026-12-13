@@ -145,9 +145,12 @@ fn target_handle(g: &Game) -> Result<[u64; 2], String> {
         let Some(e) = crate::inspector::selected().filter(|&e| crate::people::valid_ped_ptr(e)) else {
             return Err(tr("select a ped first (Selected NPC)").into());
         };
-        let base = g.base;
+        let g2 = *g;
         return crate::scriptthread::call(move || {
-            let h = crate::scriptthread::handle_of(base, e);
+            if !crate::spawn::is_live_ped(&g2, e) || !crate::people::valid_ped_ptr(e) {
+                return None;
+            }
+            let h = crate::scriptthread::handle_of(g2.base, e);
             ped_exists(h).then_some(h)
         })
         .flatten()

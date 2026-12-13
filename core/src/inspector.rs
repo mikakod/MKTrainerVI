@@ -158,9 +158,12 @@ fn need_sel(g: &Game) -> Result<(u64, [u64; 2]), String> {
     let e = selected()
         .filter(|&e| crate::people::valid_ped_ptr(e))
         .ok_or_else(|| tr("select a ped first (Selected NPC)").to_string())?;
-    let base = g.base;
+    let g2 = *g;
     crate::scriptthread::call(move || {
-        let h = crate::scriptthread::handle_of(base, e);
+        if !crate::spawn::is_live_ped(&g2, e) || !crate::people::valid_ped_ptr(e) {
+            return None;
+        }
+        let h = crate::scriptthread::handle_of(g2.base, e);
         if !ped_exists(h) || yes(IS_PED_DEAD_OR_DYING, h, &[1]) {
             return None;
         }
@@ -266,12 +269,16 @@ fn clone_ped(g: &Game, e: u64) -> String {
 
 fn delete_ped(_g: &Game, e: u64, h: [u64; 2]) -> String {
     let ok = crate::scriptthread::call(move || {
+        if !ped_exists(h) {
+            return Ok(true);
+        }
         if story_cast(h) {
             return Err(tr("mission / story cast can refuse"));
         }
         native(SET_ENTITY_AS_MISSION_ENTITY, &[h[0], h[1], 1, 1]);
-        native(DELETE_PED, &h);
-        Ok(!ped_exists(h))
+        let mut cell = h;
+        native(DELETE_PED, &[cell.as_mut_ptr() as u64]);
+        Ok(cell[0] == 0 || !ped_exists(h))
     });
     match ok {
         Some(Ok(true)) => {

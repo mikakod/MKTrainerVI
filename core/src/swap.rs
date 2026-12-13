@@ -87,7 +87,7 @@ fn become_ped(me: [u64; 2], p: [u64; 2]) -> bool {
 pub fn switch_lead() -> String {
     let gate = UNLOADING.lock().unwrap_or_else(|p| p.into_inner());
     if *gate { return tr("unloading").into(); }
-    if ORIGINAL.lock().unwrap().is_some() {
+    if ORIGINAL.lock().unwrap_or_else(|p| p.into_inner()).is_some() {
         return "go back to yourself first".into();
     }
     switch_call(|| {
@@ -134,7 +134,7 @@ pub fn play_nearest(g: &Game) -> String {
     .flatten();
     match r {
         Some(Ok(me)) => {
-            ORIGINAL.lock().unwrap().get_or_insert(me);
+            ORIGINAL.lock().unwrap_or_else(|p| p.into_inner()).get_or_insert(me);
             log!("swap: playing as a nearby person");
             "you are them now (Back to yourself to return)".into()
         }
@@ -155,13 +155,16 @@ pub fn play_entity(g: &Game, e: u64) -> String {
     if !crate::people::valid_ped_ptr(e) {
         return "no ped".into();
     }
-    let base = g.base;
+    let g2 = *g;
     let r = switch_call(move || {
         let me = native(PLAYER_PED_ID, &[]).map(|r| [r[0], r[1]])?;
         if let Some(why) = busy(me) {
             return Some(Err(why.to_string()));
         }
-        let p = crate::scriptthread::handle_of(base, e);
+        if !crate::spawn::is_live_ped(&g2, e) || !crate::people::valid_ped_ptr(e) {
+            return Some(Err("selected ped is gone".into()));
+        }
+        let p = crate::scriptthread::handle_of(g2.base, e);
         if p[0] == 0 || p == me || !yes(DOES_ENTITY_EXIST, &p) || yes(IS_PED_DEAD_OR_DYING, &[p[0], p[1], 1]) {
             return Some(Err("selected ped is gone".into()));
         }
@@ -176,7 +179,7 @@ pub fn play_entity(g: &Game, e: u64) -> String {
     .flatten();
     match r {
         Some(Ok(me)) => {
-            ORIGINAL.lock().unwrap().get_or_insert(me);
+            ORIGINAL.lock().unwrap_or_else(|p| p.into_inner()).get_or_insert(me);
             log!("swap: playing as selected ped {e:#x}");
             "you are them now (Back to yourself to return)".into()
         }
@@ -188,7 +191,7 @@ pub fn play_entity(g: &Game, e: u64) -> String {
 pub fn play_as(g: &Game, key: u64, name: &str) -> String {
     let gate = UNLOADING.lock().unwrap_or_else(|p| p.into_inner());
     if *gate { return tr("unloading").into(); }
-    if ORIGINAL.lock().unwrap().is_some() {
+    if ORIGINAL.lock().unwrap_or_else(|p| p.into_inner()).is_some() {
         return "go back to yourself first".into();
     }
     let why = crate::scriptthread::call(|| native(PLAYER_PED_ID, &[]).and_then(|r| busy([r[0], r[1]]))).flatten();
@@ -209,8 +212,8 @@ pub fn play_as(g: &Game, key: u64, name: &str) -> String {
     .flatten();
     match r {
         Some(Ok(me)) => {
-            *ORIGINAL.lock().unwrap() = Some(me);
-            *BORROWED.lock().unwrap() = Some(p);
+            *ORIGINAL.lock().unwrap_or_else(|p| p.into_inner()) = Some(me);
+            *BORROWED.lock().unwrap_or_else(|p| p.into_inner()) = Some(p);
             log!("swap: playing as {name} {p:x?}");
             format!("you are {name} now (Back to yourself to return)")
         }
@@ -222,7 +225,7 @@ pub fn play_as(g: &Game, key: u64, name: &str) -> String {
 }
 
 pub fn is_borrowed() -> bool {
-    ORIGINAL.lock().unwrap().is_some()
+    ORIGINAL.lock().unwrap_or_else(|p| p.into_inner()).is_some()
 }
 
 pub(crate) fn original_ped() -> Option<[u64; 2]> {

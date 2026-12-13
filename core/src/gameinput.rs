@@ -26,8 +26,9 @@ use windows_sys::Win32::Foundation::FreeLibrary;
 use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows_sys::Win32::System::Memory::{
-    MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE_READ, PAGE_GUARD,
-    PAGE_NOACCESS, PAGE_READWRITE, VirtualAlloc, VirtualFree, VirtualProtect, VirtualQuery,
+    MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE, PAGE_EXECUTE_READ,
+    PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY, PAGE_GUARD, PAGE_NOACCESS, PAGE_READWRITE,
+    VirtualAlloc, VirtualFree, VirtualProtect, VirtualQuery,
 };
 use windows_sys::Win32::System::SystemInformation::GetTickCount64;
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
@@ -132,35 +133,57 @@ fn create() -> Option<Gi> {
 
 /// Whether GameInput can produce a gamepad reading right now.
 fn probe_device(gi: *mut c_void) -> bool {
-    let get_reading = unsafe {
+    let Some(get_reading) = (unsafe {
         slot::<unsafe extern "system" fn(*mut c_void, u32, *mut c_void, *mut *mut c_void) -> i32>(gi, 4)
+    }) else {
+        return false;
     };
     let mut reading: *mut c_void = std::ptr::null_mut();
     let ok = unsafe { get_reading(gi, KIND_GAMEPAD, std::ptr::null_mut(), &mut reading) } == 0 && !reading.is_null();
     if ok {
-        let release = unsafe { slot::<unsafe extern "system" fn(*mut c_void) -> u32>(reading, 2) };
-        unsafe { release(reading) };
+        if let Some(release) = unsafe { slot::<unsafe extern "system" fn(*mut c_void) -> u32>(reading, 2) } {
+            unsafe { release(reading) };
+        }
     }
     ok
 }
 
-/// One vtable slot off a COM object, as a raw pointer.
-unsafe fn raw_slot(obj: *mut c_void, index: usize) -> *const c_void {
-    unsafe {
-        let vt = *(obj as *const *const *const c_void);
-        *(vt.add(index))
+fn executable(addr: *const c_void) -> bool {
+    const EXEC: u32 = PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+    let a = addr as usize;
+    if a < 0x1_0000 || (a >> 47) != 0 {
+        return false;
     }
+    let mut mbi: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+    if unsafe { VirtualQuery(addr, &mut mbi, std::mem::size_of::<MEMORY_BASIC_INFORMATION>()) } == 0 {
+        return false;
+    }
+    mbi.State == MEM_COMMIT && (mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) == 0 && (mbi.Protect & EXEC) != 0
+}
+
+/// One vtable slot off a COM object, validated before dereferencing.
+unsafe fn raw_slot(obj: *mut c_void, index: usize) -> Option<*const c_void> {
+    if obj.is_null() {
+        return None;
+    }
+    let vt = crate::mem::read::<u64>(obj as usize as u64)?;
+    if !crate::mem::ptr_ok(vt) {
+        return None;
+    }
+    let slot_addr = vt.checked_add((index as u64).checked_mul(8)?)?;
+    let fp = crate::mem::read::<u64>(slot_addr)? as *const c_void;
+    executable(fp).then_some(fp)
 }
 
 /// One vtable slot off a COM object, as a typed function pointer.
 ///
 /// # Safety
-/// `slot` must be a valid method index for this interface.
-unsafe fn slot<T>(obj: *mut c_void, index: usize) -> T {
+/// `index` must be a valid method index for this interface.
+unsafe fn slot<T>(obj: *mut c_void, index: usize) -> Option<T> {
     unsafe {
-        let fp = raw_slot(obj, index);
+        let fp = raw_slot(obj, index)?;
         assert_eq!(std::mem::size_of::<T>(), std::mem::size_of::<*const c_void>());
-        std::mem::transmute_copy(&fp)
+        Some(std::mem::transmute_copy(&fp))
     }
 }
 
@@ -245,6 +268,7 @@ static GAME_GI: Mutex<Option<Gi>> = Mutex::new(None);
 static GAME_GI_FAILED: AtomicBool = AtomicBool::new(false);
 static FILTER_DONE: AtomicBool = AtomicBool::new(false);
 static FILTER_NEXT_TRY: AtomicU64 = AtomicU64::new(0);
+static HOOK_LOCK: Mutex<()> = Mutex::new(());
 static STUBS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 
 fn readable(addr: *const c_void, len: usize) -> bool {
@@ -357,18 +381,22 @@ fn register_stub(data: *mut StubData) {
 }
 
 fn hook_reading_vtable(vtbl: *mut *const c_void) -> bool {
-    if vtbl.is_null() || !readable(unsafe { vtbl.add(SLOT_GAMEPAD_STATE) } as *const c_void, std::mem::size_of::<*const c_void>()) {
+    let _guard = HOOK_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    if vtbl.is_null() || !crate::mem::ptr_ok(vtbl as usize as u64) {
         return false;
     }
     let slot_ptr = unsafe { vtbl.add(SLOT_GAMEPAD_STATE) };
-    let cur = unsafe { *slot_ptr };
+    let Some(cur_val) = crate::mem::read::<u64>(slot_ptr as usize as u64) else {
+        return false;
+    };
+    let cur = cur_val as *const c_void;
     if let Some(existing) = stub_at(cur) {
         // Keep mask up to date in case a reloaded version changed NAV_BLOCK.
         unsafe { (*existing).keep = !NAV_BLOCK };
         register_stub(existing);
         return true;
     }
-    if !readable(cur, 1) {
+    if !executable(cur) {
         return false;
     }
     let Some((data, code)) = make_stub(cur) else {
@@ -376,6 +404,10 @@ fn hook_reading_vtable(vtbl: *mut *const c_void) -> bool {
     };
     let mut old = 0u32;
     if unsafe { VirtualProtect(slot_ptr as *const c_void, std::mem::size_of::<*const c_void>(), PAGE_READWRITE, &mut old) } == 0 {
+        unsafe {
+            VirtualFree(code as *mut c_void, 0, MEM_RELEASE);
+            VirtualFree(data as *mut c_void, 0, MEM_RELEASE);
+        }
         return false;
     }
     let atomic_slot = unsafe { &*(slot_ptr as *const AtomicPtr<c_void>) };
@@ -443,7 +475,7 @@ fn find_game_input_create_iat(base: u64) -> Option<Create> {
                     thunk < image_size && read_cstr_ci(base + thunk + 2, "gameinputcreate")
                 }
             };
-            if matched && (fn_addr < base || fn_addr >= base + image_size) && (fn_addr >> 63) == 0 {
+            if matched && (fn_addr < base || fn_addr >= base + image_size) && executable(fn_addr as *const c_void) {
                 return Some(unsafe { std::mem::transmute::<u64, Create>(fn_addr) });
             }
         }
@@ -496,10 +528,34 @@ fn find_game_input_create_by_name(base: u64) -> Option<Create> {
             while j + 8 <= sec.len() {
                 if sec[j..j + 4] == needle_rva {
                     let orig_ft = u64::from(u32::from_le_bytes(sec[j - 12..j - 8].try_into().ok()?));
+                    let time_stamp = u32::from_le_bytes(sec[j - 8..j - 4].try_into().ok()?);
+                    let fwd_chain = u32::from_le_bytes(sec[j - 4..j].try_into().ok()?);
                     let first_thunk = u64::from(u32::from_le_bytes(sec[j + 4..j + 8].try_into().ok()?));
-                    if first_thunk != 0 && first_thunk < image_size && orig_ft < image_size {
-                        if let Some(fn_addr) = crate::mem::read::<u64>(base + first_thunk) {
-                            if fn_addr != 0 && (fn_addr < base || fn_addr >= base + image_size) && (fn_addr >> 63) == 0 {
+                    let hdr_ok = (time_stamp == 0 || time_stamp == u32::MAX) && (fwd_chain == 0 || fwd_chain == u32::MAX);
+                    if hdr_ok && first_thunk != 0 && first_thunk < image_size && orig_ft < image_size {
+                        for i in 0..64u64 {
+                            let Some(fn_addr) = crate::mem::read::<u64>(base + first_thunk + i * 8) else {
+                                break;
+                            };
+                            if fn_addr == 0 {
+                                break;
+                            }
+                            let matched = if orig_ft == 0 {
+                                i == 0 && time_stamp == 0 && fwd_chain == 0
+                            } else {
+                                let Some(thunk) = crate::mem::read::<u64>(base + orig_ft + i * 8) else {
+                                    break;
+                                };
+                                if thunk == 0 {
+                                    break;
+                                }
+                                if thunk & (1u64 << 63) != 0 {
+                                    (thunk & 0xFFFF) == 1
+                                } else {
+                                    thunk < image_size && read_cstr_ci(base + thunk + 2, "gameinputcreate")
+                                }
+                            };
+                            if matched && (fn_addr < base || fn_addr >= base + image_size) && executable(fn_addr as *const c_void) {
                                 return Some(unsafe { std::mem::transmute::<u64, Create>(fn_addr) });
                             }
                         }
@@ -541,17 +597,20 @@ fn game_gi() -> Option<Gi> {
 }
 
 fn try_hook_gi(gi: Gi) -> bool {
-    let get_reading = unsafe {
+    let Some(get_reading) = (unsafe {
         slot::<unsafe extern "system" fn(*mut c_void, u32, *mut c_void, *mut *mut c_void) -> i32>(gi.0, 4)
+    }) else {
+        return false;
     };
     let mut reading: *mut c_void = std::ptr::null_mut();
     if unsafe { get_reading(gi.0, KIND_GAMEPAD, std::ptr::null_mut(), &mut reading) } != 0 || reading.is_null() {
         return false;
     }
-    let vtbl = unsafe { *(reading as *const *mut *const c_void) };
+    let vtbl = crate::mem::read::<u64>(reading as usize as u64).unwrap_or(0) as *mut *const c_void;
     let hooked = hook_reading_vtable(vtbl);
-    let release = unsafe { slot::<unsafe extern "system" fn(*mut c_void) -> u32>(reading, 2) };
-    unsafe { release(reading) };
+    if let Some(release) = unsafe { slot::<unsafe extern "system" fn(*mut c_void) -> u32>(reading, 2) } {
+        unsafe { release(reading) };
+    }
     hooked
 }
 
@@ -559,20 +618,25 @@ fn try_hook_gi(gi: Gi) -> bool {
 /// GameInput instance once a gamepad reading is available. Throttled to avoid
 /// repeated scans before a controller is active.
 pub(crate) fn ensure_game_filter() {
-    if FILTER_DONE.load(Ordering::Relaxed) || GAME_GI_FAILED.load(Ordering::Relaxed) {
+    if FILTER_DONE.load(Ordering::Acquire) || GAME_GI_FAILED.load(Ordering::Acquire) {
         return;
     }
     let now = unsafe { GetTickCount64() };
-    let next = FILTER_NEXT_TRY.load(Ordering::Relaxed);
+    let next = FILTER_NEXT_TRY.load(Ordering::Acquire);
     if now < next {
         return;
     }
-    FILTER_NEXT_TRY.store(now.saturating_add(1500), Ordering::Relaxed);
+    if FILTER_NEXT_TRY
+        .compare_exchange(next, now.saturating_add(1500), Ordering::AcqRel, Ordering::Relaxed)
+        .is_err()
+    {
+        return;
+    }
     let Some(gi) = game_gi() else {
         return;
     };
     if try_hook_gi(gi) {
-        FILTER_DONE.store(true, Ordering::Relaxed);
+        FILTER_DONE.store(true, Ordering::Release);
         log!("pad: GameInput filter installed on GetGamepadState (blocks D-pad / A / B / Y from game while controller menu is open)");
     }
 }
@@ -612,8 +676,10 @@ pub(crate) fn gamepad_mask() -> u32 {
         let p = LAST.load(Ordering::Relaxed);
         if now.saturating_sub(p >> 32) < LATCH_MS { (p & 0xffff_ffff) as u32 } else { 0 }
     };
-    let get_reading = unsafe {
+    let Some(get_reading) = (unsafe {
         slot::<unsafe extern "system" fn(*mut c_void, u32, *mut c_void, *mut *mut c_void) -> i32>(gi.0, 4)
+    }) else {
+        return latched();
     };
     let mut reading: *mut c_void = std::ptr::null_mut();
     if unsafe { get_reading(gi.0, KIND_GAMEPAD, std::ptr::null_mut(), &mut reading) } != 0
@@ -622,13 +688,28 @@ pub(crate) fn gamepad_mask() -> u32 {
         return latched();
     }
     let raw_get_gamepad = unsafe { raw_slot(reading, SLOT_GAMEPAD_STATE) };
-    let get_gamepad: unsafe extern "system" fn(*mut c_void, *mut GamepadState) -> u8 =
-        unsafe { std::mem::transmute(orig_of(raw_get_gamepad)) };
     let release = unsafe { slot::<unsafe extern "system" fn(*mut c_void) -> u32>(reading, 2) };
+    let Some(raw_get_gamepad) = raw_get_gamepad else {
+        if let Some(release) = release {
+            unsafe { release(reading) };
+        }
+        return latched();
+    };
+    let orig = orig_of(raw_get_gamepad);
+    if !executable(orig) {
+        if let Some(release) = release {
+            unsafe { release(reading) };
+        }
+        return latched();
+    }
+    let get_gamepad: unsafe extern "system" fn(*mut c_void, *mut GamepadState) -> u8 =
+        unsafe { std::mem::transmute(orig) };
     let mut st = GamepadState::default();
     // bool returns arrive in AL only, so read the byte, not the word.
     let ok = unsafe { get_gamepad(reading, &mut st) } != 0;
-    unsafe { release(reading) };
+    if let Some(release) = release {
+        unsafe { release(reading) };
+    }
     if !ok {
         return latched();
     }

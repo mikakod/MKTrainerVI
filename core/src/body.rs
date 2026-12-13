@@ -88,7 +88,7 @@ fn objects(ch: u32, tag: u32) -> Vec<u64> {
 }
 
 fn grid(ch: u32) -> Vec<(u32, u32, u32)> {
-    if let Some(g) = S.lock().unwrap().grid.iter().find(|g| g.0 == ch) {
+    if let Some(g) = S.lock().unwrap_or_else(|p| p.into_inner()).grid.iter().find(|g| g.0 == ch) {
         return g.1.clone();
     }
     let v = st::call(move || {
@@ -107,21 +107,21 @@ fn grid(ch: u32) -> Vec<(u32, u32, u32)> {
     .unwrap_or_default();
     log!("body: {ch:08x} table (muscle, weight, type): {v:?}");
     if !v.is_empty() {
-        S.lock().unwrap().grid.push((ch, v.clone()));
+        S.lock().unwrap_or_else(|p| p.into_inner()).grid.push((ch, v.clone()));
     }
     v
 }
 
 fn chosen() -> Result<(u32, u32, Shape), String> {
     let (_, ch, tag) = lead().ok_or("not playing Jason or Lucia")?;
-    if let Some((c, sh)) = S.lock().unwrap().want
+    if let Some((c, sh)) = S.lock().unwrap_or_else(|p| p.into_inner()).want
         && c == ch
     {
         return Ok((ch, tag, sh));
     }
     let o = *objects(ch, tag).first().ok_or("body state not found")?;
     let sh = state(o, ch, tag).and_then(|(s, ..)| shape_at(s)).ok_or("body state moved, try again")?;
-    let mut s = S.lock().unwrap();
+    let mut s = S.lock().unwrap_or_else(|p| p.into_inner());
     if !s.orig.iter().any(|x| x.0 == ch) {
         s.orig.push((ch, sh));
     }
@@ -285,7 +285,7 @@ pub fn step(k: usize, fwd: bool) -> String {
     if k < 2 && let Some(&(.., t)) = g.iter().find(|x| x.0 == sh.muscle && x.1 == sh.weight) {
         sh.kind = t;
     }
-    S.lock().unwrap().want = Some((ch, sh));
+    S.lock().unwrap_or_else(|p| p.into_inner()).want = Some((ch, sh));
     format!("{} (Apply to change the body)", label(k))
 }
 
@@ -298,7 +298,7 @@ pub fn slider(k: usize) -> (Option<usize>, usize) {
     if k >= 3 {
         return (None, 1);
     }
-    let s = S.lock().unwrap();
+    let s = S.lock().unwrap_or_else(|p| p.into_inner());
     let n = s.want.and_then(|(ch, _)| s.grid.iter().find(|g| g.0 == ch)).map_or([4, 5, TYPES], |g| steps(&g.1));
     let v = s.want.map(|(_, sh)| [sh.weight, sh.muscle, sh.kind][k] as usize);
     (v.map(|v| v.min(n[k] - 1)), n[k])
@@ -309,7 +309,7 @@ pub fn label(k: usize) -> String {
         return String::new();
     }
     let name = tr(["Weight", "Muscle", "Body Type"][k]);
-    match S.lock().unwrap().want {
+    match S.lock().unwrap_or_else(|p| p.into_inner()).want {
         None => format!("{name}: {}", tr("(Right to read)")),
         Some((_, sh)) if k == 2 && sh.kind == 16 => format!("{name}: {}", tr("bodybuilder")),
         Some((_, sh)) => format!("{name}: {}", [sh.weight, sh.muscle, sh.kind][k]),
@@ -317,8 +317,8 @@ pub fn label(k: usize) -> String {
 }
 
 pub fn reset() {
-    let orig = std::mem::take(&mut S.lock().unwrap().orig);
-    S.lock().unwrap().want = None;
+    let orig = std::mem::take(&mut S.lock().unwrap_or_else(|p| p.into_inner()).orig);
+    S.lock().unwrap_or_else(|p| p.into_inner()).want = None;
     let id = lead().map(|l| l.1);
     for (ch, sh) in orig {
         let Some(&(pid, _, tag)) = LEADS.iter().find(|l| l.1 == ch) else { continue };

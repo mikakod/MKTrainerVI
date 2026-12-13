@@ -277,10 +277,13 @@ pub fn apply_look(g: &Game) -> String {
     refresh_look_meta(g);
     // Prefer selected NPC; otherwise next_outfit's nearest-or-refuse-player path.
     if let Some(e) = crate::inspector::selected().filter(|&e| crate::people::valid_ped_ptr(e)) {
-        let base = g.base;
+        let g2 = *g;
         let nth = LOOK.load(Ordering::Relaxed);
         if let Some(h) = crate::scriptthread::call(move || {
-            let h = crate::scriptthread::handle_of(base, e);
+            if !crate::spawn::is_live_ped(&g2, e) || !crate::people::valid_ped_ptr(e) {
+                return None;
+            }
+            let h = crate::scriptthread::handle_of(g2.base, e);
             (h[0] != 0).then_some(h)
         })
         .flatten()

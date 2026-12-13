@@ -8,10 +8,10 @@
 use crate::lang::tr;
 use crate::log;
 use crate::mem::{ptr_ok, read};
-use crate::scriptthread::{cmd, game_base, native};
+use crate::scriptthread::{cmd, game_base};
 use std::collections::BTreeSet;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 const PREPARE_MUSIC_EVENT: u64 = 0x5725_91FA_22E2_583C;
 const TRIGGER_MUSIC_EVENT: u64 = 0x4B2B_D70B_FA29_E6A0;
@@ -28,6 +28,7 @@ const CACHE_HEADER: &str = "# mktrainervi-music-cache v1";
 
 static SEL: AtomicUsize = AtomicUsize::new(0);
 static LAST: AtomicU32 = AtomicU32::new(0);
+static PLAYING: AtomicBool = AtomicBool::new(false);
 static EVENTS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
 fn events() -> Vec<u32> {
@@ -140,8 +141,17 @@ fn refresh_list() {
     set_events(set.into_iter().collect());
 }
 
-fn playing() -> bool {
-    native(AUDIO_IS_MUSIC_PLAYING, &[]).is_some_and(|r| r[0] & 0xff != 0)
+fn playing_on_script_thread() -> bool {
+    cmd(AUDIO_IS_MUSIC_PLAYING, &[]).is_some_and(|r| r[0] & 0xff != 0)
+}
+
+/// Refreshes playing status on the script thread (called from worker while menu is open).
+pub fn refresh() {
+    if LAST.load(Ordering::Relaxed) != 0 {
+        PLAYING.store(playing_on_script_thread(), Ordering::Relaxed);
+    } else {
+        PLAYING.store(false, Ordering::Relaxed);
+    }
 }
 
 pub fn line() -> String {
@@ -152,7 +162,7 @@ pub fn line() -> String {
     }
     let i = SEL.load(Ordering::Relaxed) % list.len();
     let h = list[i];
-    let mark = if LAST.load(Ordering::Relaxed) == h && playing() { " *" } else { "" };
+    let mark = if LAST.load(Ordering::Relaxed) == h && PLAYING.load(Ordering::Relaxed) { " *" } else { "" };
     format!("{}: {:08x} ({}/{}){mark}", tr("Mission Score"), h, i + 1, list.len())
 }
 
@@ -183,6 +193,7 @@ pub fn play() -> String {
         && cmd(TRIGGER_MUSIC_EVENT, &[u64::from(h)]).is_some_and(|r| r[0] & 0xff != 0);
     if ok {
         LAST.store(h, Ordering::Relaxed);
+        PLAYING.store(true, Ordering::Relaxed);
         merge_into_cache(&[h]);
         log!("music: triggered {h:08x}");
         format!("{}: {:08x}", tr("playing"), h)
@@ -202,9 +213,10 @@ pub fn stop() -> String {
     let _ = cmd(OVERRIDE_MUSIC_EVENT_STOP, &[u64::from(CLEANUP_HASH)]);
     let _ = cmd(CANCEL_MUSIC_EVENT, &[u64::from(CLEANUP_HASH)]);
     log!("music: stop last={last:08x} cancel_ok={cancelled}");
-    if playing() && last != 0 {
+    if playing_on_script_thread() && last != 0 {
         // One more cancel pass if the engine still reports music.
         let _ = cmd(CANCEL_MUSIC_EVENT, &[u64::from(last)]);
     }
+    PLAYING.store(false, Ordering::Relaxed);
     tr("score stopped").into()
 }

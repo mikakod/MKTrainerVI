@@ -5,12 +5,19 @@ use crate::mem::read;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::System::Diagnostics::Debug::{CONTEXT, FlushInstructionCache, GetThreadContext};
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+};
 use windows_sys::Win32::System::Memory::{
     MEM_COMMIT, MEM_IMAGE, MEM_RELEASE, MEM_RESERVE, MEMORY_BASIC_INFORMATION,
     PAGE_EXECUTE_READWRITE, VirtualAlloc, VirtualFree, VirtualProtect, VirtualQuery,
 };
-use windows_sys::Win32::System::Threading::GetCurrentProcess;
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId, OpenThread, ResumeThread,
+    SuspendThread, THREAD_GET_CONTEXT, THREAD_SUSPEND_RESUME,
+};
 
 const SITE: u64 = 0x0112_9a48;
 const EXPECT: u64 = u64::from_le_bytes([0x48, 0x89, 0xd9, 0xff, 0x50, 0x28, 0x44, 0x89]);
@@ -112,7 +119,15 @@ fn alloc_near(target: u64) -> Option<u64> {
             return None;
         }
         let p = unsafe { VirtualAlloc(at as *const _, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE) };
-        (!p.is_null() && i32::try_from(p as i64 - (target as i64 + 5)).is_ok()).then_some(p as u64)
+        if p.is_null() {
+            return None;
+        }
+        if i32::try_from(p as i64 - (target as i64 + 5)).is_ok() {
+            Some(p as u64)
+        } else {
+            unsafe { VirtualFree(p, 0, MEM_RELEASE) };
+            None
+        }
     };
     for k in 1..30_000u64 {
         let off = k * 0x1_0000;
@@ -146,6 +161,90 @@ fn trampoline(back: u64) -> Vec<u8> {
     c
 }
 
+/// Suspends all other threads in the current process using only stack storage
+/// and kernel syscalls (no heap allocations or locks while threads are frozen)
+/// so multi-instruction prologues cannot be patched underneath a live RIP.
+struct FreezeGuard {
+    handles: [HANDLE; 1024],
+    len: usize,
+}
+
+impl FreezeGuard {
+    unsafe fn freeze_avoiding(at: u64, len: u64) -> Option<Self> {
+        const CONTEXT_CONTROL_AMD64: u32 = 0x0010_0001;
+        #[repr(C, align(16))]
+        struct AlignedContext(CONTEXT);
+
+        let pid = unsafe { GetCurrentProcessId() };
+        let me = unsafe { GetCurrentThreadId() };
+        let end = at.saturating_add(len);
+
+        for _ in 0..24 {
+            let mut tids = [0u32; 1024];
+            let mut n_tids = 0usize;
+            let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+            if snap != INVALID_HANDLE_VALUE && !snap.is_null() {
+                let mut te: THREADENTRY32 = unsafe { std::mem::zeroed() };
+                te.dwSize = size_of::<THREADENTRY32>() as u32;
+                if unsafe { Thread32First(snap, &mut te) } != 0 {
+                    loop {
+                        if te.th32OwnerProcessID == pid && te.th32ThreadID != me && n_tids < tids.len() {
+                            tids[n_tids] = te.th32ThreadID;
+                            n_tids += 1;
+                        }
+                        if unsafe { Thread32Next(snap, &mut te) } == 0 {
+                            break;
+                        }
+                    }
+                }
+                unsafe { CloseHandle(snap) };
+            }
+
+            let mut guard = FreezeGuard { handles: [std::ptr::null_mut(); 1024], len: 0 };
+            let mut conflict = false;
+            for &tid in &tids[..n_tids] {
+                let h = unsafe { OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, 0, tid) };
+                if h.is_null() {
+                    continue;
+                }
+                if unsafe { SuspendThread(h) } == u32::MAX {
+                    unsafe { CloseHandle(h) };
+                    continue;
+                }
+                guard.handles[guard.len] = h;
+                guard.len += 1;
+                let mut ctx = AlignedContext(unsafe { std::mem::zeroed() });
+                ctx.0.ContextFlags = CONTEXT_CONTROL_AMD64;
+                if unsafe { GetThreadContext(h, &mut ctx.0) } != 0 {
+                    let rip = ctx.0.Rip;
+                    if rip >= at && rip < end {
+                        conflict = true;
+                        break;
+                    }
+                }
+            }
+            if !conflict {
+                return Some(guard);
+            }
+            // Drop resumes all suspended threads before we yield and retry.
+            drop(guard);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        None
+    }
+}
+
+impl Drop for FreezeGuard {
+    fn drop(&mut self) {
+        for &h in &self.handles[..self.len] {
+            unsafe {
+                ResumeThread(h);
+                CloseHandle(h);
+            }
+        }
+    }
+}
+
 pub(crate) unsafe fn poke_byte(at: u64, value: u8) -> bool {
     let _guard = CODE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let page = at & !0xfff;
@@ -174,6 +273,10 @@ pub(crate) unsafe fn store_code(at: u64, value: u64) -> bool {
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
+    let Some(_frozen) = (unsafe { FreezeGuard::freeze_avoiding(at, 8) }) else {
+        log!("vmhook: thread stayed inside patch range at {at:#x}; skipping patch");
+        return false;
+    };
     let page1 = at & !0xfff;
     let page2 = (at + 7) & !0xfff;
     let mut old1 = 0u32;

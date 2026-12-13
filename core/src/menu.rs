@@ -917,10 +917,20 @@ pub(crate) fn is_overlay(h: HWND) -> bool {
 }
 static THREAD: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
 static VEH_SCAN_THREAD: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
+static PED_SCAN_THREAD: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
+static WORLD_SCAN_THREAD: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
+static CLOTHES_THREAD: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
 static VEH_SCANNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static PED_SCANNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static WORLD_SCANNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static LAST_WORLD_HARVEST: Mutex<Option<(std::time::Instant, [f32; 3])>> = Mutex::new(None);
+
+fn store_bg_thread(slot: &Mutex<Option<JoinHandle<()>>>, handle: JoinHandle<()>) {
+    let old = slot.lock().unwrap_or_else(|p| p.into_inner()).replace(handle);
+    if let Some(t) = old {
+        let _ = t.join();
+    }
+}
 
 fn world_entries(models: Vec<crate::props::WorldModel>, building: bool) -> Vec<Entry> {
     models
@@ -987,13 +997,14 @@ pub(crate) fn preload_world_models(g: &Game) {
     let pos = crate::game::player_ped(g).ok().and_then(crate::game::world_position).unwrap_or([0.0; 3]);
     *LAST_WORLD_HARVEST.lock().unwrap_or_else(|p| p.into_inner()) = Some((std::time::Instant::now(), pos));
     let g_copy = *g;
-    std::thread::spawn(move || {
+    let t = std::thread::spawn(move || {
         crate::guard("world model harvest", || {
             let (p, b) = crate::props::harvest_world(&g_copy);
             apply_world_models(p, b);
         });
         WORLD_SCANNING.store(false, Ordering::SeqCst);
     });
+    store_bg_thread(&WORLD_SCAN_THREAD, t);
 }
 
 /// Lightweight background hook: when the player moves > 120 m (at most once every 20 s),
@@ -1037,13 +1048,14 @@ pub(crate) fn harvest_world_tick(g: &Game) {
         return;
     }
     let g_copy = *g;
-    std::thread::spawn(move || {
+    let t = std::thread::spawn(move || {
         crate::guard("world model harvest", || {
             let (p, b) = crate::props::harvest_world(&g_copy);
             apply_world_models(p, b);
         });
         WORLD_SCANNING.store(false, Ordering::SeqCst);
     });
+    store_bg_thread(&WORLD_SCAN_THREAD, t);
 }
 
 fn vehicle_entries(found: Vec<crate::vehicles::Discovered>) -> Vec<Entry> {
@@ -1144,7 +1156,7 @@ pub(crate) fn preload_people(g: &Game) {
         return;
     }
     let g_copy = *g;
-    std::thread::spawn(move || {
+    let t = std::thread::spawn(move || {
         crate::guard("people scan", || {
             let found = crate::people::discover(&g_copy);
             if !found.is_empty() {
@@ -1153,6 +1165,7 @@ pub(crate) fn preload_people(g: &Game) {
         });
         PED_SCANNING.store(false, Ordering::SeqCst);
     });
+    store_bg_thread(&PED_SCAN_THREAD, t);
 }
 
 pub(crate) fn preload_vehicles(g: &Game) {
@@ -1173,7 +1186,7 @@ pub(crate) fn preload_vehicles(g: &Game) {
         });
         VEH_SCANNING.store(false, Ordering::SeqCst);
     });
-    *VEH_SCAN_THREAD.lock().unwrap_or_else(|p| p.into_inner()) = Some(t);
+    store_bg_thread(&VEH_SCAN_THREAD, t);
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -1325,7 +1338,7 @@ fn rebuild(m: &mut Menu) {
     let Some(kind) = m.at else {
         m.rows = match m.section {
             Some(k) => {
-                let h = *HERE.lock().unwrap();
+                let h = *HERE.lock().unwrap_or_else(|p| p.into_inner());
                 SECTIONS[k].2.iter().filter(|&&i| applies(i, &h)).map(|&i| item_row(i)).collect()
             }
             None => std::iter::once(Row::Search)
@@ -1397,7 +1410,7 @@ fn row_label(m: &Menu, r: &Row) -> String {
         }
         Row::Car(k) => m.cars.as_ref().and_then(|c| c.1.get(*k)).map_or(String::new(), |c| c.1.clone()),
         Row::Pick(w, k) => {
-            let h = *HERE.lock().unwrap();
+            let h = *HERE.lock().unwrap_or_else(|p| p.into_inner());
             let (name, active) = match (*w, k.checked_sub(1)) {
                 (_, None) => (tr("Natural (game decides)"), if *w == 0 { crate::character::BOND.load(Ordering::Relaxed) } else { crate::character::TEMPER[*w - 1].load(Ordering::Relaxed) } == 0),
                 (0, Some(s)) => (if s == 1 && h.partners { "Partners in Crime" } else { crate::character::STATES[s] }, crate::character::BOND.load(Ordering::Relaxed) == *k),
@@ -1425,8 +1438,8 @@ fn row_label(m: &Menu, r: &Row) -> String {
             125 => format!("{}  \u{25b8}  ({})", tr(ROOT[125]), m.cats[Kind::Song as usize].len()),
             212 => format!("{}  \u{25b8}  ({})", tr(ROOT[212]), m.cats[Kind::Place as usize].len()),
             7 | 20 | 21 | 34 | 89 | 127 => format!("{}  \u{25b8}", tr(ROOT[*i])),
-            50 => format!("{}: {}  \u{25b8}", tr(ROOT[50]), HERE.lock().unwrap().bond),
-            65 | 79 => format!("{}: {}  \u{25b8}", tr(ROOT[*i]), HERE.lock().unwrap().tempers[usize::from(*i == 79)]),
+            50 => format!("{}: {}  \u{25b8}", tr(ROOT[50]), HERE.lock().unwrap_or_else(|p| p.into_inner()).bond),
+            65 | 79 => format!("{}: {}  \u{25b8}", tr(ROOT[*i]), HERE.lock().unwrap_or_else(|p| p.into_inner()).tempers[usize::from(*i == 79)]),
             25 => format!("{}: {}", tr(ROOT[25]), if crate::wanted::NEVER.load(std::sync::atomic::Ordering::Relaxed) { tr("on") } else { tr("off") }),
             26..=28 => {
                 let f = [&crate::player::GOD, &crate::player::AMMO, &crate::player::STAMINA][*i - 26];
@@ -1435,7 +1448,7 @@ fn row_label(m: &Menu, r: &Row) -> String {
             t if t == TOGGLE + 5 || t == TOGGLE + 6 => crate::toggles::level_label(t - TOGGLE - 5),
             t if t == TOGGLE + 43 => crate::toggles::vignette_label(),
             k @ TOGGLE.. => crate::toggles::NAMES.get(k - TOGGLE).map_or_else(String::new, |&name| format!("{}: {}", tr(name), if crate::toggles::is_on(k - TOGGLE) { tr("on") } else { tr("off") })),
-            40 => if HERE.lock().unwrap().locked { tr("Unlock Car") } else { tr("Lock Car") }.into(),
+            40 => if HERE.lock().unwrap_or_else(|p| p.into_inner()).locked { tr("Unlock Car") } else { tr("Lock Car") }.into(),
             41 => format!("{}: {}", tr(ROOT[41]), tr(crate::toggles::WEATHERS[crate::toggles::WEATHER.load(Ordering::Relaxed) as usize % crate::toggles::WEATHERS.len()].0)),
             43 => crate::toggles::fly_label(),
             31 => format!("{}: {}", tr(ROOT[31]), tr(TIMES[TIME.load(Ordering::Relaxed) % TIMES.len()].1)),
@@ -1454,14 +1467,14 @@ fn row_label(m: &Menu, r: &Row) -> String {
                 };
                 format!("{}: {val}", tr(ROOT[i]))
             }
-            85 => match crate::wallet::BALANCES.lock().unwrap().as_str() {
+            85 => match crate::wallet::BALANCES.lock().unwrap_or_else(|p| p.into_inner()).as_str() {
                 "" => format!("{}: {}", tr(ROOT[85]), tr("reading...")),
                 b => format!("{}: {b}", tr(ROOT[85])),
             },
             68 => crate::car::lights_label(),
             72 => format!("{}: {}", tr(ROOT[72]), if crate::car::AUTOPILOT.load(Ordering::Relaxed) { tr("on") } else { tr("off") }),
             70 => format!("{}: {}", tr(ROOT[70]), if crate::car::HAZARDS.load(Ordering::Relaxed) { tr("on") } else { tr("off") }),
-            52 => match HERE.lock().unwrap().crime {
+            52 => match HERE.lock().unwrap_or_else(|p| p.into_inner()).crime {
                 0 => format!("{}: {}", tr(ROOT[52]), tr("none")),
                 n => format!("{}: {n} / 6", tr(ROOT[52])),
             },
@@ -1674,13 +1687,14 @@ fn start_clothes(g: &Game) -> String {
         j.done = None;
     }
     let g = *g;
-    std::thread::spawn(move || {
+    let t = std::thread::spawn(move || {
         let s = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::outfit::toggle(&g))).unwrap_or_else(|_| "clothes change failed".into());
         log!("menu: {s}");
         let mut j = CLOTHES_JOB.lock().unwrap_or_else(|p| p.into_inner());
         j.busy = false;
         j.done = Some(s);
     });
+    store_bg_thread(&CLOTHES_THREAD, t);
     "working...".into()
 }
 
@@ -1804,7 +1818,7 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
                 .flatten();
                 match r {
                     Some(s) => {
-                        HERE.lock().unwrap().locked = s > 1;
+                        HERE.lock().unwrap_or_else(|p| p.into_inner()).locked = s > 1;
                         if s > 1 { format!("car locked ({s})") } else { format!("car unlocked ({s})") }
                     }
                     None => "could not lock".into(),
@@ -1820,12 +1834,12 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
         97 => crate::body::apply(g),
         85 => {
             crate::wallet::refresh(g);
-            crate::wallet::BALANCES.lock().unwrap().clone()
+            crate::wallet::BALANCES.lock().unwrap_or_else(|p| p.into_inner()).clone()
         }
         86 => {
             static ARMED: Mutex<Option<std::time::Instant>> = Mutex::new(None);
-            if !ARMED.lock().unwrap().take().is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(3)) {
-                *ARMED.lock().unwrap() = Some(std::time::Instant::now());
+            if !ARMED.lock().unwrap_or_else(|p| p.into_inner()).take().is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(3)) {
+                *ARMED.lock().unwrap_or_else(|p| p.into_inner()) = Some(std::time::Instant::now());
                 return "Press again to empty the bank (the money is gone for good)".into();
             }
             crate::wallet::empty_bank(g)
@@ -1979,9 +1993,9 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
         }
         80 => {
             static ARMED: Mutex<Option<std::time::Instant>> = Mutex::new(None);
-            let armed = ARMED.lock().unwrap().take().is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(3));
+            let armed = ARMED.lock().unwrap_or_else(|p| p.into_inner()).take().is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(3));
             if !armed {
-                *ARMED.lock().unwrap() = Some(std::time::Instant::now());
+                *ARMED.lock().unwrap_or_else(|p| p.into_inner()) = Some(std::time::Instant::now());
                 return "Press again to reset everything".into();
             }
             crate::settings::reset_all(g)
@@ -2067,7 +2081,7 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
             let i = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % parts.len();
             let whole = crate::spawn::LAST_PRESET.load(std::sync::atomic::Ordering::Relaxed);
             crate::spawn::PRESET.store(whole, std::sync::atomic::Ordering::Relaxed);
-            crate::spawn::HOLDER_SET.lock().unwrap().push((2, 0xffff_ffff_0000_0000 | u64::from(parts[i])));
+            crate::spawn::HOLDER_SET.lock().unwrap_or_else(|p| p.into_inner()).push((2, 0xffff_ffff_0000_0000 | u64::from(parts[i])));
             crate::spawn::delete_one(g, v);
             format!("upgrade {}/{} ({:#x}): {}", i + 1, parts.len(), parts[i], spawn_entry(g, Kind::Vehicle, "upgrade", hash, 5.0))
         }
@@ -2215,7 +2229,7 @@ fn slider(i: usize) -> Option<(Option<usize>, usize)> {
         42 => at(CORNER.load(Ordering::Relaxed), CORNERS.len()),
         187 => at(THEME.load(Ordering::Relaxed), THEMES.len()),
         98 => Some((Some(crate::lang::slider().0), crate::lang::slider().1)),
-        52 => at(HERE.lock().unwrap().crime, 7),
+        52 => at(HERE.lock().unwrap_or_else(|p| p.into_inner()).crime, 7),
         31 => at(TIME.load(Ordering::Relaxed), TIMES.len()),
         12 => at1(DIRT.load(Ordering::Relaxed), DIRTS.len()),
         64 => at1(QUICK.load(Ordering::Relaxed), QUICK_PICKS.len()),
@@ -2382,14 +2396,21 @@ static HERE: Mutex<Here> = Mutex::new(Here { car: false, damaged: false, flipped
 fn sense(g: &Game) -> Here {
     let near = crate::spawn::nearest_vehicle(g, 3.0);
     TRACKED.store(near.is_some_and(|v| crate::spawn::has_item(g, v, crate::spawn::ADVANCED_TRACKER)), Ordering::Relaxed);
-    let base = g.base;
+    let g2 = *g;
     crate::scriptthread::call(move || {
         use crate::scriptthread::{PLAYER_PED_ID, native};
         let lo = |r: Option<[u64; 4]>| r.map_or(0.0, |r| f32::from_bits(r[0] as u32));
         let Some(r) = native(PLAYER_PED_ID, &[]) else { return Here::default() };
         let p = [r[0], r[1]];
         let inside = native(0xE5D1_5782_9F6B_52FE, &[p[0], p[1], 0]).map(|r| [r[0], r[1]]).filter(|v| v[0] != 0);
-        let car = inside.or(near.map(|v| crate::scriptthread::handle_of(base, v)));
+        let car = inside.or_else(|| {
+            let v = near?;
+            if !crate::spawn::is_live_vehicle(&g2, v) {
+                return None;
+            }
+            let h = crate::scriptthread::handle_of(g2.base, v);
+            (h[0] != 0).then_some(h)
+        });
         let int = |r: Option<[u64; 4]>| r.map_or(0, |r| r[0] as u32 as i32);
         let health = int(native(0x158C_3F08_7DC9_7878, &p));
         let max = int(native(0x17CD_B10C_B8FF_5BE9, &p));
@@ -2444,11 +2465,11 @@ fn dim_reason(i: usize, h: &Here) -> Option<&'static str> {
 
 fn refresh_here(g: &Game) {
     static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
-    if !MENU.lock().unwrap().open {
+    if !MENU.lock().unwrap_or_else(|p| p.into_inner()).open {
         return;
     }
     {
-        let mut last = LAST.lock().unwrap();
+        let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
         if last.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(1)) {
             return;
         }
@@ -2457,9 +2478,10 @@ fn refresh_here(g: &Game) {
     let was_tracked = TRACKED.load(Ordering::Relaxed);
     let h = sense(g);
     crate::radio::refresh();
+    crate::music::refresh();
     crate::law::refresh();
     crate::worldtime::refresh();
-    let changed = std::mem::replace(&mut *HERE.lock().unwrap(), h) != h || was_tracked != TRACKED.load(Ordering::Relaxed);
+    let changed = std::mem::replace(&mut *HERE.lock().unwrap_or_else(|p| p.into_inner()), h) != h || was_tracked != TRACKED.load(Ordering::Relaxed);
     let mut m = MENU.lock().unwrap_or_else(|p| p.into_inner());
     if changed && m.at.is_none() && m.var.is_none() && m.cars.is_none() && m.pick.is_none() && !m.slots && !m.saved && !m.tracks {
         if m.sel.is_empty() {
@@ -2599,11 +2621,11 @@ fn hide_overlay(h: HWND, on: bool) {
 
 fn watch(g: &Game) {
     static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
-    if MENU.lock().unwrap().open || !prompts_on() || crate::director::clean_on() {
+    if MENU.lock().unwrap_or_else(|p| p.into_inner()).open || !prompts_on() || crate::director::clean_on() {
         return;
     }
     {
-        let mut last = LAST.lock().unwrap();
+        let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
         if last.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(2)) {
             return;
         }
@@ -2611,7 +2633,7 @@ fn watch(g: &Game) {
     }
     let tracked_before = TRACKED.load(Ordering::Relaxed);
     let h = sense(g);
-    let before = std::mem::replace(&mut *HERE.lock().unwrap(), h);
+    let before = std::mem::replace(&mut *HERE.lock().unwrap_or_else(|p| p.into_inner()), h);
     let tracked = TRACKED.load(Ordering::Relaxed);
     let new = if tracked && !tracked_before {
         Some(("Advanced tracker in this car", None, 32))
@@ -2625,7 +2647,7 @@ fn watch(g: &Game) {
         None
     };
     if let Some((text, section, action)) = new {
-        *PROMPT.lock().unwrap() = Some((text, section, action, std::time::Instant::now()));
+        *PROMPT.lock().unwrap_or_else(|p| p.into_inner()) = Some((text, section, action, std::time::Instant::now()));
     }
 }
 
@@ -2639,7 +2661,7 @@ fn closed_banner() -> Option<(String, bool)> {
     if let Some((t, ..)) = prompt() {
         return Some((t.to_string(), true));
     }
-    let mut r = TOAST_CLOSED.lock().unwrap();
+    let mut r = TOAST_CLOSED.lock().unwrap_or_else(|p| p.into_inner());
     if r.as_ref().is_some_and(|(_, t)| t.elapsed() > std::time::Duration::from_secs(3)) {
         *r = None;
     }
@@ -2650,7 +2672,7 @@ fn prompt() -> Option<(&'static str, Option<usize>, usize)> {
     if !prompts_on() {
         return None;
     }
-    let mut p = PROMPT.lock().unwrap();
+    let mut p = PROMPT.lock().unwrap_or_else(|p| p.into_inner());
     if p.is_some_and(|(.., t)| t.elapsed() > PROMPT_FOR) {
         *p = None;
     }
@@ -2693,12 +2715,12 @@ pub fn tick(g: &Game) {
         let down = !capturing && crate::hotkey::pressed_bind(KEY_ACT.load(Ordering::Relaxed));
         if down && !HELD.swap(true, Ordering::Relaxed) {
             if let Some((_, _, action)) = prompt() {
-                *PROMPT.lock().unwrap() = None;
+                *PROMPT.lock().unwrap_or_else(|p| p.into_inner()) = None;
                 let s = run_action(g, action);
                 log!("menu: prompt: {s}");
                 publish_status(s);
                 let shown = MENU.lock().unwrap_or_else(|p| p.into_inner()).status.clone();
-                *TOAST_CLOSED.lock().unwrap() = Some((shown, std::time::Instant::now()));
+                *TOAST_CLOSED.lock().unwrap_or_else(|p| p.into_inner()) = Some((shown, std::time::Instant::now()));
             }
         } else if !down {
             HELD.store(false, Ordering::Relaxed);
@@ -2737,7 +2759,7 @@ pub fn tick(g: &Game) {
                 }
                 rebuild(&mut m);
                 if m.open && let Some((_, section, action)) = prompt() {
-                    *PROMPT.lock().unwrap() = None;
+                    *PROMPT.lock().unwrap_or_else(|p| p.into_inner()) = None;
                     go_to(&mut m, section, Row::Action(action));
                 }
             } else {
@@ -2746,7 +2768,7 @@ pub fn tick(g: &Game) {
                     rebuild(&mut m);
                 }
                 if m.open && let Some((_, section, action)) = prompt() {
-                    *PROMPT.lock().unwrap() = None;
+                    *PROMPT.lock().unwrap_or_else(|p| p.into_inner()) = None;
                     go_to(&mut m, section, Row::Action(action));
                 }
             }
@@ -2838,7 +2860,7 @@ pub fn tick(g: &Game) {
                         start_search(&mut m);
                     }
                 }
-                let here_now = *HERE.lock().unwrap();
+                let here_now = *HERE.lock().unwrap_or_else(|p| p.into_inner());
                 let on_slider = match m.rows.get(m.sel[level]) {
                     Some(&Row::Action(i)) if m.at.is_none() && slider(i).is_some() && dim_reason(i, &here_now).is_none() => Some(i),
                     _ => None,
@@ -3451,21 +3473,21 @@ const FLY_KEYS: [(usize, &str); 3] = [
 ];
 
 fn close_with(hint: &'static str) {
-    let mut m = MENU.lock().unwrap();
+    let mut m = MENU.lock().unwrap_or_else(|p| p.into_inner());
     m.open = false;
     OPEN.store(false, Ordering::Relaxed);
     end_search(&mut m);
-    KEYS.lock().unwrap().clear();
-    *TOAST_CLOSED.lock().unwrap() = Some((tr(hint).to_string(), std::time::Instant::now()));
+    KEYS.lock().unwrap_or_else(|p| p.into_inner()).clear();
+    *TOAST_CLOSED.lock().unwrap_or_else(|p| p.into_inner()) = Some((tr(hint).to_string(), std::time::Instant::now()));
 }
 
 /// Close without a toast (Clean Recording Mode).
 pub(crate) fn force_close() {
-    let mut m = MENU.lock().unwrap();
+    let mut m = MENU.lock().unwrap_or_else(|p| p.into_inner());
     m.open = false;
     OPEN.store(false, Ordering::Relaxed);
     end_search(&mut m);
-    KEYS.lock().unwrap().clear();
+    KEYS.lock().unwrap_or_else(|p| p.into_inner()).clear();
 }
 
 fn help(m: &Menu, r: &Row) -> &'static str {
@@ -3708,6 +3730,7 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
     }
 }
 
+#[derive(Hash, PartialEq, Eq)]
 enum Tail {
     None,
     Toggle(bool),
@@ -3737,19 +3760,29 @@ static TOAST: Mutex<Option<(String, std::time::Instant)>> = Mutex::new(None);
 
 include!(concat!(env!("OUT_DIR"), "/logo_meta.rs"));
 
+#[inline]
 fn sd_rbox(px: f32, py: f32, l: f32, t: f32, r: f32, b: f32, rad: f32) -> f32 {
     let (cx, cy) = ((l + r) * 0.5, (t + b) * 0.5);
     let (hw, hh) = ((r - l) * 0.5 - rad, (b - t) * 0.5 - rad);
     let (qx, qy) = ((px - cx).abs() - hw, (py - cy).abs() - hh);
-    qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - rad
+    let (mx, my) = (qx.max(0.0), qy.max(0.0));
+    let outside = if mx > 0.0 || my > 0.0 { (mx * mx + my * my).sqrt() } else { 0.0 };
+    outside + qx.max(qy).min(0.0) - rad
 }
 
+#[inline]
 fn blend_px(px: &mut [u32], a_map: &mut [u8], idx: usize, col: u32, alpha: f32) {
     let sa = alpha.clamp(0.0, 1.0);
     if sa <= 0.001 {
         return;
     }
-    let da = a_map[idx] as f32 / 255.0;
+    let da_u8 = a_map[idx];
+    if da_u8 == 0 {
+        px[idx] = col & 0x00ff_ffff;
+        a_map[idx] = (sa * 255.0).round().clamp(0.0, 255.0) as u8;
+        return;
+    }
+    let da = da_u8 as f32 / 255.0;
     let oa = sa + da * (1.0 - sa);
     if oa <= 0.001 {
         return;
@@ -3829,7 +3862,8 @@ fn paint_circle(px: &mut [u32], a_map: &mut [u8], w: i32, h: i32, cx: f32, cy: f
     let (y0, y1) = ((cy as i32 - pad).max(0), (cy as i32 + pad).min(h));
     for y in y0..y1 {
         for x in x0..x1 {
-            let d = (x as f32 + 0.5 - cx).hypot(y as f32 + 0.5 - cy) - rad;
+            let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
+            let d = (dx * dx + dy * dy).sqrt() - rad;
             let cov = (0.5 - d).clamp(0.0, 1.0);
             if cov > 0.0 {
                 blend_px(px, a_map, (y * w + x) as usize, col, alpha * cov);
@@ -3888,26 +3922,46 @@ fn sample_logo(u0: f32, u1: f32, v0: f32, v1: f32) -> (u32, f32) {
     ((ch(pr) << 16) | (ch(pg) << 8) | ch(pb), a)
 }
 
+struct ScaledLogo {
+    w: i32,
+    h: i32,
+    px: Vec<(u32, f32)>,
+}
+
+static LOGO_CACHE: Mutex<Option<ScaledLogo>> = Mutex::new(None);
+
 fn paint_logo_left(px: &mut [u32], a_map: &mut [u8], w: i32, h: i32, r_head: RECT, logo_w: i32, rad: f32, border: u32) {
     if LOGO_W == 0 || LOGO_H == 0 || logo_w <= 0 || LOGO_BGRA.len() < LOGO_W * LOGO_H * 4 {
         return;
     }
     let head_h = (r_head.bottom - r_head.top).max(1);
+    let mut cache = LOGO_CACHE.lock().unwrap_or_else(|p| p.into_inner());
+    if cache.as_ref().is_none_or(|c| c.w != logo_w || c.h != head_h) {
+        let mut scaled = Vec::with_capacity((logo_w * head_h) as usize);
+        for ly in 0..head_h {
+            let v0 = ly as f32 * LOGO_H as f32 / head_h as f32;
+            let v1 = (ly + 1) as f32 * LOGO_H as f32 / head_h as f32;
+            for lx in 0..logo_w {
+                let u0 = lx as f32 * LOGO_W as f32 / logo_w as f32;
+                let u1 = (lx + 1) as f32 * LOGO_W as f32 / logo_w as f32;
+                scaled.push(sample_logo(u0, u1, v0, v1));
+            }
+        }
+        *cache = Some(ScaledLogo { w: logo_w, h: head_h, px: scaled });
+    }
+    let scaled = &cache.as_ref().unwrap().px;
     let (l, t, rr, b) = (r_head.left as f32, r_head.top as f32, r_head.right as f32, r_head.bottom as f32);
     let x_end = (r_head.left + logo_w).min(r_head.right).min(w);
     let feather = (logo_w / 10).max(1) as f32;
     for y in r_head.top.max(0)..r_head.bottom.min(h) {
-        let v0 = (y - r_head.top) as f32 * LOGO_H as f32 / head_h as f32;
-        let v1 = (y + 1 - r_head.top) as f32 * LOGO_H as f32 / head_h as f32;
+        let row_off = ((y - r_head.top) * logo_w) as usize;
         for x in r_head.left.max(0)..x_end {
             let d = sd_rbox(x as f32 + 0.5, y as f32 + 0.5, l, t, rr, b, rad);
             let fill_cov = (0.5 - d).clamp(0.0, 1.0);
             if fill_cov <= 0.0 {
                 continue;
             }
-            let u0 = (x - r_head.left) as f32 * LOGO_W as f32 / logo_w as f32;
-            let u1 = (x + 1 - r_head.left) as f32 * LOGO_W as f32 / logo_w as f32;
-            let (col, sa) = sample_logo(u0, u1, v0, v1);
+            let (col, sa) = scaled[row_off + (x - r_head.left) as usize];
             let fade = if LOGO_OPAQUE_RIGHT {
                 ((r_head.left + logo_w - x) as f32 / feather).clamp(0.0, 1.0)
             } else {
@@ -3925,37 +3979,189 @@ fn paint_logo_left(px: &mut [u32], a_map: &mut [u8], w: i32, h: i32, r_head: REC
     }
 }
 
-fn wrapped_height(text: &str, width: i32, font_px: i32) -> i32 {
-    if text.is_empty() || width < 8 {
-        return 0;
-    }
-    unsafe {
-        let screen = GetDC(std::ptr::null_mut());
-        let dc = CreateCompatibleDC(screen);
-        if dc.is_null() {
-            ReleaseDC(std::ptr::null_mut(), screen);
-            return font_px + font_px / 2;
+struct MenuFonts {
+    client_h: i32,
+    face: &'static str,
+    rtl: bool,
+    f_brand: HFONT,
+    f_bar: HFONT,
+    f_row: HFONT,
+    f_small: HFONT,
+    f_foot: HFONT,
+    f_ver: HFONT,
+    f_arrow: HFONT,
+    hint_h: i32,
+}
+
+impl Drop for MenuFonts {
+    fn drop(&mut self) {
+        unsafe {
+            for f in [self.f_brand, self.f_bar, self.f_row, self.f_small, self.f_foot, self.f_ver, self.f_arrow] {
+                if !f.is_null() {
+                    DeleteObject(f);
+                }
+            }
         }
-        let face = wide(crate::lang::font("Segoe UI"));
-        let font = CreateFontW(-font_px, 0, 0, 0, 500, 0, 0, 0, DEFAULT_CHARSET as u32, 0, 0, CLEARTYPE_QUALITY as u32, 0, face.as_ptr());
-        let old = SelectObject(dc, font);
-        let t = wide(text);
-        let mut r = RECT { left: 0, top: 0, right: width, bottom: 0 };
-        let rtl_flag = if crate::lang::rtl() { DT_RTLREADING } else { 0 };
-        DrawTextW(dc, t.as_ptr(), (t.len() - 1) as i32, &mut r, DT_WORDBREAK | DT_CALCRECT | DT_NOPREFIX | DT_LEFT | rtl_flag);
-        SelectObject(dc, old);
-        DeleteObject(font);
-        DeleteDC(dc);
-        ReleaseDC(std::ptr::null_mut(), screen);
-        (r.bottom - r.top).max(font_px)
     }
 }
 
-fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
+#[derive(Clone, Copy)]
+struct MenuFontHandles {
+    f_brand: HFONT,
+    f_bar: HFONT,
+    f_row: HFONT,
+    f_small: HFONT,
+    f_foot: HFONT,
+    f_ver: HFONT,
+    f_arrow: HFONT,
+    hint_h: i32,
+}
+
+impl MenuFonts {
+    fn handles(&self) -> MenuFontHandles {
+        MenuFontHandles {
+            f_brand: self.f_brand,
+            f_bar: self.f_bar,
+            f_row: self.f_row,
+            f_small: self.f_small,
+            f_foot: self.f_foot,
+            f_ver: self.f_ver,
+            f_arrow: self.f_arrow,
+            hint_h: self.hint_h,
+        }
+    }
+}
+
+thread_local! {
+    static MENU_FONTS: std::cell::RefCell<Option<MenuFonts>> = const { std::cell::RefCell::new(None) };
+    static A_MAP: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+unsafe fn menu_fonts_for(screen: HDC, client_h: i32, cw: i32, s: &impl Fn(i32) -> i32, face: &'static str, rtl: bool) -> MenuFontHandles {
+    if let Some(h) = MENU_FONTS.with(|mf| {
+        mf.borrow()
+            .as_ref()
+            .filter(|f| f.client_h == client_h && f.face == face && f.rtl == rtl)
+            .map(MenuFonts::handles)
+    }) {
+        return h;
+    }
     unsafe {
-        let (title, lines, sel, total, first, win, status, hint, foot_keys) = {
-            let m = MENU.lock().unwrap_or_else(|p| p.into_inner());
-            let here_now = *HERE.lock().unwrap();
+        let wface = wide(face);
+        let mk = |size: i32, weight: i32| {
+            CreateFontW(-s(size), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET as u32, 0, 0, CLEARTYPE_QUALITY as u32, 0, wface.as_ptr())
+        };
+        let f_brand = mk(13, 800);
+        let f_bar = mk(16, 700);
+        let f_row = mk(18, 600);
+        let f_small = mk(13, 700);
+        let f_foot = mk(13, 500);
+        let f_ver = mk(9, 400);
+        let f_arrow = mk(26, 600);
+        let font_px = s(13);
+        let line_h = {
+            let width = cw - s(44);
+            if width < 8 {
+                0
+            } else {
+                let dc = CreateCompatibleDC(screen);
+                if dc.is_null() {
+                    font_px + font_px / 2
+                } else {
+                    let old = SelectObject(dc, f_foot);
+                    let t = wide("Ag");
+                    let mut r = RECT { left: 0, top: 0, right: width, bottom: 0 };
+                    let rtl_flag = if rtl { DT_RTLREADING } else { 0 };
+                    DrawTextW(dc, t.as_ptr(), (t.len() - 1) as i32, &mut r, DT_WORDBREAK | DT_CALCRECT | DT_NOPREFIX | DT_LEFT | rtl_flag);
+                    SelectObject(dc, old);
+                    DeleteDC(dc);
+                    (r.bottom - r.top).max(font_px)
+                }
+            }
+        };
+        let hint_h = line_h * 3 + s(8);
+        let fonts = MenuFonts { client_h, face, rtl, f_brand, f_bar, f_row, f_small, f_foot, f_ver, f_arrow, hint_h };
+        let handles = fonts.handles();
+        MENU_FONTS.with(|mf| *mf.borrow_mut() = Some(fonts));
+        handles
+    }
+}
+
+static MARQUEE: Mutex<(u64, Option<std::time::Instant>)> = Mutex::new((0, None));
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MarqueeTrack {
+    None,
+    Single { key: u64, overflow: i32, offset: i32 },
+    Multiple,
+}
+
+fn marquee_offset_at(ms: u64, overflow: i32) -> i32 {
+    let pause = 1400u64;
+    let scroll_ms = ((overflow as u64) * 18).max(2200);
+    let cycle = pause + scroll_ms + pause + 400;
+    let phase = ms % cycle;
+    if phase < pause {
+        0
+    } else if phase < pause + scroll_ms {
+        let t = (phase - pause) as f32 / scroll_ms as f32;
+        (t * overflow as f32).round() as i32
+    } else if phase < pause + scroll_ms + pause {
+        overflow
+    } else {
+        0
+    }
+}
+
+fn marquee_offset(key: u64, overflow: i32) -> i32 {
+    let ms = {
+        let mut g = MARQUEE.lock().unwrap_or_else(|p| p.into_inner());
+        if g.0 != key || g.1.is_none() {
+            *g = (key, Some(std::time::Instant::now()));
+        }
+        g.1.map(|t| t.elapsed().as_millis() as u64).unwrap_or(0)
+    };
+    marquee_offset_at(ms, overflow)
+}
+
+fn peek_marquee_offset(key: u64, overflow: i32) -> Option<i32> {
+    let g = MARQUEE.lock().unwrap_or_else(|p| p.into_inner());
+    if g.0 == key {
+        g.1.map(|t| marquee_offset_at(t.elapsed().as_millis() as u64, overflow))
+    } else {
+        None
+    }
+}
+
+fn hash_val<T: std::hash::Hash>(v: &T) -> u64 {
+    use std::hash::Hasher;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    v.hash(&mut h);
+    h.finish()
+}
+
+#[derive(Hash)]
+struct MenuFrame {
+    client_h: i32,
+    theme_idx: usize,
+    lang_code: &'static str,
+    close_key: u32,
+    pointer: Option<(i32, i32)>,
+    title: String,
+    lines: Vec<(bool, String, Tail, bool, bool)>,
+    sel: usize,
+    total: usize,
+    first: usize,
+    win: usize,
+    hint: &'static str,
+    foot_keys: u8,
+    toast: Option<String>,
+}
+
+fn prepare_menu_frame(client_h: i32) -> MenuFrame {
+    let (title, lines, sel, total, first, win, status, hint, foot_keys) = {
+        let m = MENU.lock().unwrap_or_else(|p| p.into_inner());
+            let here_now = *HERE.lock().unwrap_or_else(|p| p.into_inner());
             let glow = |r: &Row| matches!(r, Row::Action(32)) && TRACKED.load(Ordering::Relaxed);
             let line = |r: &Row, is_sel: bool| match r {
                 Row::Search => (
@@ -3997,7 +4203,7 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
                     (is_sel, tr("Page").to_string(), Tail::Slider(format!("{} / {pages}", at + 1), Some(at), pages), false, false)
                 }
                 &Row::Action(85) => {
-                    let b = crate::wallet::BALANCES.lock().unwrap().clone();
+                    let b = crate::wallet::BALANCES.lock().unwrap_or_else(|p| p.into_inner()).clone();
                     let shown = if b.is_empty() { tr("reading...").to_string() } else { b };
                     (is_sel, tr(ROOT[85]).to_string(), Tail::Aside(shown), false, false)
                 }
@@ -4138,22 +4344,46 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
                 (title, lines, sel, m.rows.len(), first, ROWS, m.status.clone(), hint, keys)
             }
         };
-        let toast = {
-            let mut t = TOAST.lock().unwrap();
-            if t.as_ref().is_none_or(|(s, _)| *s != status) {
-                *t = Some((status.clone(), std::time::Instant::now()));
-            }
-            t.as_ref()
-                .filter(|(s, at)| !s.is_empty() && at.elapsed().as_secs() < if *s == "working..." { 12 } else { 4 })
-                .map(|(s, _)| s.clone())
-        };
+    let toast = {
+        let mut t = TOAST.lock().unwrap_or_else(|p| p.into_inner());
+        if t.as_ref().is_none_or(|(s, _)| *s != status) {
+            *t = Some((status.clone(), std::time::Instant::now()));
+        }
+        t.as_ref()
+            .filter(|(s, at)| !s.is_empty() && at.elapsed().as_secs() < if *s == "working..." { 12 } else { 4 })
+            .map(|(s, _)| s.clone())
+    };
+    MenuFrame {
+        client_h,
+        theme_idx: THEME.load(Ordering::Relaxed) % THEMES.len(),
+        lang_code: crate::lang::code(),
+        close_key: KEY_OPEN.load(Ordering::Relaxed),
+        pointer: *POINTER.lock().unwrap_or_else(|p| p.into_inner()),
+        title,
+        lines,
+        sel,
+        total,
+        first,
+        win,
+        hint,
+        foot_keys,
+        toast,
+    }
+}
 
+unsafe fn paint_menu_into(screen: HDC, frame: &MenuFrame) -> Option<(HDC, *const u32, i32, i32, MarqueeTrack)> {
+    unsafe {
+        let MenuFrame { client_h, theme_idx, close_key, pointer, title, lines, sel, total, first, win, hint, foot_keys, toast, .. } = frame;
+        let (client_h, sel, total, first, win, foot_keys) = (*client_h, *sel, *total, *first, *win, *foot_keys);
         let k = (client_h as f32 / 1080.0).clamp(0.7, 2.5);
         let s = |v: i32| (v as f32 * k).round() as i32;
         let sh = s(12);
         let cw = s(420);
         let (head, gap, pad_y, rh, foot, toast_h) = (s(46), s(8), s(8), s(38), s(30), s(42));
-        let hint_h = wrapped_height("Ag", cw - s(44), s(13)) * 3 + s(8);
+        let rtl = crate::lang::rtl();
+        let face = crate::lang::font("Segoe UI");
+        let fonts = menu_fonts_for(screen, client_h, cw, &s, face, rtl);
+        let hint_h = fonts.hint_h;
         let list_h = rh * (lines.len().max(1) as i32);
         let card_y = sh + head + gap;
         let card_h = pad_y + list_h + pad_y + hint_h + foot;
@@ -4161,355 +4391,325 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
         let w = cw + sh * 2;
         let hh = panel_h + if toast.is_some() { gap + toast_h } else { 0 } + sh;
 
-        let screen = GetDC(std::ptr::null_mut());
-        let dc = CreateCompatibleDC(screen);
-        if dc.is_null() {
-            ReleaseDC(std::ptr::null_mut(), screen);
-            return None;
-        }
-        let mut bi: BITMAPINFO = std::mem::zeroed();
-        bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
-        bi.bmiHeader.biWidth = w;
-        bi.bmiHeader.biHeight = -hh;
-        bi.bmiHeader.biPlanes = 1;
-        bi.bmiHeader.biBitCount = 32;
-        let mut bits = std::ptr::null_mut();
-        let bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
-        if bmp.is_null() || bits.is_null() {
-            DeleteDC(dc);
-            ReleaseDC(std::ptr::null_mut(), screen);
-            return None;
-        }
-        let old_bmp = SelectObject(dc, bmp);
-        let px = std::slice::from_raw_parts_mut(bits as *mut u32, (w * hh) as usize);
-        px.fill(0);
-        let mut a_map = vec![0u8; (w * hh) as usize];
+        let (dc, bits) = dib_for(screen, w, hh)?;
+        let len = (w * hh) as usize;
         let rect = |l: i32, t: i32, r: i32, b: i32| RECT { left: l, top: t, right: r, bottom: b };
         let has_scroll = total > win;
         let right = sh + cw - s(20) - if has_scroll { s(6) } else { 0 };
-
-        let pal = theme();
+        let pal = &THEMES[*theme_idx];
         let r_head = rect(sh, sh, sh + cw, sh + head);
         const SHOW_LOGO: bool = true;
         let has_logo = SHOW_LOGO && LOGO_W > 0 && LOGO_H > 0 && LOGO_BGRA.len() >= LOGO_W * LOGO_H * 4;
         let logo_w = if has_logo { ((head as usize * LOGO_W + LOGO_H / 2) / LOGO_H) as i32 } else { 0 };
-        paint_card(px, &mut a_map, w, hh, r_head, s(13) as f32, pal.header_bg, 0.93, pal.border, 0.85, sh as f32 * 0.85);
-        if has_logo {
-            paint_logo_left(px, &mut a_map, w, hh, r_head, logo_w, s(13) as f32, pal.border);
-            paint_rrect(px, &mut a_map, w, hh, rect(sh + logo_w + s(4), sh + s(13), sh + logo_w + s(5), sh + head - s(13)), 0.0, pal.border, 0.65);
-        } else {
-            paint_circle(px, &mut a_map, w, hh, (sh + s(18)) as f32, (sh + head / 2) as f32, s(4) as f32, pal.accent, 1.0);
-            paint_rrect(px, &mut a_map, w, hh, rect(sh + s(74), sh + s(14), sh + s(75), sh + head - s(14)), 0.0, pal.border, 0.85);
-        }
-
-        let r_card = rect(sh, card_y, sh + cw, card_y + card_h);
-        paint_card(px, &mut a_map, w, hh, r_card, s(14) as f32, pal.card_bg, 0.90, pal.border, 0.80, sh as f32 * 0.9);
-
-        let mut spots = Vec::new();
-        for (i, (is_sel, _, tail, glow, _)) in lines.iter().enumerate() {
-            let y = card_y + pad_y + rh * i as i32;
-            let at = if foot_keys == 0 { if i == 0 { usize::MAX } else { first + i - 1 } } else { first + i };
-            if foot_keys != 0 || i == 0 || at < total {
-                spots.push(Spot { l: sh, t: y, r: sh + cw, b: y + rh, at, search: foot_keys == 0, back: false });
-            }
-            if let Tail::Field(typing) = tail {
-                let active = *typing || *is_sel;
-                let bx0 = sh + s(12);
-                let bx1 = sh + cw - s(12) - if has_scroll { s(6) } else { 0 };
-                let r_fld = rect(bx0, y + s(4), bx1, y + rh - s(4));
-                paint_rrect(px, &mut a_map, w, hh, r_fld, s(10) as f32, pal.surface, 0.98);
-                let bcol = if active { pal.accent } else { pal.border };
-                for yy in r_fld.top.max(0)..r_fld.bottom.min(hh) {
-                    for xx in r_fld.left.max(0)..r_fld.right.min(w) {
-                        let d = sd_rbox(xx as f32 + 0.5, yy as f32 + 0.5, r_fld.left as f32, r_fld.top as f32, r_fld.right as f32, r_fld.bottom as f32, s(10) as f32);
-                        let cov = ((0.5 - d).min(d + if active { 1.4 } else { 1.1 })).clamp(0.0, 1.0);
-                        if cov > 0.0 {
-                            blend_px(px, &mut a_map, (yy * w + xx) as usize, bcol, cov);
-                        }
-                    }
-                }
-                if !*typing {
-                    paint_rrect(px, &mut a_map, w, hh, rect(bx1 - s(44), y + s(9), bx1 - s(10), y + rh - s(9)), s(6) as f32, pal.card_bg, 0.85);
-                }
-            } else if *is_sel {
-                let rx1 = sh + cw - s(8) - if has_scroll { s(6) } else { 0 };
-                paint_rrect(px, &mut a_map, w, hh, rect(sh + s(8), y + s(2), rx1, y + rh - s(2)), s(8) as f32, pal.accent_dim, 0.95);
-                paint_rrect(px, &mut a_map, w, hh, rect(sh + s(11), y + s(9), sh + s(14), y + rh - s(9)), s(2) as f32, pal.accent, 1.0);
-            } else if *glow {
-                let rx1 = sh + cw - s(8) - if has_scroll { s(6) } else { 0 };
-                paint_rrect(px, &mut a_map, w, hh, rect(sh + s(8), y + s(2), rx1, y + rh - s(2)), s(8) as f32, pal.warn_dim, 0.90);
-                paint_rrect(px, &mut a_map, w, hh, rect(sh + s(11), y + s(9), sh + s(14), y + rh - s(9)), s(2) as f32, pal.warn, 1.0);
-            }
-
-            match tail {
-                Tail::Toggle(on) => {
-                    let (pw_, ph) = (s(38), s(20));
-                    let (tl, tt) = (right - pw_, y + (rh - ph) / 2);
-                    let tr_ = rect(tl, tt, tl + pw_, tt + ph);
-                    if *on {
-                        paint_rrect(px, &mut a_map, w, hh, tr_, ph as f32 * 0.5, pal.accent, 1.0);
-                        paint_circle(px, &mut a_map, w, hh, (tl + pw_ - ph / 2) as f32, (y + rh / 2) as f32, s(7) as f32, pal.card_bg, 1.0);
-                    } else {
-                        paint_rrect(px, &mut a_map, w, hh, tr_, ph as f32 * 0.5, pal.surface, 1.0);
-                        paint_circle(px, &mut a_map, w, hh, (tl + ph / 2) as f32, (y + rh / 2) as f32, s(6) as f32, pal.text_mid, 0.85);
-                    }
-                }
-                Tail::Slider(_, at, n) => {
-                    let track_w = s(SLIDER_BAR);
-                    let track_h = s(5);
-                    let bx = right - s(SLIDER_VALUE) - s(10) - track_w;
-                    let by = y + (rh - track_h) / 2;
-                    paint_rrect(px, &mut a_map, w, hh, rect(bx, by, bx + track_w, by + track_h), track_h as f32 * 0.5, pal.surface, 1.0);
-                    let denom = (*n).saturating_sub(1).max(1) as f32;
-                    let frac = at.map_or(0.0, |idx| if *n <= 1 { 1.0 } else { (idx as f32 / denom).clamp(0.0, 1.0) });
-                    let kx = bx as f32 + track_w as f32 * frac;
-                    let fill_end = (kx.round() as i32).max(bx + track_h);
-                    if at.is_some() {
-                        paint_rrect(px, &mut a_map, w, hh, rect(bx, by, fill_end, by + track_h), track_h as f32 * 0.5, pal.accent, 0.95);
-                        paint_circle(px, &mut a_map, w, hh, kx, (y + rh / 2) as f32, s(5) as f32, if *is_sel { pal.text_hi } else { pal.accent }, 1.0);
-                    }
-                }
-                _ => {}
-            }
-        }
-
-        if has_scroll {
-            let sx = sh + cw - s(8);
-            let sy0 = card_y + pad_y + s(4);
-            let sy_len = list_h - s(8);
-            paint_rrect(px, &mut a_map, w, hh, rect(sx, sy0, sx + s(3), sy0 + sy_len), 1.5, pal.surface, 0.90);
-            let th = (sy_len as usize * win / total).max(s(18) as usize).min(sy_len.max(0) as usize) as i32;
-            let ty = sy0 + (sy_len.saturating_sub(th) as usize * first / (total - win).max(1)) as i32;
-            paint_rrect(px, &mut a_map, w, hh, rect(sx, ty, sx + s(3), ty + th), 1.5, pal.accent, 0.80);
-        }
-
         let div_y = card_y + pad_y + list_h + pad_y;
-        paint_rrect(px, &mut a_map, w, hh, rect(sh + s(16), div_y, sh + cw - s(16), div_y + 1), 0.0, pal.border, 0.65);
-
-        if toast.is_some() {
-            let ty = panel_h + gap;
-            paint_card(px, &mut a_map, w, hh, rect(sh, ty, sh + cw, ty + toast_h), s(12) as f32, pal.header_bg, 0.94, pal.border, 0.85, sh as f32 * 0.75);
-            paint_rrect(px, &mut a_map, w, hh, rect(sh + s(10), ty + s(10), sh + s(13), ty + toast_h - s(10)), 1.5, pal.accent, 1.0);
-        }
-
-        let bgr = |c: u32| ((c & 0xff) << 16) | (c & 0xff00) | ((c >> 16) & 0xff);
-        let font = |size: i32, weight: i32, italic: bool, face: &'static str| {
-            let face = if face == "Segoe UI" { crate::lang::font(face) } else { face };
-            CreateFontW(-s(size), 0, 0, 0, weight, italic as u32, 0, 0, DEFAULT_CHARSET as u32, 0, 0, CLEARTYPE_QUALITY as u32, 0, wide(face).as_ptr())
-        };
-        let f_brand = font(13, 800, false, "Segoe UI");
-        let f_bar = font(16, 700, false, "Segoe UI");
-        let f_row = font(18, 600, false, "Segoe UI");
-        let f_small = font(13, 700, false, "Segoe UI");
-        let f_foot = font(13, 500, false, "Segoe UI");
-        let f_ver = font(9, 400, false, "Segoe UI");
-        let f_arrow = font(26, 600, false, "Segoe UI");
-        SetBkMode(dc, TRANSPARENT as i32);
-        let old_font = SelectObject(dc, f_brand);
-        let rtl = crate::lang::rtl();
-        let rtl_flag = if rtl { DT_RTLREADING } else { 0 };
-        let paint_text_raw = |s_: &str, mut r: RECT, col: u32, f: HFONT, fmt: u32| {
-            let t = wide(s_);
-            SelectObject(dc, f);
-            SetTextColor(dc, bgr(col));
-            DrawTextW(dc, t.as_ptr(), (t.len() - 1) as i32, &mut r, fmt);
-        };
-        let paint_text = |s_: &str, r: RECT, col: u32, f: HFONT, fmt: u32| {
-            paint_text_raw(s_, r, col, f, fmt | rtl_flag);
-        };
-        let text = |s_: &str, r: RECT, col: u32, f: HFONT, fmt: u32| {
-            paint_text(s_, r, col, f, fmt | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
-        };
-        let text_ltr = |s_: &str, r: RECT, col: u32, f: HFONT, fmt: u32| {
-            paint_text_raw(s_, r, col, f, fmt | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
-        };
-        let pad = s(22);
-        let title_x = if has_logo { sh + logo_w + s(14) } else { sh + s(84) };
-        if !has_logo {
-            text_ltr("MKVI", rect(sh + s(27), sh, sh + s(70), sh + head), pal.accent, f_brand, DT_LEFT);
-        }
-        text(&title, rect(title_x, sh, sh + cw - s(66), sh + head), pal.text_hi, f_bar, DT_LEFT);
-        text_ltr(&format!("{} / {}", (sel + 1).min(total), total), rect(title_x, sh, sh + cw - s(18), sh + head), pal.text_mid, f_small, DT_RIGHT);
-
-        for (i, (is_sel, l, tail, glow, dimmed)) in lines.iter().enumerate() {
-            let y = card_y + pad_y + rh * i as i32;
-            let (fg, dim) = if *dimmed {
-                if *is_sel { (pal.text_mid, pal.text_mid) } else { (pal.text_dim, pal.text_dim) }
-            } else if *is_sel {
-                (pal.text_hi, pal.text_hi)
-            } else if *glow {
-                (pal.warn, pal.warn)
-            } else {
-                (pal.text_row, pal.text_mid)
-            };
-            let mut label_end = right;
-            match tail {
-                Tail::Toggle(_) => {
-                    label_end = right - s(50);
-                }
-                Tail::More(n) => {
-                    text("\u{203a}", rect(right - s(14), y - s(2), right, y + rh - s(2)), if *is_sel { pal.accent } else { pal.text_dim }, f_arrow, DT_RIGHT);
-                    if let Some(n) = n {
-                        text(&n.to_string(), rect(right - s(86), y, right - s(20), y + rh), dim, f_small, DT_RIGHT);
-                    }
-                    label_end = right - if n.is_some() { s(92) } else { s(22) };
-                }
-                Tail::Field(typing) => {
-                    let active = *typing || *is_sel;
-                    let bx0 = sh + s(12);
-                    let bx1 = sh + cw - s(12) - if has_scroll { s(6) } else { 0 };
-                    let (cx, cy, rr) = (bx0 + s(18), y + rh / 2 - s(1), s(5));
-                    let ring = CreatePen(PS_SOLID, s(2), bgr(if active { pal.accent } else { pal.text_dim }));
-                    let (op, ob) = (SelectObject(dc, ring), SelectObject(dc, GetStockObject(NULL_BRUSH)));
-                    Ellipse(dc, cx - rr, cy - rr, cx + rr, cy + rr);
-                    MoveToEx(dc, cx + rr * 7 / 10, cy + rr * 7 / 10, std::ptr::null_mut());
-                    LineTo(dc, cx + rr * 7 / 10 + s(4), cy + rr * 7 / 10 + s(4));
-                    SelectObject(dc, op);
-                    SelectObject(dc, ob);
-                    DeleteObject(ring);
-                    let tx = bx0 + s(34);
-                    if *typing {
-                        text(&format!("{l}|"), rect(tx, y, bx1 - s(12), y + rh), pal.text_hi, f_row, DT_LEFT);
-                    } else {
-                        text(l, rect(tx, y, bx1 - s(52), y + rh), pal.text_dim, f_foot, DT_LEFT);
-                        text("Tab", rect(bx1 - s(44), y, bx1 - s(10), y + rh), if active { pal.accent } else { pal.text_mid }, f_small, DT_CENTER);
-                    }
-                    continue;
-                }
-                Tail::Slider(v, ..) => {
-                    let vr = rect(right - s(SLIDER_VALUE), y, right, y + rh);
-                    if *is_sel {
-                        text(&format!("\u{2039} {v} \u{203a}"), vr, pal.text_hi, f_small, DT_RIGHT);
-                    } else {
-                        text(v, vr, pal.accent, f_small, DT_RIGHT);
-                    }
-                    label_end = right - s(SLIDER_VALUE) - s(20) - s(SLIDER_BAR);
-                }
-                Tail::Aside(v) => {
-                    let wt = wide(v);
-                    let mut sz = SIZE { cx: 0, cy: 0 };
-                    SelectObject(dc, f_small);
-                    GetTextExtentPoint32W(dc, wt.as_ptr(), (wt.len() - 1) as i32, &mut sz);
-                    let room = (right - (sh + pad)).max(1);
-                    let max_vw = (room * 68 / 100).max(s(90)).min(room);
-                    let vw = (sz.cx + s(4)).min(max_vw);
-                    let col = if *dimmed {
-                        if *is_sel { pal.text_mid } else { pal.text_dim }
-                    } else if *is_sel {
-                        pal.text_hi
-                    } else {
-                        pal.accent
-                    };
-                    paint_text(v, rect(right - vw, y, right, y + rh), col, f_small, DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
-                    label_end = right - vw - s(12);
-                }
-                Tail::None => {}
-            }
-            let label_left = sh + pad;
-            let avail = (label_end - label_left).max(1);
-            let wt = wide(l);
-            let mut sz = SIZE { cx: 0, cy: 0 };
-            SelectObject(dc, f_row);
-            GetTextExtentPoint32W(dc, wt.as_ptr(), (wt.len() - 1) as i32, &mut sz);
-            // Long Now Playing titles (and any selected overflow) scroll instead of ellipsis.
-            let want_marquee = sz.cx > avail && (*is_sel || l.starts_with(tr("Now Playing")));
-            if want_marquee {
-                let overflow = sz.cx - avail;
-                let key = {
-                    let mut h = 0xcbf2_9ce4_8422_2325u64;
-                    for b in l.as_bytes() {
-                        h ^= u64::from(*b);
-                        h = h.wrapping_mul(0x100_0000_01b3);
-                    }
-                    h ^ ((*is_sel as u64) << 1)
-                };
-                static MARQUEE: Mutex<(u64, Option<std::time::Instant>)> = Mutex::new((0, None));
-                let ms = {
-                    let mut g = MARQUEE.lock().unwrap_or_else(|p| p.into_inner());
-                    if g.0 != key || g.1.is_none() {
-                        *g = (key, Some(std::time::Instant::now()));
-                    }
-                    g.1.map(|t| t.elapsed().as_millis() as u64).unwrap_or(0)
-                };
-                let pause = 1400u64;
-                let scroll_ms = ((overflow as u64) * 18).max(2200);
-                let cycle = pause + scroll_ms + pause + 400;
-                let phase = ms % cycle;
-                let offset = if phase < pause {
-                    0i32
-                } else if phase < pause + scroll_ms {
-                    let t = (phase - pause) as f32 / scroll_ms as f32;
-                    (t * overflow as f32).round() as i32
-                } else if phase < pause + scroll_ms + pause {
-                    overflow
-                } else {
-                    0
-                };
-                let saved = SaveDC(dc);
-                IntersectClipRect(dc, label_left, y, label_end, y + rh);
-                paint_text(
-                    l,
-                    rect(label_left - offset, y, label_left - offset + sz.cx + s(8), y + rh),
-                    fg,
-                    f_row,
-                    DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
-                );
-                RestoreDC(dc, saved);
-            } else {
-                text(l, rect(label_left, y, label_end, y + rh), fg, f_row, DT_LEFT);
-            }
-        }
-        if hint_h > 0 {
-            let hint_align = if rtl { DT_RIGHT } else { DT_LEFT };
-            paint_text(hint, rect(sh + pad, div_y + s(4), sh + cw - pad, div_y + hint_h - s(4)), pal.text_mid, f_foot, hint_align | DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS);
-        }
-        let close = key_name(KEY_OPEN.load(Ordering::Relaxed));
-        let keys = match foot_keys {
-            3 => format!("{}  Esc {}  Bksp {}", tr("Press any key"), tr("Cancel"), tr("Clear")),
-            4 => format!("\u{2191}\u{2193} {}  \u{2190}\u{2192} {}  Enter {}  Bksp {}  {close} {}", tr("Move"), tr("Pick"), tr("Run"), tr("Back"), tr("Close")),
-            2 => format!("\u{2191}\u{2193} {}   \u{2190}\u{2192} {}   Bksp {}   {close} {}", tr("Move"), tr("Change"), tr("Back"), tr("Close")),
-            1 => format!("\u{2191}\u{2193} {}  \u{2192} {}  \u{2190} {}  Tab {}  {close} {}", tr("Move"), tr("Select"), tr("Back"), tr("Search"), tr("Close")),
-            _ => format!("{}  \u{2191}\u{2193} {}  Enter {}  Esc {}", tr("Type to search"), tr("Move"), tr("Run"), tr("Cancel")),
-        };
         let back_r = rect(sh + s(10), div_y + hint_h + s(4), sh + s(62), card_y + card_h - s(4));
-        paint_rrect(px, &mut a_map, w, hh, back_r, s(6) as f32, pal.surface, 0.98);
-        text(&tr("Back"), back_r, pal.text_mid, f_foot, DT_CENTER);
-        spots.push(Spot { l: back_r.left, t: back_r.top, r: back_r.right, b: back_r.bottom, at: 0, search: false, back: true });
-        *SPOTS.lock().unwrap_or_else(|p| p.into_inner()) = spots;
-        if let Some((cx, cy)) = *POINTER.lock().unwrap_or_else(|p| p.into_inner()) {
-            paint_cursor(px, &mut a_map, w, hh, cx, cy, pal);
-        }
-        let ver = concat!("v", env!("CARGO_PKG_VERSION"));
-        let ver_w = {
-            let wt = wide(ver);
-            let mut sz = SIZE { cx: 0, cy: 0 };
-            SelectObject(dc, f_ver);
-            GetTextExtentPoint32W(dc, wt.as_ptr(), (wt.len() - 1) as i32, &mut sz);
-            sz.cx + s(14)
-        };
-        text(&keys, rect(back_r.right + s(4), div_y + hint_h, sh + cw - ver_w, card_y + card_h - s(2)), pal.text_dim, f_foot, DT_CENTER);
-        text_ltr(ver, rect(sh + cw - ver_w, card_y + card_h - s(16), sh + cw - s(8), card_y + card_h - s(1)), pal.text_dim, f_ver, DT_RIGHT);
-        if let Some(t) = &toast {
-            let ty = panel_h + gap;
-            text(t, rect(sh + s(22), ty, sh + cw - s(14), ty + toast_h), pal.text_hi, f_row, if rtl { DT_RIGHT } else { DT_LEFT });
-        }
-        GdiFlush();
-        SelectObject(dc, old_font);
-        for f in [f_brand, f_bar, f_row, f_small, f_foot, f_ver, f_arrow] {
-            DeleteObject(f);
-        }
 
-        for (p, &a) in px.iter_mut().zip(&a_map) {
-            let m = |sh: u32| (((*p >> sh) & 0xff) * a as u32 / 255) << sh;
-            *p = ((a as u32) << 24) | m(16) | m(8) | m(0);
-        }
+        A_MAP.with(|am| {
+            let mut a_map = am.borrow_mut();
+            a_map.resize(len, 0);
+            a_map.fill(0);
+            let mut spots = Vec::with_capacity(lines.len() + 1);
+            {
+                let px = std::slice::from_raw_parts_mut(bits, len);
+                px.fill(0);
+                paint_card(px, &mut a_map, w, hh, r_head, s(13) as f32, pal.header_bg, 0.93, pal.border, 0.85, sh as f32 * 0.85);
+                if has_logo {
+                    paint_logo_left(px, &mut a_map, w, hh, r_head, logo_w, s(13) as f32, pal.border);
+                    paint_rrect(px, &mut a_map, w, hh, rect(sh + logo_w + s(4), sh + s(13), sh + logo_w + s(5), sh + head - s(13)), 0.0, pal.border, 0.65);
+                } else {
+                    paint_circle(px, &mut a_map, w, hh, (sh + s(18)) as f32, (sh + head / 2) as f32, s(4) as f32, pal.accent, 1.0);
+                    paint_rrect(px, &mut a_map, w, hh, rect(sh + s(74), sh + s(14), sh + s(75), sh + head - s(14)), 0.0, pal.border, 0.85);
+                }
 
-        let out = px.to_vec();
-        SelectObject(dc, old_bmp);
-        DeleteObject(bmp);
-        DeleteDC(dc);
+                let r_card = rect(sh, card_y, sh + cw, card_y + card_h);
+                paint_card(px, &mut a_map, w, hh, r_card, s(14) as f32, pal.card_bg, 0.90, pal.border, 0.80, sh as f32 * 0.9);
+
+                for (i, (is_sel, _, tail, glow, _)) in lines.iter().enumerate() {
+                    let y = card_y + pad_y + rh * i as i32;
+                    let at = if foot_keys == 0 { if i == 0 { usize::MAX } else { first + i - 1 } } else { first + i };
+                    if foot_keys != 0 || i == 0 || at < total {
+                        spots.push(Spot { l: sh, t: y, r: sh + cw, b: y + rh, at, search: foot_keys == 0, back: false });
+                    }
+                    if let Tail::Field(typing) = tail {
+                        let active = *typing || *is_sel;
+                        let bx0 = sh + s(12);
+                        let bx1 = sh + cw - s(12) - if has_scroll { s(6) } else { 0 };
+                        let r_fld = rect(bx0, y + s(4), bx1, y + rh - s(4));
+                        paint_rrect(px, &mut a_map, w, hh, r_fld, s(10) as f32, pal.surface, 0.98);
+                        let bcol = if active { pal.accent } else { pal.border };
+                        for yy in r_fld.top.max(0)..r_fld.bottom.min(hh) {
+                            for xx in r_fld.left.max(0)..r_fld.right.min(w) {
+                                let d = sd_rbox(xx as f32 + 0.5, yy as f32 + 0.5, r_fld.left as f32, r_fld.top as f32, r_fld.right as f32, r_fld.bottom as f32, s(10) as f32);
+                                let cov = ((0.5 - d).min(d + if active { 1.4 } else { 1.1 })).clamp(0.0, 1.0);
+                                if cov > 0.0 {
+                                    blend_px(px, &mut a_map, (yy * w + xx) as usize, bcol, cov);
+                                }
+                            }
+                        }
+                        if !*typing {
+                            paint_rrect(px, &mut a_map, w, hh, rect(bx1 - s(44), y + s(9), bx1 - s(10), y + rh - s(9)), s(6) as f32, pal.card_bg, 0.85);
+                        }
+                    } else if *is_sel {
+                        let rx1 = sh + cw - s(8) - if has_scroll { s(6) } else { 0 };
+                        paint_rrect(px, &mut a_map, w, hh, rect(sh + s(8), y + s(2), rx1, y + rh - s(2)), s(8) as f32, pal.accent_dim, 0.95);
+                        paint_rrect(px, &mut a_map, w, hh, rect(sh + s(11), y + s(9), sh + s(14), y + rh - s(9)), s(2) as f32, pal.accent, 1.0);
+                    } else if *glow {
+                        let rx1 = sh + cw - s(8) - if has_scroll { s(6) } else { 0 };
+                        paint_rrect(px, &mut a_map, w, hh, rect(sh + s(8), y + s(2), rx1, y + rh - s(2)), s(8) as f32, pal.warn_dim, 0.90);
+                        paint_rrect(px, &mut a_map, w, hh, rect(sh + s(11), y + s(9), sh + s(14), y + rh - s(9)), s(2) as f32, pal.warn, 1.0);
+                    }
+
+                    match tail {
+                        Tail::Toggle(on) => {
+                            let (pw_, ph) = (s(38), s(20));
+                            let (tl, tt) = (right - pw_, y + (rh - ph) / 2);
+                            let tr_ = rect(tl, tt, tl + pw_, tt + ph);
+                            if *on {
+                                paint_rrect(px, &mut a_map, w, hh, tr_, ph as f32 * 0.5, pal.accent, 1.0);
+                                paint_circle(px, &mut a_map, w, hh, (tl + pw_ - ph / 2) as f32, (y + rh / 2) as f32, s(7) as f32, pal.card_bg, 1.0);
+                            } else {
+                                paint_rrect(px, &mut a_map, w, hh, tr_, ph as f32 * 0.5, pal.surface, 1.0);
+                                paint_circle(px, &mut a_map, w, hh, (tl + ph / 2) as f32, (y + rh / 2) as f32, s(6) as f32, pal.text_mid, 0.85);
+                            }
+                        }
+                        Tail::Slider(_, at, n) => {
+                            let track_w = s(SLIDER_BAR);
+                            let track_h = s(5);
+                            let bx = right - s(SLIDER_VALUE) - s(10) - track_w;
+                            let by = y + (rh - track_h) / 2;
+                            paint_rrect(px, &mut a_map, w, hh, rect(bx, by, bx + track_w, by + track_h), track_h as f32 * 0.5, pal.surface, 1.0);
+                            let denom = (*n).saturating_sub(1).max(1) as f32;
+                            let frac = at.map_or(0.0, |idx| if *n <= 1 { 1.0 } else { (idx as f32 / denom).clamp(0.0, 1.0) });
+                            let kx = bx as f32 + track_w as f32 * frac;
+                            let fill_end = (kx.round() as i32).max(bx + track_h);
+                            if at.is_some() {
+                                paint_rrect(px, &mut a_map, w, hh, rect(bx, by, fill_end, by + track_h), track_h as f32 * 0.5, pal.accent, 0.95);
+                                paint_circle(px, &mut a_map, w, hh, kx, (y + rh / 2) as f32, s(5) as f32, if *is_sel { pal.text_hi } else { pal.accent }, 1.0);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+
+                if has_scroll {
+                    let sx = sh + cw - s(8);
+                    let sy0 = card_y + pad_y + s(4);
+                    let sy_len = list_h - s(8);
+                    paint_rrect(px, &mut a_map, w, hh, rect(sx, sy0, sx + s(3), sy0 + sy_len), 1.5, pal.surface, 0.90);
+                    let th = (sy_len as usize * win / total).max(s(18) as usize).min(sy_len.max(0) as usize) as i32;
+                    let ty = sy0 + (sy_len.saturating_sub(th) as usize * first / (total - win).max(1)) as i32;
+                    paint_rrect(px, &mut a_map, w, hh, rect(sx, ty, sx + s(3), ty + th), 1.5, pal.accent, 0.80);
+                }
+
+                paint_rrect(px, &mut a_map, w, hh, rect(sh + s(16), div_y, sh + cw - s(16), div_y + 1), 0.0, pal.border, 0.65);
+                paint_rrect(px, &mut a_map, w, hh, back_r, s(6) as f32, pal.surface, 0.98);
+
+                if toast.is_some() {
+                    let ty = panel_h + gap;
+                    paint_card(px, &mut a_map, w, hh, rect(sh, ty, sh + cw, ty + toast_h), s(12) as f32, pal.header_bg, 0.94, pal.border, 0.85, sh as f32 * 0.75);
+                    paint_rrect(px, &mut a_map, w, hh, rect(sh + s(10), ty + s(10), sh + s(13), ty + toast_h - s(10)), 1.5, pal.accent, 1.0);
+                }
+            }
+            spots.push(Spot { l: back_r.left, t: back_r.top, r: back_r.right, b: back_r.bottom, at: 0, search: false, back: true });
+            *SPOTS.lock().unwrap_or_else(|p| p.into_inner()) = spots;
+
+            let bgr = |c: u32| ((c & 0xff) << 16) | (c & 0xff00) | ((c >> 16) & 0xff);
+            let (f_brand, f_bar, f_row, f_small, f_foot, f_ver, f_arrow) =
+                (fonts.f_brand, fonts.f_bar, fonts.f_row, fonts.f_small, fonts.f_foot, fonts.f_ver, fonts.f_arrow);
+            SetBkMode(dc, TRANSPARENT as i32);
+            let old_font = SelectObject(dc, f_brand);
+            let rtl_flag = if rtl { DT_RTLREADING } else { 0 };
+            let paint_text_raw = |s_: &str, mut r: RECT, col: u32, f: HFONT, fmt: u32| {
+                let t = wide(s_);
+                SelectObject(dc, f);
+                SetTextColor(dc, bgr(col));
+                DrawTextW(dc, t.as_ptr(), (t.len() - 1) as i32, &mut r, fmt);
+            };
+            let paint_text = |s_: &str, r: RECT, col: u32, f: HFONT, fmt: u32| {
+                paint_text_raw(s_, r, col, f, fmt | rtl_flag);
+            };
+            let text = |s_: &str, r: RECT, col: u32, f: HFONT, fmt: u32| {
+                paint_text(s_, r, col, f, fmt | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+            };
+            let text_ltr = |s_: &str, r: RECT, col: u32, f: HFONT, fmt: u32| {
+                paint_text_raw(s_, r, col, f, fmt | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+            };
+            let pad = s(22);
+            let title_x = if has_logo { sh + logo_w + s(14) } else { sh + s(84) };
+            if !has_logo {
+                text_ltr("MKVI", rect(sh + s(27), sh, sh + s(70), sh + head), pal.accent, f_brand, DT_LEFT);
+            }
+            text(title, rect(title_x, sh, sh + cw - s(66), sh + head), pal.text_hi, f_bar, DT_LEFT);
+            text_ltr(&format!("{} / {}", (sel + 1).min(total), total), rect(title_x, sh, sh + cw - s(18), sh + head), pal.text_mid, f_small, DT_RIGHT);
+
+            let mut marquee = MarqueeTrack::None;
+            for (i, (is_sel, l, tail, glow, dimmed)) in lines.iter().enumerate() {
+                let y = card_y + pad_y + rh * i as i32;
+                let (fg, dim) = if *dimmed {
+                    if *is_sel { (pal.text_mid, pal.text_mid) } else { (pal.text_dim, pal.text_dim) }
+                } else if *is_sel {
+                    (pal.text_hi, pal.text_hi)
+                } else if *glow {
+                    (pal.warn, pal.warn)
+                } else {
+                    (pal.text_row, pal.text_mid)
+                };
+                let mut label_end = right;
+                match tail {
+                    Tail::Toggle(_) => {
+                        label_end = right - s(50);
+                    }
+                    Tail::More(n) => {
+                        text("\u{203a}", rect(right - s(14), y - s(2), right, y + rh - s(2)), if *is_sel { pal.accent } else { pal.text_dim }, f_arrow, DT_RIGHT);
+                        if let Some(n) = n {
+                            text(&n.to_string(), rect(right - s(86), y, right - s(20), y + rh), dim, f_small, DT_RIGHT);
+                        }
+                        label_end = right - if n.is_some() { s(92) } else { s(22) };
+                    }
+                    Tail::Field(typing) => {
+                        let active = *typing || *is_sel;
+                        let bx0 = sh + s(12);
+                        let bx1 = sh + cw - s(12) - if has_scroll { s(6) } else { 0 };
+                        let (cx, cy, rr) = (bx0 + s(18), y + rh / 2 - s(1), s(5));
+                        let ring = CreatePen(PS_SOLID, s(2), bgr(if active { pal.accent } else { pal.text_dim }));
+                        let (op, ob) = (SelectObject(dc, ring), SelectObject(dc, GetStockObject(NULL_BRUSH)));
+                        Ellipse(dc, cx - rr, cy - rr, cx + rr, cy + rr);
+                        MoveToEx(dc, cx + rr * 7 / 10, cy + rr * 7 / 10, std::ptr::null_mut());
+                        LineTo(dc, cx + rr * 7 / 10 + s(4), cy + rr * 7 / 10 + s(4));
+                        SelectObject(dc, op);
+                        SelectObject(dc, ob);
+                        DeleteObject(ring);
+                        let tx = bx0 + s(34);
+                        if *typing {
+                            text(&format!("{l}|"), rect(tx, y, bx1 - s(12), y + rh), pal.text_hi, f_row, DT_LEFT);
+                        } else {
+                            text(l, rect(tx, y, bx1 - s(52), y + rh), pal.text_dim, f_foot, DT_LEFT);
+                            text("Tab", rect(bx1 - s(44), y, bx1 - s(10), y + rh), if active { pal.accent } else { pal.text_mid }, f_small, DT_CENTER);
+                        }
+                        continue;
+                    }
+                    Tail::Slider(v, ..) => {
+                        let vr = rect(right - s(SLIDER_VALUE), y, right, y + rh);
+                        if *is_sel {
+                            text(&format!("\u{2039} {v} \u{203a}"), vr, pal.text_hi, f_small, DT_RIGHT);
+                        } else {
+                            text(v, vr, pal.accent, f_small, DT_RIGHT);
+                        }
+                        label_end = right - s(SLIDER_VALUE) - s(20) - s(SLIDER_BAR);
+                    }
+                    Tail::Aside(v) => {
+                        let wt = wide(v);
+                        let mut sz = SIZE { cx: 0, cy: 0 };
+                        SelectObject(dc, f_small);
+                        GetTextExtentPoint32W(dc, wt.as_ptr(), (wt.len() - 1) as i32, &mut sz);
+                        let room = (right - (sh + pad)).max(1);
+                        let max_vw = (room * 68 / 100).max(s(90)).min(room);
+                        let vw = (sz.cx + s(4)).min(max_vw);
+                        let col = if *dimmed {
+                            if *is_sel { pal.text_mid } else { pal.text_dim }
+                        } else if *is_sel {
+                            pal.text_hi
+                        } else {
+                            pal.accent
+                        };
+                        paint_text(v, rect(right - vw, y, right, y + rh), col, f_small, DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+                        label_end = right - vw - s(12);
+                    }
+                    Tail::None => {}
+                }
+                let label_left = sh + pad;
+                let avail = (label_end - label_left).max(1);
+                let wt = wide(l);
+                let mut sz = SIZE { cx: 0, cy: 0 };
+                SelectObject(dc, f_row);
+                GetTextExtentPoint32W(dc, wt.as_ptr(), (wt.len() - 1) as i32, &mut sz);
+                // Long Now Playing titles (and any selected overflow) scroll instead of ellipsis.
+                let want_marquee = sz.cx > avail && (*is_sel || l.starts_with(tr("Now Playing")));
+                if want_marquee {
+                    let overflow = sz.cx - avail;
+                    let key = {
+                        let mut h = 0xcbf2_9ce4_8422_2325u64;
+                        for b in l.as_bytes() {
+                            h ^= u64::from(*b);
+                            h = h.wrapping_mul(0x100_0000_01b3);
+                        }
+                        h ^ ((*is_sel as u64) << 1)
+                    };
+                    let offset = marquee_offset(key, overflow);
+                    marquee = match marquee {
+                        MarqueeTrack::None => MarqueeTrack::Single { key, overflow, offset },
+                        _ => MarqueeTrack::Multiple,
+                    };
+                    let saved = SaveDC(dc);
+                    IntersectClipRect(dc, label_left, y, label_end, y + rh);
+                    paint_text(
+                        l,
+                        rect(label_left - offset, y, label_left - offset + sz.cx + s(8), y + rh),
+                        fg,
+                        f_row,
+                        DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
+                    );
+                    RestoreDC(dc, saved);
+                } else {
+                    text(l, rect(label_left, y, label_end, y + rh), fg, f_row, DT_LEFT);
+                }
+            }
+            if hint_h > 0 {
+                let hint_align = if rtl { DT_RIGHT } else { DT_LEFT };
+                paint_text(hint, rect(sh + pad, div_y + s(4), sh + cw - pad, div_y + hint_h - s(4)), pal.text_mid, f_foot, hint_align | DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS);
+            }
+            let close = key_name(*close_key);
+            let keys = match foot_keys {
+                3 => format!("{}  Esc {}  Bksp {}", tr("Press any key"), tr("Cancel"), tr("Clear")),
+                4 => format!("\u{2191}\u{2193} {}  \u{2190}\u{2192} {}  Enter {}  Bksp {}  {close} {}", tr("Move"), tr("Pick"), tr("Run"), tr("Back"), tr("Close")),
+                2 => format!("\u{2191}\u{2193} {}   \u{2190}\u{2192} {}   Bksp {}   {close} {}", tr("Move"), tr("Change"), tr("Back"), tr("Close")),
+                1 => format!("\u{2191}\u{2193} {}  \u{2192} {}  \u{2190} {}  Tab {}  {close} {}", tr("Move"), tr("Select"), tr("Back"), tr("Search"), tr("Close")),
+                _ => format!("{}  \u{2191}\u{2193} {}  Enter {}  Esc {}", tr("Type to search"), tr("Move"), tr("Run"), tr("Cancel")),
+            };
+            text(&tr("Back"), back_r, pal.text_mid, f_foot, DT_CENTER);
+            let ver = concat!("v", env!("CARGO_PKG_VERSION"));
+            let ver_w = {
+                let wt = wide(ver);
+                let mut sz = SIZE { cx: 0, cy: 0 };
+                SelectObject(dc, f_ver);
+                GetTextExtentPoint32W(dc, wt.as_ptr(), (wt.len() - 1) as i32, &mut sz);
+                sz.cx + s(14)
+            };
+            text(&keys, rect(back_r.right + s(4), div_y + hint_h, sh + cw - ver_w, card_y + card_h - s(2)), pal.text_dim, f_foot, DT_CENTER);
+            text_ltr(ver, rect(sh + cw - ver_w, card_y + card_h - s(16), sh + cw - s(8), card_y + card_h - s(1)), pal.text_dim, f_ver, DT_RIGHT);
+            if let Some(t) = toast {
+                let ty = panel_h + gap;
+                text(t, rect(sh + s(22), ty, sh + cw - s(14), ty + toast_h), pal.text_hi, f_row, if rtl { DT_RIGHT } else { DT_LEFT });
+            }
+            GdiFlush();
+            SelectObject(dc, old_font);
+
+            {
+                let px = std::slice::from_raw_parts_mut(bits, len);
+                if let Some((cx, cy)) = *pointer {
+                    paint_cursor(px, &mut a_map, w, hh, cx, cy, pal);
+                }
+                for (p, &a) in px.iter_mut().zip(a_map.iter()) {
+                    let m = |sh: u32| (((*p >> sh) & 0xff) * a as u32 / 255) << sh;
+                    *p = ((a as u32) << 24) | m(16) | m(8) | m(0);
+                }
+            }
+
+            Some((dc, bits as *const u32, w, hh, marquee))
+        })
+    }
+}
+
+fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
+    let frame = prepare_menu_frame(client_h);
+    unsafe {
+        let screen = GetDC(std::ptr::null_mut());
+        let res = paint_menu_into(screen, &frame).map(|(_, bits, w, hh, _)| {
+            let out = std::slice::from_raw_parts(bits, (w * hh) as usize).to_vec();
+            (w, hh, out)
+        });
         ReleaseDC(std::ptr::null_mut(), screen);
-        Some((w, hh, out))
+        res
     }
 }
 
@@ -4682,7 +4882,7 @@ fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u3
     for y in 0..w {
         for x in 0..w {
             let (dx, dy) = (x as f32 + 0.5 - cx, cy - (y as f32 + 0.5));
-            let r = dx.hypot(dy);
+            let r = (dx * dx + dy * dy).sqrt();
             if r > r0 + 1.0 {
                 continue;
             }
@@ -4718,7 +4918,8 @@ fn render_gauge(client_h: i32, speed: f32, top: f32) -> Option<(i32, i32, Vec<u3
             let (vx, vy) = (nx - cx, -(ny - cy));
             let len2 = (vx * vx + vy * vy).max(1.0);
             let t = ((dx * vx + dy * vy) / len2).clamp(-0.12, 1.0);
-            let d = (dx - vx * t).hypot(dy - vy * t);
+            let (ex, ey) = (dx - vx * t, dy - vy * t);
+            let d = (ex * ex + ey * ey).sqrt();
             over(pal.warn, (s(2.2) + 0.5 - d).clamp(0.0, 1.0));
             over(pal.accent, (s(7.0) + 0.5 - r).clamp(0.0, 1.0));
             let a8 = (a.clamp(0.0, 1.0) * 255.0) as u32;
@@ -4837,6 +5038,37 @@ fn render_welcome(client_w: i32, client_h: i32) -> Option<(i32, i32, Vec<u32>)> 
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LastFrame {
+    Blanked { x: i32, y: i32 },
+    Menu { hash: u64, origin_x: i32, origin_y: i32, client_w: i32, corner: usize, marquee: MarqueeTrack },
+    Prompt { hash: u64, origin_x: i32, origin_y: i32, client_w: i32, corner: usize },
+    Welcome { hash: u64, origin_x: i32, origin_y: i32, client_w: i32, client_h: i32 },
+    Gauge,
+}
+
+thread_local! {
+    static LAST_FRAME: std::cell::RefCell<Option<LastFrame>> = const { std::cell::RefCell::new(None) };
+}
+
+fn invalidate_frame_cache() {
+    LAST_FRAME.with(|f| *f.borrow_mut() = None);
+}
+
+unsafe fn present_pixels(h: HWND, screen: HDC, w: i32, hh: i32, pixels: &[u32], dst: POINT) -> bool {
+    unsafe {
+        let Some((dc, bits)) = dib_for(screen, w, hh) else {
+            return false;
+        };
+        std::ptr::copy_nonoverlapping(pixels.as_ptr(), bits, pixels.len());
+        let size = SIZE { cx: w, cy: hh };
+        let src = POINT { x: 0, y: 0 };
+        let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
+        UpdateLayeredWindow(h, screen, &dst, &size, dc, &src, 0, &blend, ULW_ALPHA);
+        true
+    }
+}
+
 unsafe fn draw(h: HWND, origin: POINT, client_w: i32, client_h: i32) {
     unsafe {
         let open = MENU.lock().unwrap_or_else(|p| p.into_inner()).open;
@@ -4845,6 +5077,10 @@ unsafe fn draw(h: HWND, origin: POINT, client_w: i32, client_h: i32) {
         // the menu (F11) still works so you can turn Clean Recording off.
         // First-Time Help and the loading toast still show (onboarding / ready signal).
         if crate::director::clean_on() && !open && !welcome && !loading_active() {
+            let key = LastFrame::Blanked { x: origin.x, y: origin.y };
+            if LAST_FRAME.with(|f| *f.borrow() == Some(key)) {
+                return;
+            }
             let screen = GetDC(std::ptr::null_mut());
             let size = SIZE { cx: 1, cy: 1 };
             let dst = POINT { x: origin.x, y: origin.y };
@@ -4852,44 +5088,111 @@ unsafe fn draw(h: HWND, origin: POINT, client_w: i32, client_h: i32) {
             let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 0, AlphaFormat: AC_SRC_ALPHA as u8 };
             UpdateLayeredWindow(h, screen, &dst, &size, std::ptr::null_mut(), &src, 0, &blend, ULW_ALPHA);
             ReleaseDC(std::ptr::null_mut(), screen);
+            LAST_FRAME.with(|f| *f.borrow_mut() = Some(key));
             return;
         }
-        let banner = if open || welcome { None } else { closed_banner() };
-        let loading = !welcome && !open && loading_active();
-        let gauge = (!open && !welcome && banner.is_none()).then(crate::toggles::gauge).flatten();
-        let frame = if welcome {
-            render_welcome(client_w, client_h)
-        } else if open {
-            render(client_h)
-        } else if let Some((t, keys)) = banner {
-            render_prompt(client_h, &t, keys)
-        } else {
-            gauge.and_then(|(v, top)| render_gauge(client_h, v, top))
-        };
-        let Some((w, hh, pixels)) = frame else { return };
-        let screen = GetDC(std::ptr::null_mut());
-        let Some((dc, bits)) = dib_for(screen, w, hh) else {
+        let m = (client_h as f32 / 1080.0 * 28.0) as i32;
+        if welcome {
+            let hash = hash_val(&(
+                client_w,
+                client_h,
+                THEME.load(Ordering::Relaxed) % THEMES.len(),
+                crate::lang::code(),
+                KEY_OPEN.load(Ordering::Relaxed),
+                KEY_ACT.load(Ordering::Relaxed),
+                crate::hotkey::KEY_FP.load(Ordering::Relaxed),
+            ));
+            let key = LastFrame::Welcome { hash, origin_x: origin.x, origin_y: origin.y, client_w, client_h };
+            if LAST_FRAME.with(|f| *f.borrow() == Some(key)) {
+                return;
+            }
+            let Some((w, hh, pixels)) = render_welcome(client_w, client_h) else { return };
+            let dst = POINT { x: origin.x + (client_w - w) / 2, y: origin.y + (client_h - hh) / 2 };
+            let screen = GetDC(std::ptr::null_mut());
+            if present_pixels(h, screen, w, hh, &pixels, dst) {
+                LAST_FRAME.with(|f| *f.borrow_mut() = Some(key));
+            }
             ReleaseDC(std::ptr::null_mut(), screen);
             return;
-        };
-        std::ptr::copy_nonoverlapping(pixels.as_ptr(), bits, pixels.len());
-        let m = (client_h as f32 / 1080.0 * 28.0) as i32;
-        let dst = if welcome {
-            POINT { x: origin.x + (client_w - w) / 2, y: origin.y + (client_h - hh) / 2 }
-        } else {
-            let c = CORNER.load(Ordering::Relaxed) % 4;
-            // Loading toast always bottom-left (like prompts); gauge stays bottom-right.
-            let c = if loading { 2 } else if gauge.is_some() { 3 } else { c };
-            POINT {
-                x: if c & 1 == 1 { origin.x + client_w - w - m } else { origin.x + m },
-                y: if c & 2 == 2 { origin.y + client_h - hh - m } else { origin.y + m },
+        }
+        if open {
+            let frame = prepare_menu_frame(client_h);
+            let hash = hash_val(&frame);
+            let corner = CORNER.load(Ordering::Relaxed) % 4;
+            let same = LAST_FRAME.with(|lf| match *lf.borrow() {
+                Some(LastFrame::Menu { hash: lh, origin_x, origin_y, client_w: lw, corner: lc, marquee })
+                    if lh == hash && origin_x == origin.x && origin_y == origin.y && lw == client_w && lc == corner =>
+                {
+                    match marquee {
+                        MarqueeTrack::None => true,
+                        MarqueeTrack::Single { key, overflow, offset } => peek_marquee_offset(key, overflow) == Some(offset),
+                        MarqueeTrack::Multiple => false,
+                    }
+                }
+                _ => false,
+            });
+            if same {
+                return;
             }
-        };
-        let size = SIZE { cx: w, cy: hh };
-        let src = POINT { x: 0, y: 0 };
-        let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
-        UpdateLayeredWindow(h, screen, &dst, &size, dc, &src, 0, &blend, ULW_ALPHA);
-        ReleaseDC(std::ptr::null_mut(), screen);
+            let screen = GetDC(std::ptr::null_mut());
+            let Some((dc, _, w, hh, marquee)) = paint_menu_into(screen, &frame) else {
+                ReleaseDC(std::ptr::null_mut(), screen);
+                return;
+            };
+            let dst = POINT {
+                x: if corner & 1 == 1 { origin.x + client_w - w - m } else { origin.x + m },
+                y: if corner & 2 == 2 { origin.y + client_h - hh - m } else { origin.y + m },
+            };
+            let size = SIZE { cx: w, cy: hh };
+            let src = POINT { x: 0, y: 0 };
+            let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
+            UpdateLayeredWindow(h, screen, &dst, &size, dc, &src, 0, &blend, ULW_ALPHA);
+            ReleaseDC(std::ptr::null_mut(), screen);
+            LAST_FRAME.with(|lf| {
+                *lf.borrow_mut() = Some(LastFrame::Menu { hash, origin_x: origin.x, origin_y: origin.y, client_w, corner, marquee });
+            });
+            return;
+        }
+        let banner = closed_banner();
+        let loading = loading_active();
+        if let Some((t, keys)) = banner {
+            // Loading toast always bottom-left (like prompts).
+            let corner = if loading { 2 } else { CORNER.load(Ordering::Relaxed) % 4 };
+            let hash = hash_val(&(
+                client_h,
+                THEME.load(Ordering::Relaxed) % THEMES.len(),
+                crate::lang::code(),
+                &t,
+                keys,
+                KEY_ACT.load(Ordering::Relaxed),
+                KEY_OPEN.load(Ordering::Relaxed),
+            ));
+            let key = LastFrame::Prompt { hash, origin_x: origin.x, origin_y: origin.y, client_w, corner };
+            if LAST_FRAME.with(|f| *f.borrow() == Some(key)) {
+                return;
+            }
+            let Some((w, hh, pixels)) = render_prompt(client_h, &t, keys) else { return };
+            let dst = POINT {
+                x: if corner & 1 == 1 { origin.x + client_w - w - m } else { origin.x + m },
+                y: if corner & 2 == 2 { origin.y + client_h - hh - m } else { origin.y + m },
+            };
+            let screen = GetDC(std::ptr::null_mut());
+            if present_pixels(h, screen, w, hh, &pixels, dst) {
+                LAST_FRAME.with(|f| *f.borrow_mut() = Some(key));
+            }
+            ReleaseDC(std::ptr::null_mut(), screen);
+            return;
+        }
+        if let Some((v, top)) = crate::toggles::gauge() {
+            let Some((w, hh, pixels)) = render_gauge(client_h, v, top) else { return };
+            // Gauge stays bottom-right (corner 3).
+            let dst = POINT { x: origin.x + client_w - w - m, y: origin.y + client_h - hh - m };
+            let screen = GetDC(std::ptr::null_mut());
+            if present_pixels(h, screen, w, hh, &pixels, dst) {
+                LAST_FRAME.with(|f| *f.borrow_mut() = Some(LastFrame::Gauge));
+            }
+            ReleaseDC(std::ptr::null_mut(), screen);
+        }
     }
 }
 
@@ -4903,6 +5206,17 @@ struct Dib {
     w: i32,
     h: i32,
 }
+
+impl Drop for Dib {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.dc, self.old);
+            DeleteObject(self.bmp);
+            DeleteDC(self.dc);
+        }
+    }
+}
+
 thread_local! {
     static DIB: std::cell::RefCell<Option<Dib>> = const { std::cell::RefCell::new(None) };
 }
@@ -4939,15 +5253,18 @@ unsafe fn dib_for(screen: HDC, w: i32, h: i32) -> Option<(HDC, *mut u32)> {
 }
 
 fn dib_release() {
-    DIB.with(|d| {
-        if let Some(old) = d.borrow_mut().take() {
-            unsafe {
-                SelectObject(old.dc, old.old);
-                DeleteObject(old.bmp);
-                DeleteDC(old.dc);
-            }
-        }
+    DIB.with(|d| *d.borrow_mut() = None);
+}
+
+fn ui_cache_release() {
+    dib_release();
+    MENU_FONTS.with(|mf| *mf.borrow_mut() = None);
+    A_MAP.with(|am| {
+        let mut v = am.borrow_mut();
+        v.clear();
+        v.shrink_to_fit();
     });
+    invalidate_frame_cache();
 }
 
 pub fn snapshot(name: &str, client_h: i32) -> String {
@@ -4964,7 +5281,7 @@ pub fn snapshot(name: &str, client_h: i32) -> String {
 }
 
 pub fn search_remote(text: &str) -> String {
-    let mut m = MENU.lock().unwrap();
+    let mut m = MENU.lock().unwrap_or_else(|p| p.into_inner());
     remote_results(&mut m, text)
 }
 
@@ -5053,11 +5370,11 @@ pub fn remote(what: &str) -> String {
             return what.into();
         }
         "prompt" => {
-            *PROMPT.lock().unwrap() = Some(("Car on its side", Some(1), 36, std::time::Instant::now()));
+            *PROMPT.lock().unwrap_or_else(|p| p.into_inner()) = Some(("Car on its side", Some(1), 36, std::time::Instant::now()));
             return "prompt shown".into();
         }
         "rows" => {
-            let m = MENU.lock().unwrap();
+            let m = MENU.lock().unwrap_or_else(|p| p.into_inner());
             let sel = *m.sel.last().unwrap_or(&0);
             return m.rows.iter().enumerate().map(|(i, r)| format!("{}{}", if i == sel { "> " } else { "" }, row_label(&m, r))).collect::<Vec<_>>().join(" | ");
         }
@@ -5077,7 +5394,7 @@ pub fn remote(what: &str) -> String {
         "end" => Key::Jump(i32::MAX),
         _ => return "menu open|close|up|down|left|right|back|enter|run|tab|esc|bksp|pgup|pgdn|home|end|rows|prompt|search <text>|shot [name] [height]".into(),
     };
-    KEYS.lock().unwrap().push_back(key);
+    KEYS.lock().unwrap_or_else(|p| p.into_inner()).push_back(key);
     what.into()
 }
 
@@ -5179,9 +5496,11 @@ unsafe fn wndproc_inner(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                         draw(h, o, r.right, r.bottom);
                         ShowWindow(h, SW_SHOWNOACTIVATE);
                     } else {
+                        invalidate_frame_cache();
                         ShowWindow(h, SW_HIDE);
                     }
                 } else {
+                    invalidate_frame_cache();
                     ShowWindow(h, SW_HIDE);
                 }
                 // Alt + Mouse: read the click and cursor directly so it works even
@@ -5199,7 +5518,7 @@ unsafe fn wndproc_inner(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             }
             WM_DESTROY => {
                 KillTimer(h, 1);
-                dib_release();
+                ui_cache_release();
                 PostQuitMessage(0);
                 0
             }
@@ -5306,8 +5625,10 @@ pub fn remove() {
         }
         let _ = ht.join();
     }
-    if let Some(vt) = VEH_SCAN_THREAD.lock().unwrap_or_else(|p| p.into_inner()).take() {
-        let _ = vt.join();
+    for slot in [&VEH_SCAN_THREAD, &PED_SCAN_THREAD, &WORLD_SCAN_THREAD, &CLOTHES_THREAD] {
+        if let Some(t) = slot.lock().unwrap_or_else(|p| p.into_inner()).take() {
+            let _ = t.join();
+        }
     }
 }
 
@@ -5315,11 +5636,16 @@ pub fn remove() {
 mod tests {
     use super::*;
 
+    /// Tests that mutate shared menu state (THEME / MENU / TOAST) hold this so they
+    /// never interleave with the frame-hash checks in `renderer_cache_and_sdf_math`.
+    static STATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// Render menu pages offscreen to PNGs (no game needed):
     /// `MK_SHOT_DIR=docs/screenshots cargo test --release --features shipped menu_pngs -- --ignored`
     #[test]
     #[ignore]
     fn menu_pngs() {
+        let _g = STATE.lock().unwrap_or_else(|p| p.into_inner());
         let dir = std::path::PathBuf::from(std::env::var("MK_SHOT_DIR").unwrap_or(".".into()));
         let themes_dir = dir.join("themes");
         std::fs::create_dir_all(&dir).unwrap();
@@ -5675,6 +6001,7 @@ mod tests {
 
     #[test]
     fn themes_cycle_and_render() {
+        let _g = STATE.lock().unwrap_or_else(|p| p.into_inner());
         let prev = THEME.load(Ordering::Relaxed);
         THEME.store(0, Ordering::Relaxed);
         assert_eq!(theme().name, "Obsidian & Mint");
@@ -5704,6 +6031,46 @@ mod tests {
             }
         }
         THEME.store(prev, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn renderer_cache_and_sdf_math() {
+        let _g = STATE.lock().unwrap_or_else(|p| p.into_inner());
+        // sd_rbox fast sqrt path matches hypot across interior, edge, and corner points.
+        for &(px, py) in &[(50.0, 50.0), (10.5, 50.0), (5.0, 5.0), (95.0, 95.0), (0.0, 120.0)] {
+            let got = sd_rbox(px, py, 10.0, 10.0, 90.0, 90.0, 12.0);
+            let (cx, cy, hw, hh) = (50.0f32, 50.0f32, 28.0f32, 28.0f32);
+            let (qx, qy) = ((px - cx).abs() - hw, (py - cy).abs() - hh);
+            let want = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - 12.0;
+            assert!((got - want).abs() < 1e-4, "sd_rbox mismatch at ({px},{py}): {got} vs {want}");
+        }
+
+        // blend_px da==0 fast path sets RGB and alpha directly.
+        let mut px_buf = [0u32; 1];
+        let mut a_buf = [0u8; 1];
+        blend_px(&mut px_buf, &mut a_buf, 0, 0xff4d5e, 0.5);
+        assert_eq!(px_buf[0], 0xff4d5e);
+        assert_eq!(a_buf[0], 128);
+
+        // MenuFrame hash is stable when unchanged and invalidates on theme change; cached render matches.
+        let prev = THEME.load(Ordering::Relaxed);
+        THEME.store(0, Ordering::Relaxed);
+        let h0a = hash_val(&prepare_menu_frame(1080));
+        let h0b = hash_val(&prepare_menu_frame(1080));
+        assert_eq!(h0a, h0b);
+        let (w0, hh0, frame0a) = render(1080).unwrap();
+        let (w0b, hh0b, frame0b) = render(1080).unwrap();
+        assert_eq!((w0, hh0), (w0b, hh0b));
+        assert_eq!(frame0a, frame0b);
+
+        THEME.store(6, Ordering::Relaxed);
+        let h6 = hash_val(&prepare_menu_frame(1080));
+        assert_ne!(h0a, h6);
+        let (_, _, frame6) = render(1080).unwrap();
+        assert_ne!(frame0a, frame6);
+
+        THEME.store(prev, Ordering::Relaxed);
+        ui_cache_release();
     }
 
     #[test]
