@@ -54,7 +54,8 @@ fn main() {
                 strings.insert(k.as_str(), v);
             }
         }
-        writeln!(out, "    Lang {{ code: {code:?}, name: {name:?}, font: {:?}, strings: &[", field("font")).unwrap();
+        let rtl = doc.get("rtl").and_then(|v| v.as_bool()).unwrap_or(false);
+        writeln!(out, "    Lang {{ code: {code:?}, name: {name:?}, font: {:?}, rtl: {rtl}, strings: &[", field("font")).unwrap();
         for (k, v) in strings {
             writeln!(out, "        ({k:?}, {v:?}),").unwrap();
         }
