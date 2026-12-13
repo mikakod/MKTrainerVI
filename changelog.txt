@@ -1,5 +1,14 @@
 MKTrainerVI
 
+0.0.25
+- The menu overlay now skips redrawing when nothing on screen has changed and reuses its fonts and logo between frames, so it sits lighter on your system and stays smoother while open.
+- Vehicle lists now load faster when opening the vehicle catalogs.
+- Controller support is more reliable: the gamepad hook now validates everything it touches before installing, so the button block that keeps menu presses out of gameplay comes up on more setups, and pad connection handling tolerates odd devices better.
+- Actions aimed at a selected NPC — clothes and looks, NPC Inspector, scenarios, play as — now confirm that ped is still alive and yours first, so a vanished or despawned target can no longer send the action elsewhere; Delete NPC also reports success correctly now.
+- Nearby-car prompts (Lock/Unlock Car, damage, advanced tracker) now only appear for a real, live vehicle.
+- The playing marker on the current mission score now refreshes while music plays.
+- Stability: an internal hiccup can no longer wedge the menu or its toasts, background scans and radio playback clean up properly when you unload, Reveal Map stops safely if the trainer unloads mid-scan, and internal patching is guarded so it can never land half-applied.
+
 0.0.24
 - Atmosphere > Rain: replaced the non-functional SET_RAIN call and legacy clear-sky override with the game's precipitation timecycle modules (Game, No Rain, Drizzle, Steady, Downpour). Tuning Rain (including No Rain) now applies on top of any chosen Weather without resetting or overwriting it, and stays active across weather switches and script updates.
 - Atmosphere > Weather & Wind: Weather presets no longer freeze the game's weather update (allowing Wind and atmosphere overrides to take effect), switch clouds immediately, and hand non-cycle weathers cleanly back to the weather cycle when returning to Game. Wind now properly hands control back on Game/reset and adds a Calm (0 m/s) preset.
