@@ -17,8 +17,12 @@
 </p>
 
 <p>
+  <a href="https://fluxer.gg/Qcu0Tp9d">
+    <img src="https://img.shields.io/badge/FLUXER-JOIN%20COMMUNITY-4641d9?style=for-the-badge&labelColor=0e1117" alt="Join MKTrainerVI on Fluxer" height="32">
+  </a>
+  &nbsp;
   <a href="https://ko-fi.com/mikakod">
-    <img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support MKTrainerVI on Ko-fi">
+    <img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support MKTrainerVI on Ko-fi" height="32">
   </a>
 </p>
 
@@ -222,8 +226,8 @@ Arrow keys and the Numpad share one layout (`Numpad 8 / 2 / 4 / 6 / 5` mirror `U
 | Input | Action |
 | :--- | :--- |
 | **`Up` / `Down`** (`Num 8` / `Num 2`) | Previous / next row (wraps) |
-| **`Left`** (`Num 4`) | Back one page · previous slider step · previous F-key on a hotkey row |
-| **`Right`** (`Num 6`) | Open submenu or run row · next slider step · next F-key on a hotkey row · overwrite Saved Position / Saved Person · cycle Nearby People or Bodyguards |
+| **`Left`** (`Num 4`) | Back one page · previous slider step · previous F-key on a hotkey row · cycle pickers backwards |
+| **`Right`** (`Num 6`) | Open submenu or run row · next slider step · next F-key on a hotkey row · overwrite Saved Position / Saved Person · cycle pickers (Location Region, Clothes Category, NPC Inspector, Nearby People, Bodyguards) |
 | **`Enter`** (`Num 5`) | Run row · start hotkey capture · teleport to Saved Position (saves if empty) · spawn Saved Person |
 | **`Bksp`** | Back one page (never alters sliders or hotkeys) |
 | **`PgUp` / `PgDn`** | Jump 10 rows |
@@ -349,14 +353,15 @@ flowchart LR
     H --> G["Game Process (Darner · Larp · VIctory · Vodka)"]
 ```
 
-- Built on several trainers and mod menus, including **[WorldSmith](https://github.com/worldsmithh/WorldSmithTrainerVI)** (*worldsmith by worldsmithh*), **[Kerosene](https://github.com/ACDevkit/Kerosene)** by ACDevkit, **[gtadb.org](https://map.gtadb.org)** (GTA VI Landmarks Data, CC BY 4.0), and **[openrage](https://github.com/ragetools/openrage)** for its merged native table.
+- **Credits & References:** Research and select features inspired by or adapted from **[WorldSmith](https://github.com/worldsmithh/WorldSmithTrainerVI)** (*worldsmith by worldsmithh*), **[Kerosene](https://github.com/ACDevkit/Kerosene)** by ACDevkit, **[gtadb.org](https://map.gtadb.org)** (GTA VI Landmarks Data, CC BY 4.0), and **[openrage](https://github.com/ragetools/openrage)** (merged native table).
 - **Source:** <https://github.com/mikakod/MKTrainerVI>
 - **License:** [GPL-3.0-or-later](LICENSE) · See [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for full third-party notices and license texts.
 - **Copyright (C) 2026 mikakod and contributors.**
 
-## Support
+## Community & Support
 
-If you'd like to support future updates and more mods like this, you can buy me a coffee on [Ko-fi](https://ko-fi.com/mikakod).
+- Join the **MKTrainerVI** community on **[Fluxer](https://fluxer.gg/Qcu0Tp9d)** for updates, questions, and feedback.
+- If you'd like to support future updates and more mods like this, you can buy me a coffee on **[Ko-fi](https://ko-fi.com/mikakod)**.
 
 > [!NOTE]
 > **Using or adapting this code?** MKTrainerVI is created by **mikakod** and contributors under **GPL-3.0-or-later**. Keep all author credits and notices — including **worldsmith by worldsmithh**, **Kerosene**, **openrage**, and **gtadb.org** — release your changes under the same license, and see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for full terms.

@@ -13,8 +13,8 @@ FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
 You should have received a copy of the GNU General Public License along with
 this program. If not, see <https://www.gnu.org/licenses/>.
 
-MKTrainerVI is built on several trainers and mod menus, including
-WorldSmithTrainer by worldsmithh and the worldsmith contributors
+MKTrainerVI incorporates research, data, and select features inspired by or
+adapted from WorldSmithTrainer by worldsmithh and the worldsmith contributors
 (GPL-3.0-or-later), Kerosene by ACDevkit and the Kerosene contributors (MIT),
 and openrage by the OpenRage contributors (MIT) for its merged native table,
 plus GTA VI Landmarks Data by gtadb.org and contributors (CC BY 4.0).
