@@ -93,7 +93,7 @@ pub fn start() {
     if slot.is_some() {
         return;
     }
-    *slot = Some(std::thread::spawn(run));
+    *slot = Some(std::thread::spawn(|| crate::guard("padmenu thread", run)));
 }
 
 pub fn stop() {
@@ -132,18 +132,18 @@ fn dpad_key(dir: u32) -> &'static str {
 }
 
 fn run() {
-    let (mut prev, mut pads, mut scanned) = (0u32, Vec::new(), Instant::now() - Duration::from_secs(10));
+    let (mut prev, mut pads, mut scanned) = (0u32, Vec::new(), None::<Instant>);
     // D-pad state: the direction in charge, when it was last held, when the
     // next auto-repeat is due, and the last ten-row jump.
-    let (mut dpad, mut dpad_at, mut repeat_at, mut page_at) = (0u32, Instant::now() - RELEASE, Instant::now(), Instant::now() - RELEASE);
+    let (mut dpad, mut dpad_at, mut repeat_at, mut page_at) = (0u32, None::<Instant>, Instant::now(), None::<Instant>);
     // Buttons held when the open/close combo fired stay swallowed until they
     // are released, so the combo's own D-pad left does not also navigate.
     let mut stale = 0u32;
     let mut pad_count = usize::MAX;
     while wait(Duration::from_millis(15)) {
-        if scanned.elapsed() > Duration::from_secs(2) {
+        if scanned.is_none_or(|t| t.elapsed() > Duration::from_secs(2)) {
             rescan(&mut pads);
-            scanned = Instant::now();
+            scanned = Some(Instant::now());
             if pads.len() != pad_count {
                 // One line per plug / unplug, so "the trainer never saw the
                 // pad" is answerable from the log alone.
@@ -198,19 +198,19 @@ fn run() {
         crate::gameinput::block_game_pad(300);
         // L1 (LB) + D-pad up / down jumps ten rows, like PgUp / PgDn.
         if held & PAD_LB != 0 {
-            if down & PAD_DPAD_UP != 0 && now.duration_since(page_at) >= RELEASE {
+            if down & PAD_DPAD_UP != 0 && page_at.is_none_or(|t| now.saturating_duration_since(t) >= RELEASE) {
                 crate::menu::remote("pgup");
-                page_at = now;
-            } else if down & PAD_DPAD_DOWN != 0 && now.duration_since(page_at) >= RELEASE {
+                page_at = Some(now);
+            } else if down & PAD_DPAD_DOWN != 0 && page_at.is_none_or(|t| now.saturating_duration_since(t) >= RELEASE) {
                 crate::menu::remote("pgdn");
-                page_at = now;
+                page_at = Some(now);
             }
             dpad = 0;
         } else {
             let bits = held & !stale & (PAD_DPAD_UP | PAD_DPAD_DOWN | PAD_DPAD_LEFT | PAD_DPAD_RIGHT);
             match dpad_dir(bits, dpad) {
                 Some(d) if d == dpad => {
-                    dpad_at = now;
+                    dpad_at = Some(now);
                     if now >= repeat_at {
                         crate::menu::remote(dpad_key(d));
                         repeat_at = now + REPEAT;
@@ -219,15 +219,15 @@ fn run() {
                 Some(d) => {
                     // A new direction counts only after the old one has been
                     // released long enough to rule out a bouncing hat.
-                    if dpad == 0 || now.duration_since(dpad_at) >= RELEASE {
+                    if dpad == 0 || dpad_at.is_none_or(|t| now.saturating_duration_since(t) >= RELEASE) {
                         crate::menu::remote(dpad_key(d));
                         dpad = d;
-                        dpad_at = now;
+                        dpad_at = Some(now);
                         repeat_at = now + DELAY;
                     }
                 }
                 None => {
-                    if dpad != 0 && now.duration_since(dpad_at) >= RELEASE {
+                    if dpad != 0 && dpad_at.is_none_or(|t| now.saturating_duration_since(t) >= RELEASE) {
                         dpad = 0;
                     }
                 }
@@ -379,7 +379,7 @@ struct Pad {
     /// to complete on the very tick we poll made held buttons flicker, which
     /// re-edged the open combo and drove the menu by itself.
     last: u32,
-    last_at: Instant,
+    last_at: Option<Instant>,
 }
 
 /// A report older than this means the pad went quiet (unplugged, asleep);
@@ -420,12 +420,14 @@ fn hid_paths() -> Vec<String> {
         if needed < 8 || needed > 4096 {
             continue;
         }
-        let mut detail = vec![0u8; needed as usize];
-        detail[..4].copy_from_slice(&8u32.to_le_bytes());
+        let mut detail = vec![0u32; (needed as usize).div_ceil(4)];
+        detail[0] = 8u32;
         if unsafe { SetupDiGetDeviceInterfaceDetailW(list, &iface, detail.as_mut_ptr().cast(), needed, &mut needed, std::ptr::null_mut()) } == 0 {
             continue;
         }
-        let path = unsafe { std::slice::from_raw_parts(detail[4..].as_ptr().cast::<u16>(), (detail.len() - 4) / 2) };
+        let max_chars = detail.len().saturating_sub(1) * 2;
+        let path_len = ((needed as usize).saturating_sub(4) / 2).min(max_chars);
+        let path = unsafe { std::slice::from_raw_parts(detail.as_ptr().add(1).cast::<u16>(), path_len) };
         let end = path.iter().position(|&c| c == 0).unwrap_or(path.len());
         out.push(String::from_utf16_lossy(&path[..end]).to_ascii_lowercase());
     }
@@ -520,7 +522,7 @@ fn open_pad(text: &str) -> Option<Box<Pad>> {
         buf: vec![0u8; caps.InputReportByteLength.max(1) as usize],
         overlapped: unsafe { std::mem::zeroed() },
         last: 0,
-        last_at: Instant::now() - STALE,
+        last_at: None,
     }))
 }
 
@@ -531,7 +533,8 @@ fn find_axis(preparsed: PHIDP_PREPARSED_DATA, count: u16, page: u16, usage: u16)
     if unsafe { HidP_GetValueCaps(HidP_Input, caps.as_mut_ptr(), &mut n, preparsed) } != HIDP_STATUS_SUCCESS {
         return None;
     }
-    caps[..n as usize].iter().find(|vc| vc.UsagePage == page && !vc.IsRange && unsafe { vc.Anonymous.NotRange.Usage } == usage).map(|vc| Axis { page, usage, min: vc.LogicalMin, max: vc.LogicalMax })
+    let valid = (n as usize).min(caps.len());
+    caps[..valid].iter().find(|vc| vc.UsagePage == page && !vc.IsRange && unsafe { vc.Anonymous.NotRange.Usage } == usage).map(|vc| Axis { page, usage, min: vc.LogicalMin, max: vc.LogicalMax })
 }
 
 fn close_pad(pad: &mut Pad) {
@@ -581,7 +584,7 @@ fn read_pads(pads: &mut [Box<Pad>]) -> u32 {
                 pad.pending = false;
                 if let Some(m) = report_mask(pad, n) {
                     pad.last = m;
-                    pad.last_at = now;
+                    pad.last_at = Some(now);
                 }
             }
             // Start the next overlapped read.
@@ -595,7 +598,7 @@ fn read_pads(pads: &mut [Box<Pad>]) -> u32 {
                 let len = if n > 0 { n } else { pad.buf.len() as u32 };
                 if let Some(m) = report_mask(pad, len) {
                     pad.last = m;
-                    pad.last_at = now;
+                    pad.last_at = Some(now);
                 }
                 continue;
             }
@@ -610,7 +613,7 @@ fn read_pads(pads: &mut [Box<Pad>]) -> u32 {
         }
         // Between reports the last one stays in charge; a pad that went quiet
         // for half a second stops counting.
-        if !pad.disconnected && now.duration_since(pad.last_at) < STALE {
+        if !pad.disconnected && pad.last_at.is_some_and(|t| now.saturating_duration_since(t) < STALE) {
             mask |= pad.last;
         }
     }
@@ -761,7 +764,8 @@ fn report_mask_hidp(pad: &Pad, len: u32) -> u32 {
     let mut count = usages.len() as u32;
     let status = unsafe { HidP_GetUsages(HidP_Input, PAGE_BUTTON, 0, usages.as_mut_ptr(), &mut count, pad.preparsed, report as *mut u8, len) };
     if status == HIDP_STATUS_SUCCESS {
-        for &usage in &usages[..count as usize] {
+        let valid = (count as usize).min(usages.len());
+        for &usage in &usages[..valid] {
             mask |= button_bits(pad.family, usage);
         }
     }

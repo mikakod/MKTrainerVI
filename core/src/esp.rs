@@ -820,7 +820,7 @@ fn run(g: Game) {
         HWND_.store(h as usize, Ordering::Relaxed);
         hide_from_capture(crate::menu::streamer_on());
         let mut surface: Option<Surface> = None;
-        let (mut shown, mut gw, mut looked) = (false, None, Instant::now() - Duration::from_secs(5));
+        let (mut shown, mut gw, mut looked) = (false, None, None::<Instant>);
         let (mut frames, mut spent, mut since) = (0u32, Duration::ZERO, Instant::now());
         loop {
             let mut msg: MSG = std::mem::zeroed();
@@ -839,9 +839,9 @@ fn run(g: Game) {
                 }
                 continue;
             }
-            if looked.elapsed() > Duration::from_secs(1) {
+            if looked.is_none_or(|t| t.elapsed() > Duration::from_secs(1)) {
                 gw = crate::shot::game_window();
-                looked = Instant::now();
+                looked = Some(Instant::now());
                 SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
             }
             let Some(gw) = gw else {

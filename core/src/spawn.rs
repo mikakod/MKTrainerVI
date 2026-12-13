@@ -97,12 +97,12 @@ pub fn plan(g: &Game) {
         "F11: 5 copies of model {model:#x} (prop {donor:#x}, radius {rad:.1} m, {dist:.0} m away at ({:.1}, {:.1}, {:.1})),          3..11 m ahead of the player at ({:.1}, {:.1}, {:.1})",
         dp[0], dp[1], dp[2], pos[0], pos[1], pos[2]
     );
-    *PENDING.lock().unwrap() = Some(Plan { base: g.base, donor, model, kind: DONOR_KIND, matrices });
+    *PENDING.lock().unwrap_or_else(|p| p.into_inner()) = Some(Plan { base: g.base, donor, model, kind: DONOR_KIND, matrices });
     run_pending();
 }
 
 pub fn cancel() {
-    PENDING.lock().unwrap().take();
+    PENDING.lock().unwrap_or_else(|p| p.into_inner()).take();
 }
 
 pub fn run_pending() {
@@ -116,7 +116,7 @@ pub fn run_pending() {
         }
         let w = world_position(obj).unwrap_or([f32::NAN; 3]);
         log!("spawn: object {obj:#x} at ({:.2}, {:.2}, {:.2}) (thread {tid})", w[0], w[1], w[2]);
-        *LAST.lock().unwrap() = Some((obj, p.donor));
+        *LAST.lock().unwrap_or_else(|p| p.into_inner()) = Some((obj, p.donor));
     }
 }
 
@@ -149,7 +149,7 @@ unsafe fn build(p: &Plan, matrix: &[[f32; 4]; 4]) -> u64 {
 }
 
 pub fn compare() {
-    let Some((obj, donor)) = *LAST.lock().unwrap() else { return };
+    let Some((obj, donor)) = *LAST.lock().unwrap_or_else(|p| p.into_inner()) else { return };
     let (Some(a), Some(b)) = (crate::mem::read_bytes(obj, 0x110), crate::mem::read_bytes(donor, 0x110)) else {
         return log!("F6: spawned {obj:#x} or donor {donor:#x} unreadable");
     };
@@ -407,7 +407,7 @@ pub fn for_each_model(g: &Game, mut f: impl FnMut(u32, u64)) {
     }
 }
 
-pub fn model_by_hash(g: &Game, hash: u64) -> Option<u32> {
+pub(crate) fn model_by_hash_here(g: &Game, hash: u64) -> Option<u32> {
     if hash == 0 {
         return None;
     }
@@ -415,6 +415,14 @@ pub fn model_by_hash(g: &Game, hash: u64) -> Option<u32> {
     let mut out = 0x3f_ffffu32;
     let mi = unsafe { lookup(hash, &mut out, 0) };
     (ptr_ok(mi) && out & 0x3f_ffff != 0x3f_ffff).then_some(out & 0x3f_ffff)
+}
+
+pub fn model_by_hash(g: &Game, hash: u64) -> Option<u32> {
+    if hash == 0 {
+        return None;
+    }
+    let g2 = *g;
+    crate::gamethread::call(move || model_by_hash_here(&g2, hash)).flatten()
 }
 
 pub fn special_model(g: &Game, model: u32) -> bool {
@@ -466,13 +474,13 @@ static CRASHED: std::sync::Mutex<Option<std::collections::HashSet<u64>>> = std::
 
 pub fn forget_crash(hash: u64) {
     journal(&format!("ok {hash:016x}"));
-    if let Some(set) = CRASHED.lock().unwrap().as_mut() {
+    if let Some(set) = CRASHED.lock().unwrap_or_else(|p| p.into_inner()).as_mut() {
         set.remove(&hash);
     }
 }
 
 fn crashed_before(hash: u64) -> bool {
-    let mut c = CRASHED.lock().unwrap();
+    let mut c = CRASHED.lock().unwrap_or_else(|p| p.into_inner());
     let set = c.get_or_insert_with(|| {
         let hex = |w: &str| u64::from_str_radix(w, 16).ok();
         let mut set: std::collections::HashSet<u64> = crate::log::beside("crash-models.txt")

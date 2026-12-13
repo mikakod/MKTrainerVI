@@ -470,6 +470,13 @@ const MAP_Y1: f32 = 9600.0;
 
 static REVEAL_ARMED: Mutex<Option<std::time::Instant>> = Mutex::new(None);
 static REVEALING: AtomicU64 = AtomicU64::new(0);
+static REVEAL_THREAD: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None);
+
+pub fn shutdown() {
+    if let Some(t) = REVEAL_THREAD.lock().unwrap_or_else(|p| p.into_inner()).take() {
+        let _ = t.join();
+    }
+}
 
 pub fn reveal_map() -> String {
     if REVEALING.load(Ordering::Relaxed) != 0 {
@@ -484,40 +491,51 @@ pub fn reveal_map() -> String {
         *armed = None;
     }
     REVEALING.store(1, Ordering::Relaxed);
-    std::thread::spawn(|| {
-        let started = std::time::Instant::now();
-        let mut sent = 0u32;
-        let mut y = MAP_Y0;
-        while y <= MAP_Y1 {
-            let mut x = MAP_X0;
-            while x <= MAP_X1 {
-                let (sx, sy) = (x, y);
-                let _ = crate::scriptthread::call(move || {
-                    let v = crate::scriptthread::v3([sx, sy, 0.0]);
-                    native(SET_MINIMAP_FOW_REVEAL_COORDINATE, &[v[0], v[1], u64::from(FOG_MAP)]);
-                });
-                sent += 1;
-                if sent & 63 == 0 {
-                    std::thread::sleep(std::time::Duration::from_millis(1));
+    let prev = REVEAL_THREAD.lock().unwrap_or_else(|p| p.into_inner()).take();
+    if let Some(t) = prev {
+        let _ = t.join();
+    }
+    let handle = std::thread::spawn(|| {
+        crate::guard("reveal map", || {
+            let started = std::time::Instant::now();
+            let mut sent = 0u32;
+            let mut y = MAP_Y0;
+            while y <= MAP_Y1 {
+                let mut x = MAP_X0;
+                while x <= MAP_X1 {
                     if crate::stopping() {
                         REVEALING.store(0, Ordering::Relaxed);
                         return;
                     }
+                    let (sx, sy) = (x, y);
+                    let _ = crate::scriptthread::call(move || {
+                        let v = crate::scriptthread::v3([sx, sy, 0.0]);
+                        native(SET_MINIMAP_FOW_REVEAL_COORDINATE, &[v[0], v[1], u64::from(FOG_MAP)]);
+                    });
+                    sent += 1;
+                    if sent & 63 == 0 {
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                        if crate::stopping() {
+                            REVEALING.store(0, Ordering::Relaxed);
+                            return;
+                        }
+                    }
+                    x += FOW_STEP;
                 }
-                x += FOW_STEP;
+                y += FOW_STEP;
             }
-            y += FOW_STEP;
-        }
-        let _ = crate::scriptthread::call(|| {
-            native(SET_MINIMAP_FOW_SHOULD_UPDATE, &[1, u64::from(FOG_MAP)]);
+            let _ = crate::scriptthread::call(|| {
+                native(SET_MINIMAP_FOW_SHOULD_UPDATE, &[1, u64::from(FOG_MAP)]);
+            });
+            log!(
+                "world: reveal map: {sent} points over {:.0} x {:.0} m in {:.1} s",
+                MAP_X1 - MAP_X0,
+                MAP_Y1 - MAP_Y0,
+                started.elapsed().as_secs_f32()
+            );
         });
-        log!(
-            "world: reveal map: {sent} points over {:.0} x {:.0} m in {:.1} s",
-            MAP_X1 - MAP_X0,
-            MAP_Y1 - MAP_Y0,
-            started.elapsed().as_secs_f32()
-        );
         REVEALING.store(0, Ordering::Relaxed);
     });
+    *REVEAL_THREAD.lock().unwrap_or_else(|p| p.into_inner()) = Some(handle);
     "Revealing the map... open the pause map when it finishes".into()
 }

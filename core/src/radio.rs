@@ -426,11 +426,11 @@ fn title_at_ptr(p: u64) -> Option<String> {
     })
 }
 
-/// Try each probe and keep the first string that passes `sanitize_title`.
+/// Try each probe lazily and keep the first string that passes `sanitize_title`.
 /// Earlier probes often return `@ZMn`-style stubs; the pool per-object path
 /// holds the real name (live: YOUNG NUDY / Don Da Da).
-fn first_sane_probe(probes: impl IntoIterator<Item = Option<String>>) -> Option<String> {
-    probes.into_iter().flatten().find_map(|s| sanitize_title(&s))
+fn first_sane_probe(probes: &[&dyn Fn() -> Option<String>]) -> Option<String> {
+    probes.iter().find_map(|f| f().and_then(|s| sanitize_title(&s)))
 }
 
 /// The `+0x18` pool-block layout: both the `_TEXT_LABEL_TO_STRING` return
@@ -439,6 +439,9 @@ fn first_sane_probe(probes: impl IntoIterator<Item = Option<String>>) -> Option<
 /// Young Nudy / Don Da Da). Fall back to scanning the block itself.
 fn pool_block_title(obj: u64) -> Option<String> {
     use crate::mem::{ptr_ok, read, read_bytes};
+    if !ptr_ok(obj) {
+        return None;
+    }
     let p = read::<u64>(obj + 0x18).filter(|&p| p != 0 && ptr_ok(p))?;
     let bytes = read_bytes(p, 0x80)?;
     if let Some(inner) = pool_block_per_object(&bytes).and_then(title_at_ptr) {
@@ -488,7 +491,7 @@ fn decode_title_bytes(bytes: &[u8]) -> Option<String> {
 fn managed_string_to_text(managed: u64) -> Option<String> {
     use crate::mem::{ptr_ok, read, read_bytes};
     use crate::scriptthread::native;
-    if managed == 0 {
+    if !ptr_ok(managed) {
         return None;
     }
     // Fixed buffer in .bss — some natives dislike transient stack dest pointers.
@@ -512,9 +515,6 @@ fn managed_string_to_text(managed: u64) -> Option<String> {
                 }
             }
         }
-    }
-    if !ptr_ok(managed) {
-        return None;
     }
     // Direct probe of the managed object.
     if let Some(bytes) = read_bytes(managed, 0x80)
@@ -543,20 +543,21 @@ fn managed_string_to_text(managed: u64) -> Option<String> {
     None
 }
 
-/// Read a script-string / LocalizedText object.
+/// Read a script-string / LocalizedText object using safe memory reads only.
+/// Never passes guessed sub-fields into `_STRING_TO_TEXT_LABEL`, which expects
+/// a real managed string handle and can fault on arbitrary struct pointers.
 fn read_script_string(obj: u64) -> Option<String> {
     use crate::mem::{ptr_ok, read, read_bytes};
-    if obj == 0 || !ptr_ok(obj) {
+    if !ptr_ok(obj) {
         return None;
     }
-    if let Some(s) = managed_string_to_text(obj) {
-        return Some(s);
-    }
     let try_at = |base: u64| -> Option<String> {
-        if base == 0 || !ptr_ok(base) {
+        if !ptr_ok(base) {
             return None;
         }
-        if let Some(s) = managed_string_to_text(base) {
+        if let Some(bytes) = read_bytes(base, 0x80)
+            && let Some(s) = decode_title_bytes(&bytes)
+        {
             return Some(s);
         }
         let buf = read::<u64>(base + 0x20).filter(|&p| ptr_ok(p))?;
@@ -671,13 +672,13 @@ fn resolve_label_retrying(hash: u32, retry_after: Duration) -> Option<String> {
             if nb.len() < buf.len() {
                 buf[..nb.len()].copy_from_slice(nb);
                 if let Some(r) = native(_TEXT_LABEL_TO_STRING, &[buf.as_ptr() as u64, 64]) {
-                    // Pool per-object first: script-string probes often win the
-                    // race with `@ZMn` stubs while the real C string is at +0x10.
-                    if let Some(s) = first_sane_probe([
-                        pool_block_title(r[0]),
-                        read_cstr(r[0]),
-                        managed_string_to_text(r[0]),
-                        read_script_string(r[0]),
+                    // Pool per-object first: lazy probes stop at the first sane title and
+                    // avoid invoking `_STRING_TO_TEXT_LABEL` unless safe memory reads miss.
+                    if let Some(s) = first_sane_probe(&[
+                        &|| pool_block_title(r[0]),
+                        &|| read_cstr(r[0]),
+                        &|| read_script_string(r[0]),
+                        &|| managed_string_to_text(r[0]),
                     ]) {
                         crate::log!("radio: label {hash:08x} -> {s} (text-label {name})");
                         return Some(s);
@@ -696,26 +697,28 @@ fn resolve_label_retrying(hash: u32, retry_after: Duration) -> Option<String> {
         if let Some(obj) = native(_CREATE_LOCALIZED_TEXT, &[0, u64::from(hash), 0]).map(|r| r[0]).filter(|&o| o != 0) {
             let empty = native(_IS_LOCALIZED_TEXT_EMPTY, &[obj]).is_some_and(|r| r[0] & 0xff != 0);
             if !empty {
-                if let Some(s) = first_sane_probe([
-                    pool_block_title(obj),
-                    read_cstr(obj),
-                    read_script_string(obj),
-                ]) {
+                let mut rejected = None;
+                let mut try_probe = |val: Option<String>| -> Option<String> {
+                    let raw = val?;
+                    match sanitize_title(&raw) {
+                        Some(s) => Some(s),
+                        None => {
+                            if rejected.is_none() {
+                                rejected = Some(raw);
+                            }
+                            None
+                        }
+                    }
+                };
+                if let Some(s) = try_probe(pool_block_title(obj))
+                    .or_else(|| try_probe(read_cstr(obj)))
+                    .or_else(|| try_probe(read_script_string(obj)))
+                {
                     crate::log!("radio: label {hash:08x} -> {s} (localized{})", if attempts > 0 { ", retried" } else { "" });
                     return Some(s);
                 }
-                if verbose {
-                    for probe in [
-                        pool_block_title(obj),
-                        read_cstr(obj),
-                        read_script_string(obj),
-                    ]
-                    .into_iter()
-                    .flatten()
-                    {
-                        crate::log!("radio: label {hash:08x} localized junk rejected ({probe:?})");
-                        break;
-                    }
+                if verbose && let Some(probe) = rejected {
+                    crate::log!("radio: label {hash:08x} localized junk rejected ({probe:?})");
                 }
                 if verbose {
                     dump_label_obj(hash, obj);
@@ -2995,11 +2998,13 @@ fn play_job_superseded() -> bool {
     j.busy && j.id != id
 }
 
+static PLAY_THREADS: Mutex<Vec<std::thread::JoinHandle<()>>> = Mutex::new(Vec::new());
+
 /// True when the in-flight play is past its budget, or this worker was
 /// superseded by a takeover. No deadline / not on a play thread → never up
 /// (menu refresh / harvest keep running).
 fn play_time_up() -> bool {
-    if play_job_superseded() {
+    if crate::stopping() || play_job_superseded() {
         return true;
     }
     let id = PLAY_THREAD_JOB.get();
@@ -3045,7 +3050,7 @@ pub fn play_async(station: u32, track: u32, label: &str, from_saved_slot: bool) 
         id
     };
     let label = label.to_string();
-    std::thread::spawn(move || {
+    let handle = std::thread::spawn(move || {
         PLAY_THREAD_JOB.set(id);
         let _deadline = PlayDeadlineGuard::arm(id);
         let s = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -3067,6 +3072,9 @@ pub fn play_async(station: u32, track: u32, label: &str, from_saved_slot: bool) 
             crate::log!("radio: play job {id} superseded; dropping result ({s})");
         }
     });
+    let mut threads = PLAY_THREADS.lock().unwrap_or_else(|p| p.into_inner());
+    threads.retain(|t| !t.is_finished());
+    threads.push(handle);
     "working...".into()
 }
 
@@ -3267,6 +3275,10 @@ pub fn tick() {
 
 /// Unfreezes a held song and brings the radio back before the hook goes away.
 pub fn shutdown() {
+    let handles = std::mem::take(&mut *PLAY_THREADS.lock().unwrap_or_else(|p| p.into_inner()));
+    for t in handles {
+        let _ = t.join();
+    }
     if let Some((h, _)) = HOLD.lock().unwrap_or_else(|p| p.into_inner()).take() {
         let _ = crate::scriptthread::cmd(_TURN_PLAYER_RADIO_ON, &[1]);
         let _ = crate::scriptthread::cmd(UNFREEZE_RADIO_STATION, &[u64::from(h)]);

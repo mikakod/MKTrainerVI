@@ -142,6 +142,7 @@ pub extern "C" fn mk_stop() {
         toggles::shutdown();
         toggles::vignette_off();
         radio::shutdown();
+        world::shutdown();
         law::shutdown();
         worldtime::shutdown();
         condition::shutdown();

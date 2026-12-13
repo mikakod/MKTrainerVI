@@ -3,9 +3,10 @@ use std::io::Write;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
-use windows_sys::Win32::Foundation::{FreeLibrary, HINSTANCE, HMODULE};
+use windows_sys::Win32::Foundation::{CloseHandle, FreeLibrary, HINSTANCE, HMODULE};
 use windows_sys::Win32::System::LibraryLoader::{DisableThreadLibraryCalls, GetModuleFileNameW, GetProcAddress, LoadLibraryW};
 use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
+use windows_sys::Win32::System::Threading::CreateThread;
 
 type Start = unsafe extern "C" fn(*const u16) -> i32;
 type Stop = unsafe extern "C" fn();
@@ -22,15 +23,31 @@ fn log(dir: &Path, text: &str) {
     }
 }
 
-#[unsafe(no_mangle)]
-extern "system" fn DllMain(module: HINSTANCE, reason: u32, _: *mut core::ffi::c_void) -> i32 {
-    if reason == DLL_PROCESS_ATTACH {
-        unsafe { DisableThreadLibraryCalls(module) };
+unsafe extern "system" fn loader_thread(param: *mut core::ffi::c_void) -> u32 {
+    let _ = std::panic::catch_unwind(|| {
+        let module = param as HINSTANCE;
         let mut buf = [0u16; 1024];
         let n = unsafe { GetModuleFileNameW(module, buf.as_mut_ptr(), buf.len() as u32) } as usize;
         let n = n.min(buf.len());
-        let dir = PathBuf::from(String::from_utf16_lossy(&buf[..n])).parent().map(Path::to_path_buf).unwrap_or_default();
-        std::thread::spawn(move || run(dir));
+        let dir = PathBuf::from(String::from_utf16_lossy(&buf[..n]))
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
+        run(dir);
+    });
+    0
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn DllMain(module: HINSTANCE, reason: u32, _: *mut core::ffi::c_void) -> i32 {
+    if reason == DLL_PROCESS_ATTACH {
+        unsafe {
+            DisableThreadLibraryCalls(module);
+            let h = CreateThread(std::ptr::null(), 0, Some(loader_thread), module as *const core::ffi::c_void, 0, std::ptr::null_mut());
+            if !h.is_null() {
+                CloseHandle(h);
+            }
+        }
     }
     1
 }

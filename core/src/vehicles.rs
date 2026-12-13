@@ -293,33 +293,43 @@ pub fn discover(g: &Game) -> Vec<Discovered> {
     if crate::stopping() {
         return Vec::new();
     }
-    for &mh in app.keys() {
+    let hashes: Vec<u64> = app.keys().copied().filter(|&mh| seen.insert(mh)).collect();
+    for chunk in hashes.chunks(64) {
         if crate::stopping() {
             return Vec::new();
         }
-        if !seen.insert(mh) {
-            continue;
-        }
-        let Some(model) = crate::spawn::model_by_hash(g, mh) else { continue };
-        if crate::spawn::special_model(g, model) {
-            continue;
-        }
-        let Some(mi) = crate::spawn::model_info(g, model) else { continue };
-        let Some(kind) = read::<u8>(mi + 0x84) else { continue };
-        if kind & 8 == 0 {
-            continue;
-        }
-        let size = match (read::<[f32; 3]>(mi + 0x30), read::<[f32; 3]>(mi + 0x40)) {
-            (Some(lo), Some(hi)) if lo.iter().chain(&hi).all(|v| v.is_finite()) => {
-                (hi[0] - lo[0]).abs().max((hi[1] - lo[1]).abs()).clamp(1.5, 25.0)
+        let g2 = *g;
+        let part = chunk.to_vec();
+        let models = crate::gamethread::call(move || {
+            part.into_iter()
+                .filter_map(|mh| crate::spawn::model_by_hash_here(&g2, mh).map(|m| (mh, m)))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+        for (mh, model) in models {
+            if crate::stopping() {
+                return Vec::new();
             }
-            _ => 4.5,
-        };
-        let class = read::<u8>(mi + 0x3da).unwrap_or(0x1f) & 0x1f;
-        let joaat = read::<u32>(mi + 0x68).unwrap_or(0);
-        let label = class_label(class);
-        let name = display_for(joaat).map(str::to_string).unwrap_or_else(|| if joaat != 0 { format!("{label} {joaat:08x}") } else { format!("{label} {mh:016x}") });
-        out.push(Discovered { name, hash: mh, size, category: label, class, joaat });
+            if crate::spawn::special_model(g, model) {
+                continue;
+            }
+            let Some(mi) = crate::spawn::model_info(g, model) else { continue };
+            let Some(kind) = read::<u8>(mi + 0x84) else { continue };
+            if kind & 8 == 0 {
+                continue;
+            }
+            let size = match (read::<[f32; 3]>(mi + 0x30), read::<[f32; 3]>(mi + 0x40)) {
+                (Some(lo), Some(hi)) if lo.iter().chain(&hi).all(|v| v.is_finite()) => {
+                    (hi[0] - lo[0]).abs().max((hi[1] - lo[1]).abs()).clamp(1.5, 25.0)
+                }
+                _ => 4.5,
+            };
+            let class = read::<u8>(mi + 0x3da).unwrap_or(0x1f) & 0x1f;
+            let joaat = read::<u32>(mi + 0x68).unwrap_or(0);
+            let label = class_label(class);
+            let name = display_for(joaat).map(str::to_string).unwrap_or_else(|| if joaat != 0 { format!("{label} {joaat:08x}") } else { format!("{label} {mh:016x}") });
+            out.push(Discovered { name, hash: mh, size, category: label, class, joaat });
+        }
     }
     if crate::stopping() {
         return Vec::new();
