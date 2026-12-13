@@ -11,7 +11,15 @@ struct Place {
     y: f32,
     z: f32,
     region: String,
+    district: String,
+    category: String,
     name: String,
+}
+
+pub struct PlaceEntry {
+    pub index: usize,
+    pub name: String,
+    pub region: String,
 }
 
 static REGION: AtomicUsize = AtomicUsize::new(0);
@@ -40,6 +48,8 @@ fn catalog() -> &'static (Vec<String>, Vec<Place>) {
             if region.is_empty() {
                 continue;
             }
+            let district = parts[5].trim().to_string();
+            let category = parts[6].trim().to_string();
             let mut name = parts[8].trim().to_string();
             if name.starts_with('"') && name.ends_with('"') && name.len() >= 2 {
                 name = name[1..name.len() - 1].to_string();
@@ -50,7 +60,7 @@ fn catalog() -> &'static (Vec<String>, Vec<Place>) {
             if !regions.iter().any(|r| r == &region) {
                 regions.push(region.clone());
             }
-            places.push(Place { x, y, z, region, name });
+            places.push(Place { x, y, z, region, district, category, name });
         }
         log!("places: {} locations in {} regions", places.len(), regions.len());
         (regions, places)
@@ -73,6 +83,15 @@ pub fn region_label() -> String {
     let i = REGION.load(Ordering::Relaxed) % regs.len();
     let n = in_region(&regs[i]).len();
     format!("{}: {} ({n})", tr("Location Region"), regs[i])
+}
+
+pub fn region_slider() -> (Option<usize>, usize) {
+    let n = regions().len();
+    if n == 0 {
+        (None, 0)
+    } else {
+        (Some(REGION.load(Ordering::Relaxed) % n), n)
+    }
 }
 
 pub fn step_region(fwd: bool) -> String {
@@ -148,18 +167,32 @@ pub fn step_place_by(delta: i32) -> String {
     place_label()
 }
 
-pub fn go(g: &Game) -> String {
-    let regs = regions();
-    if regs.is_empty() {
-        return tr("no locations loaded").into();
+pub fn entries() -> Vec<PlaceEntry> {
+    let (regs, places) = catalog();
+    let mut out = Vec::with_capacity(places.len());
+    for reg in regs {
+        let mut group: Vec<(usize, &Place)> = places
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.region == *reg)
+            .collect();
+        group.sort_by(|a, b| a.1.name.to_lowercase().cmp(&b.1.name.to_lowercase()));
+        for (index, p) in group {
+            out.push(PlaceEntry {
+                index,
+                name: p.name.clone(),
+                region: p.region.clone(),
+            });
+        }
     }
-    let ri = REGION.load(Ordering::Relaxed) % regs.len();
-    let idx = in_region(&regs[ri]);
-    if idx.is_empty() {
-        return tr("no places in this region").into();
-    }
-    let i = PLACE.load(Ordering::Relaxed) % idx.len();
-    let p = &catalog().1[idx[i]];
+    out
+}
+
+pub fn search_meta(idx: usize) -> Option<(&'static str, &'static str)> {
+    catalog().1.get(idx).map(|p| (p.district.as_str(), p.category.as_str()))
+}
+
+fn teleport_to(g: &Game, p: &Place) -> String {
     let Ok(ped) = crate::game::player_ped(g) else { return tr("no player").into() };
     let (x, y) = (p.x, p.y);
     let z_hint = if p.z.abs() > 0.01 { p.z } else { 200.0 };
@@ -182,6 +215,27 @@ pub fn go(g: &Game) -> String {
     }
     log!("places: went to {} ({x:.0},{y:.0})", p.name);
     format!("{} {}", tr("teleported to"), p.name)
+}
+
+pub fn go_index(g: &Game, idx: usize) -> String {
+    let Some(p) = catalog().1.get(idx) else {
+        return tr("no locations loaded").into();
+    };
+    teleport_to(g, p)
+}
+
+pub fn go(g: &Game) -> String {
+    let regs = regions();
+    if regs.is_empty() {
+        return tr("no locations loaded").into();
+    }
+    let ri = REGION.load(Ordering::Relaxed) % regs.len();
+    let idx = in_region(&regs[ri]);
+    if idx.is_empty() {
+        return tr("no places in this region").into();
+    }
+    let i = PLACE.load(Ordering::Relaxed) % idx.len();
+    teleport_to(g, &catalog().1[idx[i]])
 }
 
 #[cfg(test)]

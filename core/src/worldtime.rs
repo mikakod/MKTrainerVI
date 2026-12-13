@@ -88,6 +88,11 @@ pub fn date_line() -> String {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn set_preview_date(d: i32, m: i32, y: i32) {
+    NOW.lock().unwrap_or_else(|e| e.into_inner()).date = Some((d, m, y));
+}
+
 fn days_in_month(year: i32, month: i32) -> i32 {
     match month {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,

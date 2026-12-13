@@ -384,6 +384,18 @@ pub fn heat_label() -> String {
     format!("{} {} · {} {} · {}", tr("score"), h.score, tr("pursuers"), h.pursuers.max(0), status(&h))
 }
 
+#[cfg(test)]
+pub(crate) fn set_preview_heat(score: i32, pursuers: i32, aware: bool) {
+    *HEAT.lock().unwrap_or_else(|e| e.into_inner()) = Heat {
+        incident: score > 0 || pursuers > 0,
+        score,
+        pursuers,
+        aware,
+        lost: false,
+        seen: None,
+    };
+}
+
 /// Enter on the Heat row: everything the readouts know, read again first.
 pub fn report() -> String {
     refresh();

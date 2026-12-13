@@ -755,6 +755,11 @@ pub fn cycle_squad() -> String {
     squad_label()
 }
 
+pub fn prev_squad() -> String {
+    SQUAD_MIX.store((SQUAD_MIX.load(Ordering::Relaxed) + 1) % 2, Ordering::Relaxed);
+    squad_label()
+}
+
 pub fn bodyguards(g: &Game) -> String {
     let Ok(me) = crate::game::player_ped(g) else { return "no player".into() };
     let Some(p) = crate::game::world_position(me) else { return "no player".into() };
@@ -1190,6 +1195,12 @@ pub fn near_label() -> String {
 
 pub fn cycle_near() -> String {
     NEAR_ACT.store((NEAR_ACT.load(Ordering::Relaxed) + 1) % NEAR_ACTIONS.len(), Ordering::Relaxed);
+    near_label()
+}
+
+pub fn prev_near() -> String {
+    let n = NEAR_ACTIONS.len();
+    NEAR_ACT.store((NEAR_ACT.load(Ordering::Relaxed) + n - 1) % n, Ordering::Relaxed);
     near_label()
 }
 

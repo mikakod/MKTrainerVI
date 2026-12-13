@@ -37,6 +37,15 @@ impl Host {
             Host::Other => "an unrecognized layer",
         }
     }
+
+    pub(crate) fn display_name(self) -> &'static str {
+        match self {
+            Host::Vodka => "Vodka",
+            Host::Larp => "Larp",
+            Host::Darner => "Darner",
+            Host::Other => "VIctory / Other",
+        }
+    }
 }
 
 pub(crate) fn host() -> Host {
