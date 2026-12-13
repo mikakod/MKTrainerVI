@@ -10,6 +10,14 @@ const DOES_ENTITY_EXIST: u64 = 0xD1F0_E988_2BD4_2914;
 const IS_PED_DEAD_OR_DYING: u64 = 0x7736_AFC7_CCE8_2124;
 const IS_PED_A_PLAYER: u64 = 0x7393_4974_EDAC_B3CB;
 const IS_ENTITY_A_MISSION_ENTITY: u64 = 0xB24B_442E_EC7E_6F09;
+const GET_ENTITY_POPULATION_TYPE: u64 = 0x4928_47A4_521D_779D;
+const SET_ENTITY_AS_MISSION_ENTITY: u64 = 0xF7D1_A791_23E6_3D77;
+const DELETE_PED: u64 = 0x066C_9A3A_33F1_0EBF;
+const DELETE_VEHICLE: u64 = 0x73B5_8F07_1DF5_6F62;
+const DELETE_ENTITY: u64 = 0x42E6_5B68_B32C_7387;
+const GET_VEHICLE_PED_IS_USING: u64 = 0xE5D1_5782_9F6B_52FE;
+const GET_PLAYERS_LAST_VEHICLE: u64 = 0xF4F4_E615_D069_188D;
+const GET_PED_IN_VEHICLE_SEAT: u64 = 0x8F49_AC99_44BF_22DD;
 const SET_ENTITY_HEALTH: u64 = 0x7420_54EA_53D8_9812;
 const ADD_EXPLOSION: u64 = 0x6256_DACF_8290_A709;
 const GET_DRIVER_OF_VEHICLE: u64 = 0x9C81_75D8_D69C_4A3E;
@@ -17,36 +25,121 @@ const SET_DRIVER_AGGRESSIVENESS: u64 = 0x35EF_B1C3_58CE_09F7;
 const SET_DRIVER_ABILITY: u64 = 0xFBD0_3A3C_4E6A_0057;
 const SET_DRIVE_TASK_CRUISE_SPEED: u64 = 0x82CE_26F7_A364_7B42;
 
+const POP_MISSION: u32 = 7;
+
 fn f(x: f32) -> u64 {
     u64::from(x.to_bits())
 }
 
+fn entity_exists(h: [u64; 2]) -> bool {
+    h[0] != 0 && native(DOES_ENTITY_EXIST, &h).is_some_and(|r| r[0] & 0xff != 0)
+}
+
+fn flag_native(id: u64, h: [u64; 2], rest: &[u64]) -> bool {
+    native(id, &[&h[..], rest].concat()).is_some_and(|r| r[0] & 0xff != 0)
+}
+
+fn story_cast(h: [u64; 2]) -> bool {
+    native(GET_PERSCHAR_INDEX_FROM_PED_INDEX, &h)
+        .filter(|r| r[0] != 0)
+        .and_then(|i| native(GET_PERSCHAR_INFO_HASH, &[i[0], i[1]]))
+        .is_some_and(|r| r[0] as u32 != 0)
+}
+
+fn pop_type(h: [u64; 2]) -> u32 {
+    native(GET_ENTITY_POPULATION_TYPE, &h).map_or(0, |r| r[0] as u32)
+}
+
+fn seat_ped(veh: [u64; 2], seat: i32) -> [u64; 2] {
+    native(GET_PED_IN_VEHICLE_SEAT, &[veh[0], veh[1], u64::from(seat as u32)])
+        .map_or([0, 0], |r| [r[0], r[1]])
+}
+
+fn in_vehicle_seats(ped: [u64; 2], veh: [u64; 2]) -> bool {
+    if ped[0] == 0 || !entity_exists(veh) {
+        return false;
+    }
+    (-1..3).any(|seat| seat_ped(veh, seat) == ped)
+}
+
+fn delete_entity_native(h: [u64; 2], me: [u64; 2], is_ped: bool) -> bool {
+    if !entity_exists(h) {
+        return true;
+    }
+    if h == me {
+        return false;
+    }
+    native(SET_ENTITY_AS_MISSION_ENTITY, &[h[0], h[1], 1, 1]);
+    let mut cell = h;
+    native(if is_ped { DELETE_PED } else { DELETE_VEHICLE }, &[cell.as_mut_ptr() as u64]);
+    // Deletion is deferred until end-of-frame; on success the native zeroes `cell`
+    // even while DOES_ENTITY_EXIST still returns true on the same tick.
+    if cell[0] == 0 || !entity_exists(h) {
+        return true;
+    }
+    let mut cell = h;
+    native(DELETE_ENTITY, &[cell.as_mut_ptr() as u64]);
+    cell[0] == 0 || !entity_exists(h)
+}
+
 const KILL_RADIUS: f32 = 50.0;
-const KILL_MAX: usize = 40;
+const KILL_MAX: usize = 60;
+// Lazily ensures a ped's health component (0x15) exists and returns it (or NULL
+// without crashing if the ped's archetype doesn't support it). Calling this first
+// prevents SET_ENTITY_HEALTH's 0x1a448f0 from dereferencing [NULL + 0x20].
+const HEALTH_COMPONENT_MGR: u64 = 0x0ab5_6e30;
+const ENSURE_HEALTH_COMPONENT: (u64, [u8; 8]) = (0x01A6_1C00, [0x56, 0x57, 0x48, 0x83, 0xec, 0x48, 0x48, 0x89]);
+
+fn ensure_health_component(base: u64, ent: u64) -> bool {
+    if read::<[u8; 8]>(base + ENSURE_HEALTH_COMPONENT.0) != Some(ENSURE_HEALTH_COMPONENT.1) {
+        return false;
+    }
+    let Some(mgr) = read::<u64>(base + HEALTH_COMPONENT_MGR).filter(|&p| ptr_ok(p)) else {
+        return false;
+    };
+    let f: unsafe extern "system" fn(u64, u64) -> u64 = unsafe { std::mem::transmute(base + ENSURE_HEALTH_COMPONENT.0) };
+    let comp = unsafe { f(mgr, ent) };
+    ptr_ok(comp) && read::<u64>(comp + 0x20).is_some_and(ptr_ok)
+}
 
 pub fn kill_near(g: &Game) -> String {
     let Ok(me) = crate::game::player_ped(g) else { return "no player".into() };
     let Some(p) = crate::game::world_position(me) else { return "no player".into() };
-    let peds = crate::people::peds_near(g, me, p, KILL_RADIUS);
-    let (g2, guards) = (*g, crate::people::guards());
+    let (g2, guards, orig) = (*g, crate::people::guards(), crate::swap::original_ped());
     let n = crate::scriptthread::call(move || {
+        let me_h = native(PLAYER_PED_ID, &[]).map_or([0, 0], |r| [r[0], r[1]]);
+        let my_car = if me_h[0] != 0 {
+            native(GET_VEHICLE_PED_IS_USING, &[me_h[0], me_h[1], 0]).map_or([0, 0], |r| [r[0], r[1]])
+        } else {
+            [0, 0]
+        };
+        let peds = crate::people::peds_near(&g2, me, p, KILL_RADIUS);
         let mut n = 0;
         for e in peds {
             if n >= KILL_MAX {
                 break;
             }
-            if !crate::spawn::is_live_ped(&g2, e) {
+            if !crate::spawn::is_live_ped(&g2, e) || !crate::people::valid_ped_ptr(e) {
                 continue;
             }
             let h = crate::scriptthread::handle_of(g2.base, e);
-            let yes = |id: u64, rest: &[u64]| native(id, &[&h[..], rest].concat()).is_some_and(|r| r[0] & 0xff != 0);
-            if h[0] == 0 || guards.contains(&h) || !yes(DOES_ENTITY_EXIST, &[]) || yes(IS_PED_DEAD_OR_DYING, &[1]) || yes(IS_PED_A_PLAYER, &[]) {
+            if h[0] == 0
+                || h == me_h
+                || orig == Some(h)
+                || guards.contains(&h)
+                || !entity_exists(h)
+                || flag_native(IS_PED_DEAD_OR_DYING, h, &[1])
+                || flag_native(IS_PED_A_PLAYER, h, &[])
+                || story_cast(h)
+                || pop_type(h) == POP_MISSION
+                || in_vehicle_seats(h, my_car)
+                || !ensure_health_component(g2.base, e)
+            {
                 continue;
             }
-            if yes(IS_ENTITY_A_MISSION_ENTITY, &[]) {
-                continue;
-            }
-            native(SET_ENTITY_HEALTH, &[h[0], h[1], 0, 0, 0, 1, 1]);
+            // Pass b3=0, b4=0 so SET_ENTITY_HEALTH writes health directly instead of
+            // entering the damage-event pipeline with a null attacker.
+            native(SET_ENTITY_HEALTH, &[h[0], h[1], 0, 0, 0, 0, 0]);
             n += 1;
         }
         n
@@ -79,72 +172,122 @@ pub fn nuke(g: &Game) -> String {
     format!("boom at the waypoint, {d:.0} m away")
 }
 
-const SCRIPT_OWNER: (u64, [u8; 8]) = (0x00B8_2E60, [0x48, 0x83, 0xec, 0x28, 0xe8, 0x37, 0x91, 0x2b]);
-const NONRANDOM_OCCUPANT: (u64, [u8; 8]) = (0x002F_AE00, [0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83]);
-const PED_CAN_BE_DELETED: (u64, [u8; 8]) = (0x004C_8910, [0x48, 0x83, 0xec, 0x28, 0xc5, 0xf9, 0x6e, 0xc2]);
-const VEHICLE_DELETE: (u64, [u8; 8]) = (0x009E_A7E0, [0x56, 0x48, 0x83, 0xec, 0x20, 0x48, 0x89, 0xce]);
-const PED_DELETE: (u64, [u8; 8]) = (0x0124_D700, [0x56, 0x48, 0x83, 0xec, 0x20, 0x48, 0x89, 0xce]);
 const CLEAR_RADIUS: f32 = 60.0;
-const CLEAR_CARS: usize = 30;
-const CLEAR_PEDS: usize = 10;
-
-fn is_valid_ent(e: u64, ty: u8) -> bool {
-    if !ptr_ok(e) || read::<u8>(e + 0x30) != Some(ty) {
-        return false;
-    }
-    let Some(vt) = read::<u64>(e).filter(|&v| ptr_ok(v)) else { return false };
-    let Some(fn1) = read::<u64>(vt + 8).filter(|&f| f >= 0x1_0000 && (f >> 47) == 0) else { return false };
-    read::<u8>(fn1).is_some()
-}
-
-fn pool(g: &Game, k: u64, ty: u8) -> Vec<u64> {
-    let ptr = |x: u64| read::<u64>(x).filter(|&v| ptr_ok(v)).unwrap_or(0);
-    let pool = ptr(g.base + g.build.offsets.entity_pools + k * 8);
-    if pool == 0 {
-        return Vec::new();
-    }
-    let (storage, elem, n, flags, occ) = (ptr(pool), u64::from(read::<u32>(pool + 8).unwrap_or(0)), read::<u32>(pool + 0xc).unwrap_or(0), ptr(pool + 0x28), read::<u32>(pool + 0x30).unwrap_or(0));
-    if storage == 0 || flags == 0 || occ == 0 || !(0x80..=0x4_0000).contains(&elem) {
-        return Vec::new();
-    }
-    (0..u64::from(n.min(4096)))
-        .filter(|&i| read::<u32>(flags + i * 4).unwrap_or(0) & occ == occ)
-        .map(|i| storage + i * elem)
-        .filter(|&e| is_valid_ent(e, ty))
-        .collect()
-}
+const CLEAR_CARS: usize = 40;
+const CLEAR_PEDS: usize = 80;
 
 pub fn clear_area(g: &Game) -> String {
     let Ok(me) = crate::game::player_ped(g) else { return "no player".into() };
     let Some(p) = crate::game::world_position(me) else { return "no player".into() };
-    let b = g.base;
-    if [SCRIPT_OWNER, NONRANDOM_OCCUPANT, PED_CAN_BE_DELETED, VEHICLE_DELETE, PED_DELETE].iter().any(|(rva, code)| read::<[u8; 8]>(b + rva) != Some(*code)) {
-        log!("world: clear area off, unexpected code");
-        return "clear area is off (game code not as expected)".into();
-    }
-    let mut keep: Vec<u64> = crate::spawn::SPAWNED_VEHICLES.lock().unwrap_or_else(|p| p.into_inner()).clone();
-    keep.extend(crate::people::held_cars());
-    keep.push(crate::spawn::LAST_VEHICLE.load(Ordering::Relaxed));
-    keep.extend(crate::spawn::vehicles_near(g, [p[0], p[1]], 6.0));
-    let near = move |e: u64| crate::game::world_position(e).is_some_and(|q| (q[0] - p[0]).hypot(q[1] - p[1]) < CLEAR_RADIUS);
-    let g2 = *g;
-    let r = crate::gamethread::call(move || unsafe {
-        let owner: unsafe extern "system" fn(u64) -> u64 = std::mem::transmute(b + SCRIPT_OWNER.0);
-        let occupied: unsafe extern "system" fn(u32) -> bool = std::mem::transmute(b + NONRANDOM_OCCUPANT.0);
-        let deletable: unsafe extern "system" fn(u64, u8, u8, u8, u8, u8, u8) -> bool = std::mem::transmute(b + PED_CAN_BE_DELETED.0);
-        let del_car: unsafe extern "system" fn(u64, u32) = std::mem::transmute(b + VEHICLE_DELETE.0);
-        let del_ped: unsafe extern "system" fn(u64, u8) = std::mem::transmute(b + PED_DELETE.0);
-        let ambient = |e: u64| read::<u32>(e + 0xE8).is_some_and(|v| (1..=5).contains(&(v >> 18 & 0xF))) && owner(e) == 0;
-        let id = |e: u64| read::<u32>(e + 0x9c).unwrap_or(0);
-        let cars: Vec<u64> = pool(&g2, 2, 2).into_iter().filter(|&v| !keep.contains(&v) && near(v) && ambient(v) && !occupied(id(v))).take(CLEAR_CARS).collect();
-        for &v in &cars {
-            del_car(v, 0);
+    let mut keep_ptrs: Vec<u64> = crate::spawn::SPAWNED_VEHICLES.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    keep_ptrs.extend(crate::people::held_cars());
+    keep_ptrs.push(crate::spawn::LAST_VEHICLE.load(Ordering::Relaxed));
+    let (g2, guards, orig) = (*g, crate::people::guards(), crate::swap::original_ped());
+    let r = crate::scriptthread::call(move || {
+        let me_h = native(PLAYER_PED_ID, &[]).map_or([0, 0], |r| [r[0], r[1]]);
+        let my_car = if me_h[0] != 0 {
+            native(GET_VEHICLE_PED_IS_USING, &[me_h[0], me_h[1], 0]).map_or([0, 0], |r| [r[0], r[1]])
+        } else {
+            [0, 0]
+        };
+        let last_car = native(GET_PLAYERS_LAST_VEHICLE, &[]).map_or([0, 0], |r| [r[0], r[1]]);
+
+        let mut close_ptrs = keep_ptrs;
+        close_ptrs.extend(crate::spawn::vehicles_near(&g2, [p[0], p[1]], 6.0));
+
+        let is_kept_ped = |h: [u64; 2]| -> bool {
+            h[0] == 0
+                || h == me_h
+                || orig == Some(h)
+                || guards.contains(&h)
+                || flag_native(IS_PED_A_PLAYER, h, &[])
+                || story_cast(h)
+                || pop_type(h) == POP_MISSION
+                || in_vehicle_seats(h, my_car)
+        };
+
+        let mut car_handles: Vec<(u64, [u64; 2])> = Vec::new();
+        for v in crate::spawn::vehicles_near(&g2, [p[0], p[1]], CLEAR_RADIUS) {
+            if !crate::spawn::is_live_vehicle(&g2, v) {
+                continue;
+            }
+            let h = crate::scriptthread::handle_of(g2.base, v);
+            if entity_exists(h) && !car_handles.iter().any(|&(_, x)| x == h) {
+                car_handles.push((v, h));
+            }
         }
-        let peds: Vec<u64> = pool(&g2, 3, 3).into_iter().filter(|&e| e != me && near(e) && ambient(e) && deletable(e, 0, 0, 0, 0, 0, 0)).take(CLEAR_PEDS).collect();
-        for &e in &peds {
-            del_ped(e, 0);
+
+        let mut kept_cars: Vec<[u64; 2]> = Vec::new();
+        if my_car[0] != 0 {
+            kept_cars.push(my_car);
         }
-        (cars.len(), peds.len())
+        if last_car[0] != 0 && !kept_cars.contains(&last_car) {
+            kept_cars.push(last_car);
+        }
+        for &(v_ptr, v_h) in &car_handles {
+            if kept_cars.contains(&v_h) {
+                continue;
+            }
+            let keep = close_ptrs.contains(&v_ptr)
+                || pop_type(v_h) == POP_MISSION
+                || (-1..3).any(|seat| {
+                    let occ = seat_ped(v_h, seat);
+                    occ[0] != 0 && entity_exists(occ) && is_kept_ped(occ)
+                });
+            if keep {
+                kept_cars.push(v_h);
+            }
+        }
+
+        let in_kept_car = |ped: [u64; 2]| -> bool {
+            kept_cars.iter().any(|&v| in_vehicle_seats(ped, v))
+        };
+
+        let mut ped_handles: Vec<[u64; 2]> = Vec::new();
+        for e in crate::people::peds_near(&g2, me, p, CLEAR_RADIUS) {
+            if !crate::spawn::is_live_ped(&g2, e) || !crate::people::valid_ped_ptr(e) {
+                continue;
+            }
+            let h = crate::scriptthread::handle_of(g2.base, e);
+            if entity_exists(h) && !ped_handles.contains(&h) {
+                ped_handles.push(h);
+            }
+        }
+
+        let mut cleared_peds = 0usize;
+        for h in ped_handles {
+            if cleared_peds >= CLEAR_PEDS {
+                break;
+            }
+            if !entity_exists(h) || is_kept_ped(h) || in_kept_car(h) {
+                continue;
+            }
+            if delete_entity_native(h, me_h, true) {
+                cleared_peds += 1;
+            }
+        }
+
+        let mut cleared_cars = 0usize;
+        for (_, v_h) in car_handles {
+            if cleared_cars >= CLEAR_CARS {
+                break;
+            }
+            if !entity_exists(v_h) || kept_cars.contains(&v_h) {
+                continue;
+            }
+            // Remove non-kept occupants before deleting their vehicle so no ped is left dangling.
+            for seat in -1..3 {
+                let occ = seat_ped(v_h, seat);
+                if occ[0] != 0 && entity_exists(occ) && !is_kept_ped(occ) && delete_entity_native(occ, me_h, true) {
+                    cleared_peds += 1;
+                }
+            }
+            if delete_entity_native(v_h, me_h, false) {
+                cleared_cars += 1;
+            }
+        }
+
+        (cleared_cars, cleared_peds)
     });
     match r {
         Some((c, n)) => {
