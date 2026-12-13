@@ -181,6 +181,29 @@ fn camera(g: &Game) -> Option<Cam> {
     (1.0..170.0).contains(&fov).then(|| Cam { right: f3(&b, 0), fwd: f3(&b, 0x10), up: f3(&b, 0x20), pos: unpack(&b, 0x30), t: (fov.to_radians() / 2.0).tan(), aspect })
 }
 
+pub(crate) fn camera_listener() -> Option<([f32; 3], [f32; 3], [f32; 3])> {
+    let base = crate::scriptthread::game_base();
+    if base == 0 {
+        return None;
+    }
+    let b = read_bytes(base + crate::build::BUILDS[0].offsets.camera, 0x54)?;
+    let fov = f32::from_le_bytes(b[0x50..0x54].try_into().unwrap());
+    if !(1.0..170.0).contains(&fov) {
+        return None;
+    }
+    let right = f3(&b, 0);
+    let fwd = f3(&b, 0x10);
+    let pos = unpack(&b, 0x30);
+    let ok = |v: [f32; 3]| {
+        v.iter().all(|x| x.is_finite()) && (0.5..=1.5).contains(&(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt())
+    };
+    (ok(right) && ok(fwd) && pos.iter().all(|x| x.is_finite())).then_some((pos, fwd, right))
+}
+
+pub(crate) fn camera_axes() -> Option<([f32; 3], [f32; 3])> {
+    camera_listener().map(|(_, fwd, right)| (fwd, right))
+}
+
 fn project(c: &Cam, p: [f32; 3]) -> Option<(f32, f32)> {
     let d = sub(p, c.pos);
     let depth = dot(d, c.fwd);
@@ -212,7 +235,7 @@ fn walk(g: &Game, n: u64, skip: u64, from: [f32; 3], range: f32, out: &mut Vec<E
         if f & occ != occ || ptr == skip {
             continue;
         }
-        let Some(b) = read_bytes(ptr, 0x80) else { continue };
+        let Some(b) = read::<[u8; 0x80]>(ptr) else { continue };
         let pos = unpack(&b, 0x70);
         if b[0x30] != n as u8 || dot(sub(pos, from), sub(pos, from)) > range * range {
             continue;
@@ -338,7 +361,7 @@ fn palette(vehicle: bool, tag: u8) -> u32 {
 }
 
 fn screen_box(c: &Cam, e: &Ent, w: f32, h: f32, animal: bool) -> Option<RECT> {
-    let bx = read_bytes(e.arch + 0x30, 0x1c).filter(|_| ptr_ok(e.arch));
+    let bx = ptr_ok(e.arch).then(|| read::<[u8; 0x1c]>(e.arch + 0x30)).flatten();
     let (mut lo, mut hi) = bx.map_or(([-0.4, -0.4, -1.0], [0.4, 0.4, 1.0]), |b| (f3(&b, 0), f3(&b, 0x10)));
     if !(0..3).all(|i| lo[i].is_finite() && hi[i].is_finite() && lo[i] < hi[i] && hi[i] - lo[i] < 60.0) {
         (lo, hi) = ([-0.4, -0.4, -1.0], [0.4, 0.4, 1.0]);
@@ -675,8 +698,8 @@ impl Drop for Surface {
     }
 }
 
-fn union(rs: &[RECT]) -> Option<RECT> {
-    rs.iter().copied().reduce(|a, b| RECT { left: a.left.min(b.left), top: a.top.min(b.top), right: a.right.max(b.right), bottom: a.bottom.max(b.bottom) })
+fn union(rs: impl IntoIterator<Item = RECT>) -> Option<RECT> {
+    rs.into_iter().reduce(|a, b| RECT { left: a.left.min(b.left), top: a.top.min(b.top), right: a.right.max(b.right), bottom: a.bottom.max(b.bottom) })
 }
 
 unsafe fn render(g: &Game, h: HWND, s: &mut Surface, origin: POINT, full: bool) {
@@ -736,7 +759,8 @@ unsafe fn render(g: &Game, h: HWND, s: &mut Surface, origin: POINT, full: bool) 
             if tag & MINE != 0 {
                 continue;
             }
-            let animal = !e.vehicle && ptr_ok(e.arch) && read::<u64>(e.arch + 0x60).is_some_and(is_animal);
+            let arch_hash = ptr_ok(e.arch).then(|| read::<u64>(e.arch + 0x60)).flatten();
+            let animal = !e.vehicle && arch_hash.is_some_and(is_animal);
             if animal {
                 tag |= ANIMAL;
             }
@@ -771,15 +795,14 @@ unsafe fn render(g: &Game, h: HWND, s: &mut Surface, origin: POINT, full: bool) 
                 let below = s.text(cx, r.bottom + 2 * k, &l, colour);
                 if label_mode == 0
                     && e.vehicle
-                    && ptr_ok(e.arch)
-                    && let Some(n) = read::<u64>(e.arch + 0x60).and_then(vehicle_name)
+                    && let Some(n) = arch_hash.and_then(vehicle_name)
                 {
                     s.text(cx, below.bottom + k, &n, colour);
                 }
             }
         }
     }
-    let dirty = if full { Some(RECT { left: 0, top: 0, right: s.w, bottom: s.h }) } else { union(&[old, s.drawn.clone()].concat()) };
+    let dirty = if full { Some(RECT { left: 0, top: 0, right: s.w, bottom: s.h }) } else { union(old.iter().copied().chain(s.drawn.iter().copied())) };
     let Some(mut dirty) = dirty else { return };
     dirty = RECT { left: dirty.left.max(0), top: dirty.top.max(0), right: dirty.right.min(s.w), bottom: dirty.bottom.min(s.h) };
     if dirty.right <= dirty.left || dirty.bottom <= dirty.top {

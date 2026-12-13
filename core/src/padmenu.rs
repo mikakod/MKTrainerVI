@@ -133,6 +133,7 @@ fn dpad_key(dir: u32) -> &'static str {
 
 fn run() {
     let (mut prev, mut pads, mut scanned) = (0u32, Vec::new(), None::<Instant>);
+    let mut rejected = std::collections::HashSet::<String>::new();
     // D-pad state: the direction in charge, when it was last held, when the
     // next auto-repeat is due, and the last ten-row jump.
     let (mut dpad, mut dpad_at, mut repeat_at, mut page_at) = (0u32, None::<Instant>, Instant::now(), None::<Instant>);
@@ -142,7 +143,7 @@ fn run() {
     let mut pad_count = usize::MAX;
     while wait(Duration::from_millis(15)) {
         if scanned.is_none_or(|t| t.elapsed() > Duration::from_secs(2)) {
-            rescan(&mut pads);
+            rescan(&mut pads, &mut rejected);
             scanned = Some(Instant::now());
             if pads.len() != pad_count {
                 // One line per plug / unplug, so "the trainer never saw the
@@ -437,8 +438,17 @@ fn hid_paths() -> Vec<String> {
 
 /// Open newly arrived interfaces and close gone ones, keeping every pad that
 /// is still present — and its latched report — untouched. Stored behind Box
+enum OpenPad {
+    Opened(Box<Pad>),
+    NotGamepad,
+    Retry,
+}
+
+/// Scans HID interfaces, keeps live pads, drops disconnected ones, and skips
+/// paths already confirmed not to be a gamepad/joystick until unplugged.
+/// Pads are heap-allocated (`Box<Pad>`)
 /// so pending OVERLAPPED pointers stay pinned in memory across Vec resizes.
-fn rescan(pads: &mut Vec<Box<Pad>>) {
+fn rescan(pads: &mut Vec<Box<Pad>>, rejected: &mut std::collections::HashSet<String>) {
     let paths = hid_paths();
     pads.retain_mut(|p| {
         if !p.disconnected && paths.iter().any(|t| *t == p.path) {
@@ -447,19 +457,26 @@ fn rescan(pads: &mut Vec<Box<Pad>>) {
         close_pad(p);
         false
     });
+    rejected.retain(|p| paths.iter().any(|t| t == p));
     for text in paths {
-        if pads.iter().any(|p| p.path == text) {
+        if pads.iter().any(|p| p.path == text) || rejected.contains(&text) {
             continue;
         }
-        if let Some(pad) = open_pad(&text) {
-            log!(
-                "pad: opened {} ({:04x}:{:04x}, report {}B)",
-                protocol_name(pad.protocol),
-                pad.vid,
-                pad.pid,
-                pad.buf.len()
-            );
-            pads.push(pad);
+        match open_pad(&text) {
+            OpenPad::Opened(pad) => {
+                log!(
+                    "pad: opened {} ({:04x}:{:04x}, report {}B)",
+                    protocol_name(pad.protocol),
+                    pad.vid,
+                    pad.pid,
+                    pad.buf.len()
+                );
+                pads.push(pad);
+            }
+            OpenPad::NotGamepad => {
+                rejected.insert(text);
+            }
+            OpenPad::Retry => {}
         }
     }
 }
@@ -467,11 +484,11 @@ fn rescan(pads: &mut Vec<Box<Pad>>) {
 /// Probes one HID interface with zero access first (safe on keyboards, mice,
 /// audio endpoints, and Wine/Proton), then opens it read-only + shared if it
 /// is a gamepad or joystick collection.
-fn open_pad(text: &str) -> Option<Box<Pad>> {
+fn open_pad(text: &str) -> OpenPad {
     let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
     let probe = unsafe { CreateFileW(wide.as_ptr(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, std::ptr::null(), OPEN_EXISTING, 0, std::ptr::null_mut()) };
     if probe.is_null() || probe == INVALID_HANDLE_VALUE {
-        return None;
+        return OpenPad::Retry;
     }
     let mut attrs = HIDD_ATTRIBUTES { Size: std::mem::size_of::<HIDD_ATTRIBUTES>() as u32, VendorID: 0, ProductID: 0, VersionNumber: 0 };
     let (vid, pid) = if unsafe { HidD_GetAttributes(probe, &mut attrs) } {
@@ -482,21 +499,25 @@ fn open_pad(text: &str) -> Option<Box<Pad>> {
     let mut preparsed: PHIDP_PREPARSED_DATA = 0;
     if !unsafe { HidD_GetPreparsedData(probe, &mut preparsed) } {
         unsafe { CloseHandle(probe) };
-        return None;
+        return OpenPad::Retry;
     }
     let mut caps = HIDP_CAPS::default();
     let caps_ok = unsafe { HidP_GetCaps(preparsed, &mut caps) } == HIDP_STATUS_SUCCESS;
     unsafe { CloseHandle(probe) };
-    if !caps_ok || caps.UsagePage != PAGE_GENERIC || (caps.Usage != USAGE_GAMEPAD && caps.Usage != USAGE_JOYSTICK) {
+    if !caps_ok {
         unsafe { HidD_FreePreparsedData(preparsed) };
-        return None;
+        return OpenPad::Retry;
+    }
+    if caps.UsagePage != PAGE_GENERIC || (caps.Usage != USAGE_GAMEPAD && caps.Usage != USAGE_JOYSTICK) {
+        unsafe { HidD_FreePreparsedData(preparsed) };
+        return OpenPad::NotGamepad;
     }
     // Open read-only and shared so the game/launcher's own reads, rumble,
     // light bar, and adaptive triggers are never disturbed.
     let handle = unsafe { CreateFileW(wide.as_ptr(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, std::ptr::null(), OPEN_EXISTING, FILE_FLAG_OVERLAPPED, std::ptr::null_mut()) };
     if handle.is_null() || handle == INVALID_HANDLE_VALUE {
         unsafe { HidD_FreePreparsedData(preparsed) };
-        return None;
+        return OpenPad::Retry;
     }
     let hat = find_axis(preparsed, caps.NumberInputValueCaps, PAGE_GENERIC, USAGE_HAT);
     let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
@@ -505,9 +526,9 @@ fn open_pad(text: &str) -> Option<Box<Pad>> {
             HidD_FreePreparsedData(preparsed);
             CloseHandle(handle);
         }
-        return None;
+        return OpenPad::Retry;
     }
-    Some(Box::new(Pad {
+    OpenPad::Opened(Box::new(Pad {
         path: text.to_string(),
         vid,
         pid,

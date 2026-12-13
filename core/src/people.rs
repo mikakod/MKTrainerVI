@@ -5,7 +5,7 @@ use crate::log;
 use crate::mem::read;
 use crate::scriptthread::{PLAYER_PED_ID, native};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 const CREATE_PED: u64 = 0xC3A8_018F_37C8_3A00;
 const PED_TASK: u64 = 0x50C4_00F3_3D4A_0D55;
@@ -402,12 +402,35 @@ pub fn spawn_story(g: &Game, key: u64) -> Result<[u64; 2], String> {
     if !valid_ped(key) {
         return Err("not a valid person here".into());
     }
+    preload(g, key);
     let (xy, heading) = spot(p, 0);
     let z = crate::spawn::ground_z(g, xy[0], xy[1], p[2] + 3.0).map_or(p[2], |z| z + 1.0);
     let (ped, thread, ent) = create(g, key, [xy[0], xy[1], z], heading, |_, _| {}).ok_or("could not make her here")?;
     note_spawned(ped, ent, thread);
     crate::outfit::dress_default(g, ped, key);
     Ok(ped)
+}
+
+/// Stream the model in before asking the script task for a ped. Heavy or rarely used
+/// models (story cast, unusual ambient peds) otherwise often miss the task's poll window
+/// and the spawn silently fails, while the next attempt (model now cached) works.
+fn preload(g: &Game, key: u64) -> bool {
+    let Some(model) = crate::spawn::model_by_hash(g, key) else { return false };
+    if crate::spawn::model_loaded(g, model) {
+        return true;
+    }
+    let gg = *g;
+    if crate::gamethread::call(move || crate::spawn::request_model_full(&gg, model, 5, 1)) != Some(true) {
+        return false;
+    }
+    let t = std::time::Instant::now();
+    while !crate::spawn::model_loaded(g, model) {
+        if t.elapsed() > std::time::Duration::from_secs(10) || !crate::nap(std::time::Duration::from_millis(50)) {
+            log!("people: model {key:016x} did not stream in within 10 s");
+            return false;
+        }
+    }
+    true
 }
 
 fn note_spawned(handle: [u64; 2], ent: u64, thread: u64) {
@@ -524,6 +547,7 @@ pub fn spawn(g: &Game) -> String {
     if capped {
         n = STORY_MAX;
     }
+    let streamed = preload(g, model);
     let made = (0..n)
         .filter(|&i| {
             let (xy, heading) = spot(p, i);
@@ -545,6 +569,15 @@ pub fn spawn(g: &Game) -> String {
             .is_some()
         })
         .count();
+    if made == 0 {
+        if crate::scriptthread::call_in(0, has_ped_task, std::time::Duration::from_secs(1), || ()).is_none() {
+            return format!("could not spawn {name}: no game script can create people right now (try outside missions/cutscenes)");
+        }
+        if !streamed {
+            return format!("could not spawn {name}: model did not load (try again, or it may not exist in this game version)");
+        }
+        return format!("could not spawn {name}: the game refused it here (some people only spawn in water, interiors or missions)");
+    }
     if capped {
         format!("spawned {made}/{n} {name} (story characters: {STORY_MAX} at a time, they are heavy)")
     } else {
@@ -796,7 +829,11 @@ pub fn bodyguards(g: &Game) -> String {
             made += 1;
         }
     }
-    lock(&RIDE).game = Some(*g);
+    {
+        let mut ride = lock(&RIDE);
+        ride.game = Some(*g);
+        RIDE_ACTIVE.store(true, Ordering::Release);
+    }
     format!("{made} {}", squad_label().to_lowercase())
 }
 
@@ -953,6 +990,7 @@ pub fn dismiss(_g: &Game) -> String {
         ride.game = None;
         ride.next = None;
         ride.cars.clear();
+        RIDE_ACTIVE.store(false, Ordering::Release);
     }
     lock(&WAITING).clear();
     crate::scriptthread::call(combat_end);
@@ -1409,6 +1447,7 @@ struct Ride {
 }
 
 static RIDE: Mutex<Ride> = Mutex::new(Ride { game: None, next: None, cars: Vec::new() });
+static RIDE_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 pub fn held_cars() -> Vec<u64> {
     RIDE.lock().map(|r| r.cars.iter().map(|c| c.car).collect()).unwrap_or_default()
@@ -1429,8 +1468,14 @@ fn passenger_index(ped: [u64; 2], thread: u64, i: usize) {
 }
 
 pub fn tick() {
+    if !RIDE_ACTIVE.load(Ordering::Acquire) {
+        return;
+    }
     let Ok(mut ride) = RIDE.try_lock() else { return };
-    let Some(g) = ride.game else { return };
+    let Some(g) = ride.game else {
+        RIDE_ACTIVE.store(false, Ordering::Release);
+        return;
+    };
     if ride.next.is_some_and(|t| std::time::Instant::now() < t) {
         return;
     }
@@ -1440,6 +1485,7 @@ pub fn tick() {
     if guards.is_empty() {
         combat_end();
         *ride = Ride { game: None, next: None, cars: Vec::new() };
+        RIDE_ACTIVE.store(false, Ordering::Release);
         return;
     }
     if !has_ped_task() {

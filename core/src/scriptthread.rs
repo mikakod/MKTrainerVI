@@ -27,6 +27,7 @@ const PROLOGUE: [u8; 7] = [0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x30];
 
 static HANDLERS: OnceLock<HashMap<u64, u64>> = OnceLock::new();
 static GAME_BASE: AtomicU64 = AtomicU64::new(0);
+static GET_THREAD_ID_FN: AtomicUsize = AtomicUsize::new(0);
 
 pub fn game_base() -> u64 {
     GAME_BASE.load(Ordering::SeqCst)
@@ -37,6 +38,7 @@ static QUEUE: Mutex<Vec<Job>> = Mutex::new(Vec::new());
 
 type Affine = (u64, fn() -> bool, Box<dyn FnOnce(u64) + Send>);
 static AFFINE: Mutex<Vec<Affine>> = Mutex::new(Vec::new());
+static AFFINE_PENDING: AtomicBool = AtomicBool::new(false);
 static AT: AtomicU64 = AtomicU64::new(0);
 static IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
 static OPEN: AtomicBool = AtomicBool::new(false);
@@ -125,16 +127,34 @@ extern "system" fn on_tick() {
     IN_FLIGHT.fetch_sub(1, Ordering::SeqCst);
 }
 
+fn current_thread_id() -> Option<u64> {
+    let f = GET_THREAD_ID_FN.load(Ordering::Acquire);
+    if f != 0 {
+        let mut a = [0u64; 32];
+        let mut ret = [0u64; 16];
+        let mut ctx = Ctx { args: a.as_mut_ptr(), ret: ret.as_mut_ptr(), argc: 0, retc: 4 };
+        let func: unsafe extern "system" fn(*mut Ctx) = unsafe { std::mem::transmute(f) };
+        unsafe { func(&mut ctx) };
+        return Some(ret[0] as u32 as u64);
+    }
+    native(GET_ID_OF_THIS_THREAD, &[]).map(|r| r[0] as u32 as u64)
+}
+
 fn run_affine() {
+    if !AFFINE_PENDING.load(Ordering::Acquire) {
+        return;
+    }
     let mine: Vec<Affine> = {
         let Ok(mut q) = AFFINE.try_lock() else { return };
         if q.is_empty() {
+            AFFINE_PENDING.store(false, Ordering::Release);
             return;
         }
-        let Some(id) = native(GET_ID_OF_THIS_THREAD, &[]).map(|r| r[0] as u32 as u64) else { return };
+        let Some(id) = current_thread_id() else { return };
         let all = std::mem::take(&mut *q);
         let (mine, rest): (Vec<_>, Vec<_>) = all.into_iter().partition(|(t, want, _)| *t == id || (*t == 0 && want()));
         *q = rest;
+        AFFINE_PENDING.store(!q.is_empty(), Ordering::Release);
         mine.into_iter().map(|(_, w, j)| (id, w, j)).collect()
     };
     for (id, _, j) in mine {
@@ -147,18 +167,24 @@ pub fn call_in<R: Send + 'static>(thread: u64, want: fn() -> bool, wait: Duratio
         return None;
     }
     let (tx, rx) = mpsc::channel();
-    AFFINE.lock().unwrap_or_else(|e| e.into_inner()).push((thread, want, Box::new(move |id| {
-        let _ = tx.send((f(), id));
-    })));
+    {
+        let mut q = AFFINE.lock().unwrap_or_else(|e| e.into_inner());
+        q.push((thread, want, Box::new(move |id| {
+            let _ = tx.send((f(), id));
+        })));
+        AFFINE_PENDING.store(true, Ordering::Release);
+    }
     let r = rx.recv_timeout(wait).ok();
     if r.is_none() {
-        AFFINE.lock().unwrap_or_else(|e| e.into_inner()).retain(|(t, w, _)| !(*t == thread && std::ptr::fn_addr_eq(*w, want)));
+        let mut q = AFFINE.lock().unwrap_or_else(|e| e.into_inner());
+        q.retain(|(t, w, _)| !(*t == thread && std::ptr::fn_addr_eq(*w, want)));
+        AFFINE_PENDING.store(!q.is_empty(), Ordering::Release);
     }
     r
 }
 
 fn elected() -> bool {
-    let Some(id) = native(GET_ID_OF_THIS_THREAD, &[]).map(|r| r[0] as u32 as u64) else { return false };
+    let Some(id) = current_thread_id() else { return false };
     let Ok(mut seen) = ELECTED_SEEN.try_lock() else { return false };
     let now = std::time::Instant::now();
     let cur = ELECTED.load(Ordering::SeqCst);
@@ -198,6 +224,7 @@ fn trampoline(back: u64) -> Vec<u8> {
 pub fn install(g: &Game) {
     GAME_BASE.store(g.base, Ordering::SeqCst);
     let h = HANDLERS.get_or_init(|| scan(g.base));
+    GET_THREAD_ID_FN.store(h.get(&GET_ID_OF_THIS_THREAD).copied().unwrap_or(0) as usize, Ordering::Release);
     let Some(&site) = h.get(&PLAYER_PED_ID) else { return log!("scriptthread: {} commands bound, PLAYER_PED_ID not among them", h.len()) };
     if crate::vmhook::patch(site, EXPECT, trampoline, 2) {
         AT.store(site, Ordering::SeqCst);
@@ -218,6 +245,8 @@ pub fn remove() {
     }
     QUEUE.lock().unwrap_or_else(|e| e.into_inner()).clear();
     AFFINE.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    AFFINE_PENDING.store(false, Ordering::Release);
+    GET_THREAD_ID_FN.store(0, Ordering::Release);
     ELECTED.store(u64::MAX, Ordering::SeqCst);
     *ELECTED_SEEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }

@@ -19,9 +19,11 @@ mod car;
 mod character;
 mod clothes;
 mod condition;
+mod custom_radio;
 mod director;
 mod esp;
 mod inspector;
+mod jetpack;
 mod loadouts;
 mod game;
 mod garage;
@@ -91,11 +93,14 @@ pub(crate) fn stopping() -> bool {
 
 pub(crate) fn nap(d: Duration) -> bool {
     let end = std::time::Instant::now() + d;
-    while std::time::Instant::now() < end {
+    while let Some(rem) = end.checked_duration_since(std::time::Instant::now()) {
         if STOP.load(Ordering::Relaxed) {
             return false;
         }
-        std::thread::sleep(Duration::from_millis(20));
+        if rem.is_zero() {
+            break;
+        }
+        std::thread::sleep(rem.min(Duration::from_millis(20)));
     }
     !STOP.load(Ordering::Relaxed)
 }
@@ -225,7 +230,7 @@ fn run() {
                 world::chaos_tick(&g);
                 player::tick(&g);
                 menu::harvest_world_tick(&g);
-                settings::save();
+                settings::save_throttled();
             }
         });
         pass = pass.wrapping_add(1);
@@ -237,6 +242,10 @@ fn run() {
         }
         fp = now_fp;
         guard("extra hotkeys", || {
+            if open || !game_focused() {
+                extra_held.fill(false);
+                return;
+            }
             let keys: [(&std::sync::atomic::AtomicU32, usize); 37] = [
                 (&hotkey::KEY_NOCLIP, 0),
                 (&hotkey::KEY_HEAL, 1),
@@ -277,7 +286,7 @@ fn run() {
                 (&hotkey::KEY_SKIP_CP, 36),
             ];
             for (key, i) in keys {
-                let now = !open && hotkey::pressed_opt(key);
+                let now = hotkey::pressed_opt_focused(key);
                 if now && !extra_held[i] {
                     match i {
                         0 => {
@@ -353,6 +362,7 @@ fn run() {
         f5 = n5;
     }
     guard("unload restore", || {
+        custom_radio::shutdown();
         toggles::clear_transient();
         settings::save();
         settings::pause_saving();

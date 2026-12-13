@@ -1,13 +1,11 @@
 
 // The world's clock and weather beyond the presets: the calendar the game
-// actually keeps, how fast a game minute passes, the season the weather cycle
-// runs on, rain and wind intensity, the sea state, and lightning on demand.
+// actually keeps, how fast a game minute passes, rain precipitation overlays,
+// the sea state, and lightning on demand.
 //
-// Natives and semantics from the openrage merged table for build 1.0.2.1
-// (research/FEATURES.md §2; hashes in research/GUIDE.md). The season hashes are the game's own
-// literals from the season setter's handler (Spring/Summer/Winter); the
-// Beaufort override takes -1..12 where -1 clears; the date setter wants
-// (day, month, year).
+// Natives and semantics from the openrage merged table (research/FEATURES.md §2;
+// hashes in research/GUIDE.md). The Beaufort override takes (-1..12, on) where
+// (-1, 0) clears; the date setter wants (day, month, year).
 
 use crate::lang::tr;
 use crate::locate::Game;
@@ -21,13 +19,11 @@ const GET_CLOCK_MONTH: u64 = 0x8615_4E53_D2BB_1703;
 const GET_CLOCK_YEAR: u64 = 0x73B5_B745_1EC9_235D;
 const _SET_MILLISECONDS_PER_GAME_MINUTE: u64 = 0xB725_3097_FB11_24C7; // ms per game minute
 const _RESET_MILLISECONDS_PER_GAME_MINUTE: u64 = 0xD20E_6BAF_34F4_CF18;
-const _SET_WEATHER_SEASON: u64 = 0x2976_2119_4AA4_E314; // season hash
 const SET_RAIN: u64 = 0xD97C_F029_E6C2_03FA; // intensity float (unused by renderer; kept for reset)
 const SET_TRANSITION_TIMECYCLE_MODIFIER: u64 = 0x0B7E_27F3_006D_85F6; // (hash, seconds)
 const SET_TIMECYCLE_MODIFIER_STRENGTH: u64 = 0x3AB3_C0C8_0248_B363; // (strength)
 const GET_TIMECYCLE_MODIFIER_INDEX: u64 = 0x6C1D_4C2C_58FA_C6BD; // () -> i32
 const CLEAR_TIMECYCLE_MODIFIER: u64 = 0x29CB_6E04_F1C0_B50D;
-const SET_WIND_SPEED: u64 = 0x23FB_5660_2FF3_D27D;
 const _SET_OVERRIDE_BEAUFORT_SCALE: u64 = 0x077E_C096_03F2_1411; // (-1..12, on)
 const FORCE_LIGHTNING_FLASH: u64 = 0xAEF0_5F7F_C962_4A4D;
 const _FORCE_LIGHTNING_STRIKE_AT_COORDS: u64 = 0x2E86_A683_986B_CAC8; // Vector3
@@ -40,39 +36,25 @@ const PLAYER_PED_ID: u64 = 0x6471_F11F_F69D_8A77;
 pub const FLOWS: [(&str, i64); 5] = [("Game", -1), ("Crawl", 15_000), ("Fast", 1_000), ("Faster", 250), ("Instant", 50)];
 pub static FLOW: AtomicUsize = AtomicUsize::new(0);
 
-/// The weather cycle's season. The hashes are the literals the season
-/// setter's handler compares against.
-pub const SEASONS: [(&str, u32); 4] = [("Game", 0), ("Spring", 0x6A4F_DBC9), ("Summer", 0x91F6_D955), ("Winter", 0x3EAC_282A)];
-pub static SEASON: AtomicUsize = AtomicUsize::new(0);
-
 /// Rain intensity via the game's precipitation timecycle modules (Kerosene):
 /// SET_RAIN stores a value nothing visible reads, so Rain applies the weather's
-/// `w_mod_precip_*` modules as the script timecycle modifier without touching
-/// the chosen Weather preset.
+/// `w_mod_precip_*` modules as the script timecycle modifier on top of the
+/// current weather. "No Rain" sits at the end so stepping Right from Game adds
+/// rain instead of stripping an active storm.
 pub const RAINS: [(&str, Option<&str>); 5] = [
     ("Game", None),
-    ("No Rain", Some("w_mod_precip_0")),
     ("Drizzle", Some("w_mod_precip_100_drizzle")),
     ("Steady", Some("w_mod_precip_100_rain")),
     ("Downpour", Some("w_mod_precip_100_heavyrain")),
+    ("No Rain", Some("w_mod_precip_0")),
 ];
+pub const RAIN_NONE: usize = 4;
 pub static RAIN: AtomicUsize = AtomicUsize::new(0);
 static TC_HASH: AtomicU32 = AtomicU32::new(0);
 static TC_INDEX: AtomicI32 = AtomicI32::new(-1);
 static NEXT_TC_CHECK: AtomicU64 = AtomicU64::new(0);
 
-/// Wind speed override (m/s). Negative hands wind back to the weather engine.
-pub const WINDS: [(&str, f32); 6] = [
-    ("Game", -1.0),
-    ("Calm", 0.0),
-    ("Breeze", 3.0),
-    ("Strong", 6.0),
-    ("Gale", 9.0),
-    ("Storm", 14.0),
-];
-pub static WIND: AtomicUsize = AtomicUsize::new(0);
-
-/// Sea state on the Beaufort scale the override accepts; -1 clears it.
+/// Sea state on the Beaufort scale the override accepts; (-1, 0) clears it.
 pub const SEAS: [(&str, i32); 5] = [("Game", -1), ("Calm", 0), ("Fresh", 5), ("Gale", 8), ("Hurricane", 12)];
 pub static SEA: AtomicUsize = AtomicUsize::new(0);
 
@@ -174,21 +156,6 @@ pub fn step_flow(fwd: bool) -> String {
     format!("{}: {}", tr("Time Flow"), tr(FLOWS[k].0))
 }
 
-/// Left / Right on the Season row.
-pub fn step_season(fwd: bool) -> String {
-    let n = SEASONS.len();
-    let k = {
-        let v = SEASON.load(Ordering::Relaxed);
-        if fwd { (v + 1) % n } else { (v + n - 1) % n }
-    };
-    SEASON.store(k, Ordering::Relaxed);
-    let hash = SEASONS[k].1;
-    if hash != 0 {
-        let _ = crate::scriptthread::cmd(_SET_WEATHER_SEASON, &[u64::from(hash)]);
-    }
-    format!("{}: {}", tr("Season"), tr(SEASONS[k].0))
-}
-
 fn now_ms() -> u64 {
     static START: OnceLock<Instant> = OnceLock::new();
     START.get_or_init(Instant::now).elapsed().as_millis() as u64 + 1
@@ -207,9 +174,9 @@ fn tc_clear_on_script_thread() {
     use crate::scriptthread::native;
     let hash = TC_HASH.swap(0, Ordering::Relaxed);
     let ours = TC_INDEX.swap(-1, Ordering::Relaxed);
-    if hash != 0 && ours >= 0 {
+    if hash != 0 {
         let cur = native(GET_TIMECYCLE_MODIFIER_INDEX, &[]).map_or(-1, |r| r[0] as i32);
-        if cur == ours {
+        if ours < 0 || cur == ours {
             native(CLEAR_TIMECYCLE_MODIFIER, &[]);
         }
     }
@@ -233,18 +200,14 @@ fn apply_rain_on_script_thread(k: usize, seconds: f32) -> Option<()> {
     Some(())
 }
 
-/// Called on the script thread right after Weather changes: a weather switch
-/// can drop the script timecycle modifier (Rain) and reset wind.
-pub(crate) fn reapply_after_weather_on_script_thread() {
-    let hash = TC_HASH.load(Ordering::Relaxed);
-    if hash != 0 {
-        let _ = tc_apply_on_script_thread(hash, 0.5);
-        NEXT_TC_CHECK.store(now_ms() + 2000, Ordering::Relaxed);
-    }
-    let wk = WIND.load(Ordering::Relaxed) % WINDS.len();
-    if wk != 0 {
-        let f = WINDS[wk].1;
-        crate::scriptthread::native(SET_WIND_SPEED, &[u64::from(f.to_bits())]);
+/// Called on the script thread whenever Weather changes: clear any active Rain
+/// override back to Game so the newly chosen weather applies cleanly at full
+/// strength instead of being stripped by a stale No Rain / Drizzle overlay.
+pub(crate) fn clear_rain_on_script_thread() {
+    let had_rain = RAIN.swap(0, Ordering::Relaxed) != 0 || TC_HASH.load(Ordering::Relaxed) != 0;
+    if had_rain {
+        tc_clear_on_script_thread();
+        crate::scriptthread::native(SET_RAIN, &[u64::from((-1.0f32).to_bits())]);
     }
 }
 
@@ -262,8 +225,11 @@ pub fn tick() {
     NEXT_TC_CHECK.store(now + 2000, Ordering::Relaxed);
     let ours = TC_INDEX.load(Ordering::Relaxed);
     let cur = crate::scriptthread::native(GET_TIMECYCLE_MODIFIER_INDEX, &[]).map_or(-1, |r| r[0] as i32);
-    if cur != ours {
-        let _ = tc_apply_on_script_thread(hash, 0.5);
+    if ours < 0 && cur >= 0 {
+        // Transition finished after the initial apply; adopt its settled index.
+        TC_INDEX.store(cur, Ordering::Relaxed);
+    } else if cur < 0 || cur != ours {
+        let _ = tc_apply_on_script_thread(hash, 0.0);
     }
 }
 
@@ -275,24 +241,11 @@ pub fn step_rain(fwd: bool) -> String {
     let result = crate::scriptthread::call(move || {
         let n = RAINS.len();
         let k = (rain_index() + if fwd { 1 } else { n - 1 }) % n;
-        apply_rain_on_script_thread(k, 1.0)?;
+        apply_rain_on_script_thread(k, 0.0)?;
         Some(k)
     })
     .flatten();
     result.map_or_else(|| tr("could not change rain").into(), |k| format!("{}: {}", tr("Rain"), tr(RAINS[k].0)))
-}
-
-/// Left / Right on the Wind row.
-pub fn step_wind(fwd: bool) -> String {
-    let n = WINDS.len();
-    let k = {
-        let v = WIND.load(Ordering::Relaxed) % n;
-        if fwd { (v + 1) % n } else { (v + n - 1) % n }
-    };
-    WIND.store(k, Ordering::Relaxed);
-    let f = WINDS[k].1;
-    let _ = crate::scriptthread::cmd(SET_WIND_SPEED, &[u64::from(f.to_bits())]);
-    format!("{}: {}", tr("Wind"), tr(WINDS[k].0))
 }
 
 /// Left / Right on the Sea State row.
@@ -304,7 +257,8 @@ pub fn step_sea(fwd: bool) -> String {
     };
     SEA.store(k, Ordering::Relaxed);
     let level = SEAS[k].1;
-    let _ = crate::scriptthread::cmd(_SET_OVERRIDE_BEAUFORT_SCALE, &[level as u64 & 0xffff_ffff, 1]);
+    let on = u64::from(level >= 0);
+    let _ = crate::scriptthread::cmd(_SET_OVERRIDE_BEAUFORT_SCALE, &[level as u64 & 0xffff_ffff, on]);
     format!("{}: {}", tr("Sea State"), tr(SEAS[k].0))
 }
 
@@ -344,7 +298,7 @@ pub fn lightning(g: &Game) -> String {
 
 /// Settings restore: saved Atmosphere rows. Index 0 (Game) applies nothing;
 /// the rest run through the same setters the menu rows use.
-pub fn restore(flow: Option<usize>, season: Option<usize>, rain: Option<usize>, wind: Option<usize>, sea: Option<usize>) {
+pub fn restore(flow: Option<usize>, rain: Option<usize>, sea: Option<usize>) {
     if let Some(k) = flow.filter(|&k| k != 0) {
         let k = k % FLOWS.len();
         FLOW.store(k, Ordering::Relaxed);
@@ -353,23 +307,9 @@ pub fn restore(flow: Option<usize>, season: Option<usize>, rain: Option<usize>, 
             let _ = crate::scriptthread::cmd(_SET_MILLISECONDS_PER_GAME_MINUTE, &[ms as u64]);
         }
     }
-    if let Some(k) = season.filter(|&k| k != 0) {
-        let k = k % SEASONS.len();
-        SEASON.store(k, Ordering::Relaxed);
-        let hash = SEASONS[k].1;
-        if hash != 0 {
-            let _ = crate::scriptthread::cmd(_SET_WEATHER_SEASON, &[u64::from(hash)]);
-        }
-    }
     if let Some(k) = rain.filter(|&k| k != 0) {
         let k = k % RAINS.len();
-        let _ = crate::scriptthread::call(move || apply_rain_on_script_thread(k, 1.0));
-    }
-    if let Some(k) = wind.filter(|&k| k != 0) {
-        let k = k % WINDS.len();
-        WIND.store(k, Ordering::Relaxed);
-        let f = WINDS[k].1;
-        let _ = crate::scriptthread::cmd(SET_WIND_SPEED, &[u64::from(f.to_bits())]);
+        let _ = crate::scriptthread::call(move || apply_rain_on_script_thread(k, 0.0));
     }
     if let Some(k) = sea.filter(|&k| k != 0) {
         let k = k % SEAS.len();
@@ -380,25 +320,19 @@ pub fn restore(flow: Option<usize>, season: Option<usize>, rain: Option<usize>, 
 }
 
 /// Before the hook goes away (or Reset Everything): hand time flow, sea state,
-/// rain timecycle modifier, and wind speed back to the game.
+/// and rain timecycle modifier back to the game.
 pub fn shutdown() {
     if FLOW.swap(0, Ordering::Relaxed) != 0 {
         let _ = crate::scriptthread::cmd(_RESET_MILLISECONDS_PER_GAME_MINUTE, &[]);
     }
     if SEA.swap(0, Ordering::Relaxed) != 0 {
-        let _ = crate::scriptthread::cmd(_SET_OVERRIDE_BEAUFORT_SCALE, &[(-1i32) as i64 as u64, 1]);
+        let _ = crate::scriptthread::cmd(_SET_OVERRIDE_BEAUFORT_SCALE, &[(-1i32) as u32 as u64, 0]);
     }
     let had_rain = RAIN.swap(0, Ordering::Relaxed) != 0 || TC_HASH.load(Ordering::Relaxed) != 0;
-    let had_wind = WIND.swap(0, Ordering::Relaxed) != 0;
-    if had_rain || had_wind {
+    if had_rain {
         let _ = crate::scriptthread::call(move || {
-            if had_rain {
-                tc_clear_on_script_thread();
-                crate::scriptthread::native(SET_RAIN, &[u64::from((-1.0f32).to_bits())]);
-            }
-            if had_wind {
-                crate::scriptthread::native(SET_WIND_SPEED, &[u64::from((-1.0f32).to_bits())]);
-            }
+            tc_clear_on_script_thread();
+            crate::scriptthread::native(SET_RAIN, &[u64::from((-1.0f32).to_bits())]);
         });
     }
 }
@@ -422,7 +356,7 @@ mod tests {
 
     #[test]
     fn rain_index_reads_rain_atomic() {
-        let before = RAIN.swap(1, Ordering::Relaxed);
+        let before = RAIN.swap(RAIN_NONE, Ordering::Relaxed);
         assert_eq!(RAINS[rain_index()].0, "No Rain");
         RAIN.store(0, Ordering::Relaxed);
         assert_eq!(RAINS[rain_index()].0, "Game");
@@ -433,13 +367,10 @@ mod tests {
     fn tables_are_sane() {
         assert_eq!(FLOWS[0].0, "Game");
         assert!(FLOWS[1..].iter().all(|&(_, ms)| ms > 0));
-        assert_eq!(SEASONS[1].1, 0x6A4F_DBC9);
-        assert_eq!(SEASONS[3].1, 0x3EAC_282A);
         assert_eq!(RAINS[0], ("Game", None));
-        assert_eq!(RAINS[1], ("No Rain", Some("w_mod_precip_0")));
+        assert_eq!(RAINS[1], ("Drizzle", Some("w_mod_precip_100_drizzle")));
+        assert_eq!(RAINS[RAIN_NONE], ("No Rain", Some("w_mod_precip_0")));
         assert!(RAINS[1..].iter().all(|&(_, m)| m.is_some_and(|s| s.starts_with("w_mod_precip_"))));
-        assert_eq!(WINDS[0], ("Game", -1.0));
-        assert!(WINDS[1..].iter().all(|&(_, f)| f >= 0.0));
         assert!(SEAS.iter().all(|&(name, l)| !name.is_empty() && (-1..=12).contains(&l)));
     }
 }

@@ -3,7 +3,7 @@ resolver = "3"
 members = ["loader", "core"]
 
 [workspace.package]
-version = "0.0.25"
+version = "0.0.26"
 edition = "2024"
 license = "GPL-3.0-or-later"
 publish = false
@@ -35,3 +35,6 @@ windows-sys = { version = "0.61", features = [
 
 [profile.release]
 panic = "unwind"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

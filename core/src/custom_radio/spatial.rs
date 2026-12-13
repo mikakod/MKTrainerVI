@@ -1,0 +1,637 @@
+//! Spatial audio DSP for Custom Radio.
+//!
+//! Models direct stereo (car cabin, earbuds/headphones, frontend emitters) vs.
+//! exterior 3D sources (world stereos, boomboxes, nearby vehicles) with physical
+//! inverse-distance rolloff, near-field softening, elevation damping, rear
+//! pinna/head-shadow cues, dynamic 2-pole air-absorption & wall-occlusion LPF,
+//! near-field stereo width, multi-emitter power-summing, smooth crossfading,
+//! RMS normalization, and soft peak limiting.
+
+pub const MODE_INTERIOR: u32 = 1 << 0;
+pub const MODE_DIALOGUE: u32 = 1 << 1;
+pub const MODE_CINEMATIC: u32 = 1 << 2;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StereoGain {
+    pub left: f32,
+    pub right: f32,
+}
+
+impl StereoGain {
+    pub const ZERO: Self = Self { left: 0.0, right: 0.0 };
+    pub const UNITY: Self = Self { left: 1.0, right: 1.0 };
+
+    #[inline]
+    pub fn is_quiet(self) -> bool {
+        self.left < 0.0001 && self.right < 0.0001
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EmitterProfile {
+    /// World stereos, boomboxes, static speakers.
+    OpenAir,
+    /// Exterior vehicles with open doors, motorcycles, cycles, boats.
+    VehicleOpen,
+    /// Exterior vehicles with doors closed.
+    VehicleClosed,
+}
+
+impl EmitterProfile {
+    fn params(self) -> (f32, f32, f32, f32, f32) {
+        // (ref_dist, base_cutoff, far_cutoff, volume_scale, near_stereo_width)
+        match self {
+            Self::OpenAir => (1.6, 11_000.0, 1_800.0, 0.72, 0.35),
+            Self::VehicleOpen => (2.0, 6_500.0, 1_200.0, 0.74, 0.25),
+            Self::VehicleClosed => (2.2, 1_350.0, 650.0, 0.48, 0.0),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpatialParams {
+    pub gain: StereoGain,
+    pub mode: u32,
+    pub cutoff_hz: f32,
+    pub stereo_width: f32,
+}
+
+impl SpatialParams {
+    pub const SILENT: Self = Self {
+        gain: StereoGain::ZERO,
+        mode: 0,
+        cutoff_hz: 1800.0,
+        stereo_width: 0.0,
+    };
+    pub const DIRECT: Self = Self {
+        gain: StereoGain::UNITY,
+        mode: MODE_INTERIOR,
+        cutoff_hz: 18000.0,
+        stereo_width: 1.0,
+    };
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct SpatialSettings {
+    pub interior_volume: f32,
+    pub exterior_volume: f32,
+    pub max_distance: f32,
+    pub exterior_cutoff_hz: f32,
+    pub radio_volume: f32,
+    pub dialogue_volume: f32,
+    pub cinematic_volume: f32,
+    pub target_rms: f32,
+    pub transition_ms: f32,
+}
+
+impl Default for SpatialSettings {
+    fn default() -> Self {
+        Self {
+            interior_volume: 0.55,
+            exterior_volume: 0.92,
+            max_distance: 35.0,
+            exterior_cutoff_hz: 1800.0,
+            radio_volume: 1.0,
+            dialogue_volume: 0.48,
+            cinematic_volume: 0.35,
+            target_rms: 0.0,
+            transition_ms: 140.0,
+        }
+    }
+}
+
+#[inline]
+fn normalize3(v: [f32; 3], fallback: [f32; 3]) -> [f32; 3] {
+    let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    if len > 1e-4 && len.is_finite() {
+        [v[0] / len, v[1] / len, v[2] / len]
+    } else {
+        fallback
+    }
+}
+
+/// Computes full 3D spatial parameters for an exterior sound source relative to the listener.
+///
+/// `listener_pos` and `source_pos` are world `(x, y, z)` coordinates;
+/// `listener_fwd` and `listener_right` are the listener's 3D forward and right basis vectors.
+pub fn compute_emitter_spatial(
+    listener_pos: [f32; 3],
+    listener_fwd: [f32; 3],
+    listener_right: [f32; 3],
+    source_pos: [f32; 3],
+    max_distance: f32,
+    profile: EmitterProfile,
+    occluded: bool,
+) -> SpatialParams {
+    let dx = source_pos[0] - listener_pos[0];
+    let dy = source_pos[1] - listener_pos[1];
+    let dz = source_pos[2] - listener_pos[2];
+    let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+    if max_distance <= 0.0 || dist >= max_distance {
+        return SpatialParams::SILENT;
+    }
+
+    let (ref_dist, base_cutoff, far_cutoff, volume_scale, near_stereo_width) = profile.params();
+
+    // Inverse-distance rolloff + smooth Hermite tail over the last 28% of max_distance
+    let inv = ref_dist / (ref_dist + (dist - ref_dist).max(0.0));
+    let tail_t = ((max_distance - dist) / (max_distance * 0.28)).clamp(0.0, 1.0);
+    let tail = tail_t * tail_t * (3.0 - 2.0 * tail_t);
+    let mut atten = (inv * tail * volume_scale).clamp(0.0, 1.0);
+
+    let [fx, fy, fz] = normalize3(listener_fwd, [0.0, 1.0, 0.0]);
+    let [rx, ry, rz] = normalize3(listener_right, [1.0, 0.0, 0.0]);
+
+    let dir = if dist > 0.05 {
+        [dx / dist, dy / dist, dz / dist]
+    } else {
+        [0.0, 0.0, 0.0]
+    };
+    let near_blend = (dist / (dist + 0.65)).clamp(0.0, 1.0);
+    let pan_raw = (dir[0] * rx + dir[1] * ry + dir[2] * rz).clamp(-1.0, 1.0);
+    let pan = (pan_raw * near_blend).clamp(-1.0, 1.0);
+
+    // Front/back pinna cue
+    let front_dot = if dist > 0.05 {
+        (dir[0] * fx + dir[1] * fy + dir[2] * fz).clamp(-1.0, 1.0)
+    } else {
+        1.0
+    };
+    let rear = (-front_dot).max(0.0) * near_blend;
+    atten *= 1.0 - 0.14 * rear;
+
+    // Distance air absorption + rear head-shadow
+    let dist_frac = (dist / max_distance).clamp(0.0, 1.0).powf(0.7);
+    let mut cutoff = base_cutoff + (far_cutoff - base_cutoff) * dist_frac;
+    cutoff *= 1.0 - 0.28 * rear;
+
+    // Near-field stereo width
+    let mut stereo_width = near_stereo_width * (1.0 - (dist / 4.5).clamp(0.0, 1.0));
+
+    // Indoor/outdoor wall occlusion
+    if occluded {
+        atten *= 0.42;
+        cutoff *= 0.45;
+        stereo_width = 0.0;
+    }
+
+    // Constant-power stereo pan with gentle 82/18 crossfeed
+    let raw_l = (0.5 * (1.0 - pan)).sqrt();
+    let raw_r = (0.5 * (1.0 + pan)).sqrt();
+    let left = (atten * (0.82 * raw_l + 0.18 * raw_r) * std::f32::consts::SQRT_2).clamp(0.0, 1.0);
+    let right = (atten * (0.82 * raw_r + 0.18 * raw_l) * std::f32::consts::SQRT_2).clamp(0.0, 1.0);
+
+    SpatialParams {
+        gain: StereoGain { left, right },
+        mode: 0,
+        cutoff_hz: cutoff.clamp(250.0, 18000.0),
+        stereo_width,
+    }
+}
+
+/// Computes stereo gain for an exterior sound source relative to the listener.
+pub fn compute_exterior_gain(
+    listener_pos: [f32; 3],
+    listener_fwd: [f32; 2],
+    source_pos: [f32; 3],
+    max_distance: f32,
+) -> StereoGain {
+    let fwd = [listener_fwd[0], listener_fwd[1], 0.0];
+    let right = [listener_fwd[1], -listener_fwd[0], 0.0];
+    compute_emitter_spatial(
+        listener_pos,
+        fwd,
+        right,
+        source_pos,
+        max_distance,
+        EmitterProfile::VehicleClosed,
+        false,
+    )
+    .gain
+}
+
+/// Combines multiple active spatial emitters using power-summing for stereo gains
+/// and energy-weighted averaging for filter cutoff and stereo width.
+pub fn combine_spatial(items: &[SpatialParams]) -> SpatialParams {
+    if items.is_empty() {
+        return SpatialParams::SILENT;
+    }
+    if items.iter().any(|p| (p.mode & MODE_INTERIOR) != 0) {
+        return SpatialParams::DIRECT;
+    }
+    let mut sum_l2 = 0.0f32;
+    let mut sum_r2 = 0.0f32;
+    let mut weight_sum = 0.0f32;
+    let mut cutoff_acc = 0.0f32;
+    let mut width_acc = 0.0f32;
+    for p in items {
+        let l2 = p.gain.left * p.gain.left;
+        let r2 = p.gain.right * p.gain.right;
+        let w = l2 + r2;
+        sum_l2 += l2;
+        sum_r2 += r2;
+        weight_sum += w;
+        cutoff_acc += p.cutoff_hz * w;
+        width_acc += p.stereo_width * w;
+    }
+    if weight_sum <= 1e-8 {
+        return SpatialParams::SILENT;
+    }
+    SpatialParams {
+        gain: StereoGain {
+            left: sum_l2.sqrt().min(1.0),
+            right: sum_r2.sqrt().min(1.0),
+        },
+        mode: 0,
+        cutoff_hz: (cutoff_acc / weight_sum).clamp(250.0, 18000.0),
+        stereo_width: (width_acc / weight_sum).clamp(0.0, 1.0),
+    }
+}
+
+pub struct SpatialProcessor {
+    settings: SpatialSettings,
+    lp1_l: f32,
+    lp2_l: f32,
+    lp1_r: f32,
+    lp2_r: f32,
+    current_cutoff_hz: f32,
+    current_width: f32,
+    power: f32,
+    cabin: f32,
+    previous: StereoGain,
+}
+
+impl SpatialProcessor {
+    pub fn new(settings: SpatialSettings) -> Self {
+        let init_cutoff = settings.exterior_cutoff_hz.clamp(250.0, 18000.0);
+        Self {
+            settings,
+            lp1_l: 0.0,
+            lp2_l: 0.0,
+            lp1_r: 0.0,
+            lp2_r: 0.0,
+            current_cutoff_hz: init_cutoff,
+            current_width: 0.0,
+            power: 0.0,
+            cabin: 0.0,
+            previous: StereoGain::ZERO,
+        }
+    }
+
+    pub fn set_radio_volume(&mut self, volume: f32) {
+        self.settings.radio_volume = volume.clamp(0.0, 2.0);
+    }
+
+    pub fn settings(&self) -> SpatialSettings {
+        self.settings
+    }
+
+    /// Resets smoothed gain, filter state, and cabin blend to zero so resuming
+    /// after pause/underrun ramps cleanly from silence without clicks.
+    pub fn reset_ramp(&mut self) {
+        self.previous = StereoGain::ZERO;
+        self.lp1_l = 0.0;
+        self.lp2_l = 0.0;
+        self.lp1_r = 0.0;
+        self.lp2_r = 0.0;
+        self.cabin = 0.0;
+    }
+
+    /// Processes `frames` stereo frames (2 * frames `i16` samples) at 44.1 kHz
+    /// using full [`SpatialParams`]. Returns `true` if audible output was written.
+    pub fn render_params(
+        &mut self,
+        input: Option<&[i16]>,
+        output: &mut [i16],
+        frames: usize,
+        params: SpatialParams,
+    ) -> bool {
+        if frames == 0 || output.len() < frames * 2 {
+            return false;
+        }
+        let interior = (params.mode & MODE_INTERIOR) != 0;
+        let volume = if interior {
+            self.settings.interior_volume
+        } else {
+            self.settings.exterior_volume
+        } * self.settings.radio_volume;
+
+        let duck = if (params.mode & MODE_CINEMATIC) != 0 {
+            self.settings.cinematic_volume
+        } else if (params.mode & MODE_DIALOGUE) != 0 {
+            self.settings.dialogue_volume
+        } else {
+            1.0
+        };
+
+        let gain = StereoGain {
+            left: params.gain.left * volume * duck,
+            right: params.gain.right * volume * duck,
+        };
+
+        if gain.is_quiet() && self.previous.is_quiet() {
+            self.lp1_l = 0.0;
+            self.lp2_l = 0.0;
+            self.lp1_r = 0.0;
+            self.lp2_r = 0.0;
+            output[..frames * 2].fill(0);
+            return false;
+        }
+
+        let mut peak = 0.0f32;
+        let mut energy = 0.0f64;
+        if let Some(inp) = input {
+            let n = (frames * 2).min(inp.len());
+            for &s in &inp[..n] {
+                let sample = s as f32 / 32768.0;
+                peak = peak.max(sample.abs());
+                energy += (sample as f64) * (sample as f64);
+            }
+        }
+
+        let seconds = frames as f32 / 44100.0;
+        let block_power = (energy / (2 * frames) as f64) as f32;
+        if block_power > 0.0001 {
+            if self.power <= 0.0 {
+                self.power = block_power;
+            }
+            self.power += (1.0 - (-seconds / 4.0).exp()) * (block_power - self.power);
+        }
+
+        let norm = if self.settings.target_rms > 0.0 && self.power > 0.0 {
+            (self.settings.target_rms / self.power.sqrt()).clamp(0.55, 1.45)
+        } else {
+            1.0
+        };
+
+        let blend = 1.0 - (-seconds * 1000.0 / self.settings.transition_ms.max(1.0)).exp();
+        let next = StereoGain {
+            left: self.previous.left + (gain.left - self.previous.left) * blend,
+            right: self.previous.right + (gain.right - self.previous.right) * blend,
+        };
+        let target_cabin = if interior { 1.0 } else { 0.0 };
+        let next_cabin = self.cabin + (target_cabin - self.cabin) * blend;
+
+        let target_cutoff = params.cutoff_hz.clamp(250.0, 18000.0);
+        let target_width = params.stereo_width.clamp(0.0, 1.0);
+        self.current_cutoff_hz += (target_cutoff - self.current_cutoff_hz) * blend;
+        self.current_width += (target_width - self.current_width) * blend;
+        let lp_coeff = 1.0 - (-std::f32::consts::TAU * self.current_cutoff_hz / 44100.0).exp();
+        let w = self.current_width;
+
+        let gain_peak = self
+            .previous
+            .left
+            .max(self.previous.right)
+            .max(next.left)
+            .max(next.right);
+        let mixed_peak = peak.max(self.lp2_l.abs()).max(self.lp2_r.abs());
+        let scale = if mixed_peak * gain_peak * norm > 0.94 && mixed_peak * gain_peak > 0.0 {
+            0.94 / (mixed_peak * gain_peak)
+        } else {
+            norm
+        };
+
+        for i in 0..frames {
+            let (left, right) = if let Some(inp) = input {
+                let idx = i * 2;
+                if idx + 1 < inp.len() {
+                    (inp[idx] as f32 / 32768.0, inp[idx + 1] as f32 / 32768.0)
+                } else {
+                    (0.0, 0.0)
+                }
+            } else {
+                (0.0, 0.0)
+            };
+            let mono = (left + right) * 0.5;
+            let src_l = mono + (left - mono) * w;
+            let src_r = mono + (right - mono) * w;
+
+            // 2-pole cascaded LPF (12 dB/oct) for natural exterior air absorption / muffling
+            self.lp1_l += (src_l - self.lp1_l) * lp_coeff;
+            self.lp2_l += (self.lp1_l - self.lp2_l) * lp_coeff;
+            self.lp1_r += (src_r - self.lp1_r) * lp_coeff;
+            self.lp2_r += (self.lp1_r - self.lp2_r) * lp_coeff;
+
+            let t = (i + 1) as f32 / frames as f32;
+            let dry = self.cabin + (next_cabin - self.cabin) * t;
+            let gl = self.previous.left + (next.left - self.previous.left) * t;
+            let gr = self.previous.right + (next.right - self.previous.right) * t;
+            output[i * 2] = pcm((self.lp2_l + (left - self.lp2_l) * dry) * gl * scale);
+            output[i * 2 + 1] = pcm((self.lp2_r + (right - self.lp2_r) * dry) * gr * scale);
+        }
+
+        self.previous = next;
+        self.cabin = next_cabin;
+        true
+    }
+
+    /// Processes `frames` stereo frames (2 * frames `i16` samples) at 44.1 kHz.
+    /// Returns `true` if audible output was written to `output`.
+    pub fn render(
+        &mut self,
+        input: Option<&[i16]>,
+        output: &mut [i16],
+        frames: usize,
+        gain: StereoGain,
+        mode: u32,
+    ) -> bool {
+        self.render_params(
+            input,
+            output,
+            frames,
+            SpatialParams {
+                gain,
+                mode,
+                cutoff_hz: self.settings.exterior_cutoff_hz,
+                stereo_width: 0.0,
+            },
+        )
+    }
+}
+
+#[inline]
+fn pcm(value: f32) -> i16 {
+    (value.clamp(-0.98, 0.98) * 32767.0) as i16
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quiet_returns_false_and_zeros_output() {
+        let mut dsp = SpatialProcessor::new(SpatialSettings::default());
+        let input = vec![12000i16; 1024];
+        let mut out = vec![99i16; 1024];
+        assert!(!dsp.render(Some(&input), &mut out, 512, StereoGain::ZERO, MODE_INTERIOR));
+        assert!(out.iter().all(|&s| s == 0));
+    }
+
+    #[test]
+    fn interior_renders_audible_stereo() {
+        let mut dsp = SpatialProcessor::new(SpatialSettings::default());
+        let mut input = vec![0i16; 2048];
+        for i in 0..1024 {
+            let v = ((i as f32 * 0.1).sin() * 10000.0) as i16;
+            input[i * 2] = v;
+            input[i * 2 + 1] = -v;
+        }
+        let mut out = vec![0i16; 2048];
+        assert!(dsp.render(Some(&input), &mut out, 1024, StereoGain::UNITY, MODE_INTERIOR));
+        assert!(out.iter().any(|&s| s != 0));
+    }
+
+    #[test]
+    fn exterior_distance_attenuates_to_zero_at_max() {
+        let g_near = compute_exterior_gain([0.0, 0.0, 0.0], [0.0, 1.0], [2.0, 0.0, 0.0], 35.0);
+        let g_far = compute_exterior_gain([0.0, 0.0, 0.0], [0.0, 1.0], [40.0, 0.0, 0.0], 35.0);
+        assert!(g_near.right > g_near.left); // source is to the right
+        assert!(g_far.is_quiet());
+    }
+
+    #[test]
+    fn inverse_distance_rolloff_drops_naturally_and_reaches_zero() {
+        let fwd = [0.0, 1.0, 0.0];
+        let right = [1.0, 0.0, 0.0];
+        let p2 = compute_emitter_spatial([0.0, 0.0, 0.0], fwd, right, [0.0, 2.0, 0.0], 30.0, EmitterProfile::OpenAir, false);
+        let p10 = compute_emitter_spatial([0.0, 0.0, 0.0], fwd, right, [0.0, 10.0, 0.0], 30.0, EmitterProfile::OpenAir, false);
+        let p25 = compute_emitter_spatial([0.0, 0.0, 0.0], fwd, right, [0.0, 25.0, 0.0], 30.0, EmitterProfile::OpenAir, false);
+        let p31 = compute_emitter_spatial([0.0, 0.0, 0.0], fwd, right, [0.0, 31.0, 0.0], 30.0, EmitterProfile::OpenAir, false);
+        assert!(p2.gain.left > p10.gain.left);
+        assert!(p10.gain.left > p25.gain.left);
+        assert!(p25.gain.left > 0.0);
+        assert!(p31.gain.is_quiet());
+    }
+
+    #[test]
+    fn near_field_pan_softens_close_to_source() {
+        let fwd = [0.0, 1.0, 0.0];
+        let right = [1.0, 0.0, 0.0];
+        let very_close = compute_emitter_spatial([0.0, 0.0, 0.0], fwd, right, [0.1, 0.0, 0.0], 30.0, EmitterProfile::OpenAir, false);
+        let mid_right = compute_emitter_spatial([0.0, 0.0, 0.0], fwd, right, [4.0, 0.0, 0.0], 30.0, EmitterProfile::OpenAir, false);
+        let close_ratio = very_close.gain.left / very_close.gain.right.max(1e-5);
+        let mid_ratio = mid_right.gain.left / mid_right.gain.right.max(1e-5);
+        assert!(close_ratio > mid_ratio);
+    }
+
+    #[test]
+    fn rear_source_is_darker_and_softer_than_front() {
+        let fwd = [0.0, 1.0, 0.0];
+        let right = [1.0, 0.0, 0.0];
+        let front = compute_emitter_spatial([0.0, 0.0, 0.0], fwd, right, [0.0, 5.0, 0.0], 30.0, EmitterProfile::OpenAir, false);
+        let rear = compute_emitter_spatial([0.0, 0.0, 0.0], fwd, right, [0.0, -5.0, 0.0], 30.0, EmitterProfile::OpenAir, false);
+        assert!(rear.gain.left < front.gain.left);
+        assert!(rear.cutoff_hz < front.cutoff_hz);
+    }
+
+    #[test]
+    fn occlusion_attenuates_and_muffles() {
+        let fwd = [0.0, 1.0, 0.0];
+        let right = [1.0, 0.0, 0.0];
+        let clear = compute_emitter_spatial([0.0, 0.0, 0.0], fwd, right, [0.0, 3.0, 0.0], 30.0, EmitterProfile::OpenAir, false);
+        let occ = compute_emitter_spatial([0.0, 0.0, 0.0], fwd, right, [0.0, 3.0, 0.0], 30.0, EmitterProfile::OpenAir, true);
+        assert!(occ.gain.left < clear.gain.left * 0.6);
+        assert!(occ.cutoff_hz < clear.cutoff_hz * 0.6);
+        assert_eq!(occ.stereo_width, 0.0);
+    }
+
+    #[test]
+    fn open_air_brighter_than_closed_car() {
+        let fwd = [0.0, 1.0, 0.0];
+        let right = [1.0, 0.0, 0.0];
+        let open = compute_emitter_spatial([0.0, 0.0, 0.0], fwd, right, [0.0, 4.0, 0.0], 30.0, EmitterProfile::OpenAir, false);
+        let closed = compute_emitter_spatial([0.0, 0.0, 0.0], fwd, right, [0.0, 4.0, 0.0], 30.0, EmitterProfile::VehicleClosed, false);
+        assert!(open.cutoff_hz > closed.cutoff_hz * 2.0);
+        assert!(open.gain.left > closed.gain.left);
+    }
+
+    #[test]
+    fn right_and_left_basis_pan_consistently_across_rotations() {
+        // Looking +Y (right = +X): source at +X is right ear
+        let r0 = compute_emitter_spatial([0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [5.0, 0.0, 0.0], 30.0, EmitterProfile::OpenAir, false);
+        assert!(r0.gain.right > r0.gain.left * 1.8);
+        // Rotated 90 deg right (looking +X, right = -Y): source at -Y is right ear, +Y is left ear
+        let r90 = compute_emitter_spatial([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, -5.0, 0.0], 30.0, EmitterProfile::OpenAir, false);
+        let l90 = compute_emitter_spatial([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 5.0, 0.0], 30.0, EmitterProfile::OpenAir, false);
+        assert!(r90.gain.right > r90.gain.left * 1.8);
+        assert!(l90.gain.left > l90.gain.right * 1.8);
+        // Rotated 180 deg (looking -Y, right = -X): source at +X is now left ear
+        let r180 = compute_emitter_spatial([0.0, 0.0, 0.0], [0.0, -1.0, 0.0], [-1.0, 0.0, 0.0], [5.0, 0.0, 0.0], 30.0, EmitterProfile::OpenAir, false);
+        assert!(r180.gain.left > r180.gain.right * 1.8);
+    }
+
+    #[test]
+    fn combine_spatial_power_sums_multiple_emitters() {
+        let a = SpatialParams {
+            gain: StereoGain { left: 0.4, right: 0.2 },
+            mode: 0,
+            cutoff_hz: 6000.0,
+            stereo_width: 0.3,
+        };
+        let b = SpatialParams {
+            gain: StereoGain { left: 0.3, right: 0.4 },
+            mode: 0,
+            cutoff_hz: 2000.0,
+            stereo_width: 0.1,
+        };
+        let c = combine_spatial(&[a, b]);
+        assert!((c.gain.left - 0.5).abs() < 1e-4);
+        assert!(c.gain.right > 0.44);
+        assert!(c.cutoff_hz > 2000.0 && c.cutoff_hz < 6000.0);
+
+        let direct = combine_spatial(&[a, SpatialParams::DIRECT]);
+        assert_eq!(direct.mode, MODE_INTERIOR);
+        assert_eq!(direct.gain, StereoGain::UNITY);
+    }
+
+    #[test]
+    fn two_pole_dynamic_cutoff_renders_cleanly() {
+        let mut dsp = SpatialProcessor::new(SpatialSettings::default());
+        let mut input = vec![0i16; 4096];
+        for i in 0..2048 {
+            // High-frequency signal (~11 kHz) so low-pass attenuation is clearly visible
+            let v = if i % 4 < 2 { 14000 } else { -14000 };
+            input[i * 2] = v;
+            input[i * 2 + 1] = v;
+        }
+        let mut out_bright = vec![0i16; 4096];
+        let mut out_dark = vec![0i16; 4096];
+
+        let bright_params = SpatialParams {
+            gain: StereoGain::UNITY,
+            mode: 0,
+            cutoff_hz: 15000.0,
+            stereo_width: 0.2,
+        };
+        let dark_params = SpatialParams {
+            gain: StereoGain::UNITY,
+            mode: 0,
+            cutoff_hz: 500.0,
+            stereo_width: 0.0,
+        };
+
+        let mut dsp_dark = SpatialProcessor::new(SpatialSettings::default());
+        assert!(dsp.render_params(Some(&input), &mut out_bright, 2048, bright_params));
+        assert!(dsp_dark.render_params(Some(&input), &mut out_dark, 2048, dark_params));
+
+        let energy_bright: f64 = out_bright[2048..].iter().map(|&s| f64::from(s) * f64::from(s)).sum();
+        let energy_dark: f64 = out_dark[2048..].iter().map(|&s| f64::from(s) * f64::from(s)).sum();
+        assert!(energy_bright > energy_dark * 4.0);
+    }
+
+    #[test]
+    fn reset_ramp_clears_gain_and_filter_state() {
+        let mut dsp = SpatialProcessor::new(SpatialSettings::default());
+        let input = vec![16000i16; 2048];
+        let mut out = vec![0i16; 2048];
+        assert!(dsp.render_params(Some(&input), &mut out, 1024, SpatialParams::DIRECT));
+        assert!(out[2046].abs() > 1000);
+
+        dsp.reset_ramp();
+        let mut resumed = vec![0i16; 2048];
+        assert!(dsp.render_params(Some(&input), &mut resumed, 1024, SpatialParams::DIRECT));
+        // Very first sample starts near zero and ramps up cleanly rather than jumping to full scale
+        assert!(resumed[0].abs() < resumed[2046].abs() / 4);
+    }
+}

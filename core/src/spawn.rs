@@ -1120,6 +1120,16 @@ pub fn route_end(slots: &[u64]) -> Option<[f32; 3]> {
 }
 
 pub fn ground_z(g: &Game, x: f32, y: f32, from_z: f32) -> Option<f32> {
+    ground_z_with(g, x, y, from_z, true)
+}
+
+/// Real collision only. The coarse terrain heightmap fallback is skipped: it answers
+/// before the area streams in, but often sits tens of metres above the actual ground.
+pub fn ground_z_exact(g: &Game, x: f32, y: f32, from_z: f32) -> Option<f32> {
+    ground_z_with(g, x, y, from_z, false)
+}
+
+fn ground_z_with(g: &Game, x: f32, y: f32, from_z: f32, coarse: bool) -> Option<f32> {
     if !x.is_finite() || !y.is_finite() || !from_z.is_finite() {
         return None;
     }
@@ -1134,7 +1144,9 @@ pub fn ground_z(g: &Game, x: f32, y: f32, from_z: f32) -> Option<f32> {
     if probed.is_some() {
         return probed;
     }
-    log!("ground ({x:.0}, {y:.0}): no ground from the command, engine probe");
+    if coarse {
+        log!("ground ({x:.0}, {y:.0}): no ground from the command, engine probe");
+    }
     let g = *g;
     crate::gamethread::call(move || unsafe {
         #[repr(C, align(16))]
@@ -1144,6 +1156,9 @@ pub fn ground_z(g: &Game, x: f32, y: f32, from_z: f32) -> Option<f32> {
         let probe: unsafe extern "system" fn(*const F4, *mut f32, *mut F4) -> bool = std::mem::transmute(g.base + 0x019a_fe80);
         if probe(&pos, &mut z, &mut n) && z.is_finite() {
             return Some(z);
+        }
+        if !coarse {
+            return None;
         }
         let height: unsafe extern "system" fn(f32, f32) -> f32 = std::mem::transmute(g.base + 0x04e7_8810);
         let h = height(x, y);
