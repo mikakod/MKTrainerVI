@@ -1141,6 +1141,14 @@ pub fn frozen_line() -> &'static str {
     if HOLD.lock().unwrap_or_else(|p| p.into_inner()).is_some() { tr("on") } else { tr("off") }
 }
 
+#[cfg(test)]
+pub(crate) fn set_preview_now(station: Option<(&str, u32)>, track: Option<(u32, f32, f32)>) {
+    let mut s = SNAP.lock().unwrap_or_else(|p| p.into_inner());
+    s.station = station.map(|(name, hash)| (hash, name.to_string()));
+    s.track = track;
+    s.retuning = false;
+}
+
 /// Session-only loop: keep the same live track pending until turned off.
 /// Default off; never written to settings.
 static REPEAT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

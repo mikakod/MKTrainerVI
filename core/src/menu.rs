@@ -23,7 +23,7 @@ fn key_name(bind: u32) -> String {
     crate::hotkey::bind_name(bind)
 }
 
-fn all_keys() -> [&'static std::sync::atomic::AtomicU32; 17] {
+fn all_keys() -> [&'static std::sync::atomic::AtomicU32; 40] {
     [
         &KEY_OPEN,
         &KEY_ACT,
@@ -42,7 +42,34 @@ fn all_keys() -> [&'static std::sync::atomic::AtomicU32; 17] {
         &crate::hotkey::KEY_ESP,
         &crate::hotkey::KEY_NEXT_SONG,
         &crate::hotkey::KEY_PREV_SONG,
+        &crate::hotkey::KEY_BOOST,
+        &crate::hotkey::KEY_FREECAM,
+        &crate::hotkey::KEY_HIDE_HUD,
+        &crate::hotkey::KEY_SLOWMO,
+        &crate::hotkey::KEY_OBJECTIVE,
+        &crate::hotkey::KEY_FORWARD_50,
+        &crate::hotkey::KEY_FLIP,
+        &crate::hotkey::KEY_BRING_VEH,
+        &crate::hotkey::KEY_WARP_LAST,
+        &crate::hotkey::KEY_NEXT_STATION,
+        &crate::hotkey::KEY_PREV_STATION,
+        &crate::hotkey::KEY_RADIO_POWER,
+        &crate::hotkey::KEY_CAPTURE_TRACK,
+        &crate::hotkey::KEY_ARMOR,
+        &crate::hotkey::KEY_INF_AMMO,
+        &crate::hotkey::KEY_NO_RELOAD,
+        &crate::hotkey::KEY_KILL_NEAR,
+        &crate::hotkey::KEY_CLEAR_AREA,
+        &crate::hotkey::KEY_NUKE_WP,
+        &crate::hotkey::KEY_JETPACK,
+        &crate::hotkey::KEY_GHOST_OBS,
+        &crate::hotkey::KEY_SWITCH_LEAD,
+        &crate::hotkey::KEY_SKIP_CP,
     ]
+}
+
+pub(crate) fn is_bound(bind: u32) -> bool {
+    bind != 0 && all_keys().iter().any(|k| k.load(Ordering::Relaxed) == bind)
 }
 
 fn advance_fkey(k: u32, optional: bool, fwd: bool) -> u32 {
@@ -89,6 +116,29 @@ fn key_bind(i: usize) -> Option<(&'static std::sync::atomic::AtomicU32, bool)> {
         160 => (&crate::hotkey::KEY_ESP, true),
         153 => (&crate::hotkey::KEY_NEXT_SONG, true),
         154 => (&crate::hotkey::KEY_PREV_SONG, true),
+        188 => (&crate::hotkey::KEY_BOOST, true),
+        189 => (&crate::hotkey::KEY_FREECAM, true),
+        190 => (&crate::hotkey::KEY_HIDE_HUD, true),
+        191 => (&crate::hotkey::KEY_SLOWMO, true),
+        192 => (&crate::hotkey::KEY_OBJECTIVE, true),
+        193 => (&crate::hotkey::KEY_FORWARD_50, true),
+        194 => (&crate::hotkey::KEY_FLIP, true),
+        195 => (&crate::hotkey::KEY_BRING_VEH, true),
+        196 => (&crate::hotkey::KEY_WARP_LAST, true),
+        197 => (&crate::hotkey::KEY_NEXT_STATION, true),
+        198 => (&crate::hotkey::KEY_PREV_STATION, true),
+        199 => (&crate::hotkey::KEY_RADIO_POWER, true),
+        200 => (&crate::hotkey::KEY_CAPTURE_TRACK, true),
+        201 => (&crate::hotkey::KEY_ARMOR, true),
+        202 => (&crate::hotkey::KEY_INF_AMMO, true),
+        203 => (&crate::hotkey::KEY_NO_RELOAD, true),
+        204 => (&crate::hotkey::KEY_KILL_NEAR, true),
+        205 => (&crate::hotkey::KEY_CLEAR_AREA, true),
+        206 => (&crate::hotkey::KEY_NUKE_WP, true),
+        207 => (&crate::hotkey::KEY_JETPACK, true),
+        208 => (&crate::hotkey::KEY_GHOST_OBS, true),
+        209 => (&crate::hotkey::KEY_SWITCH_LEAD, true),
+        210 => (&crate::hotkey::KEY_SKIP_CP, true),
         _ => return None,
     })
 }
@@ -248,6 +298,7 @@ pub(crate) enum Kind {
     Vehicle,
     Person,
     Song,
+    Place,
 }
 
 struct Entry {
@@ -361,11 +412,14 @@ struct Found {
     sec: String,
 }
 
+const BKSP_GUARD: std::time::Duration = std::time::Duration::from_secs(2);
+
 struct Search {
     text: String,
     hits: Vec<usize>,
     sel: usize,
     cat: Option<Kind>,
+    erased_at: Option<std::time::Instant>,
 }
 
 fn section_name(s: Option<usize>) -> &'static str {
@@ -403,7 +457,7 @@ fn jump(sel: usize, n: usize, d: i32) -> usize {
     (sel as i64 + d as i64).clamp(0, n.saturating_sub(1) as i64) as usize
 }
 
-const TOGGLE: usize = 200;
+pub(crate) const TOGGLE: usize = 300;
 
 const SUB: usize = 900;
 const TOP: usize = 11;
@@ -451,59 +505,65 @@ const OLD_RADIO: [(&str, &str, &[usize]); 3] = [
 ];
 
 // Menu IA: vitality → chase → cash; World hubs Atmosphere; Radio splits Playback / Stations / Library;
-// identity (relationship + profiles) lives under Character. OLD_SECTIONS is the prior layout.
-const SECTIONS: [(&str, &str, &[usize]); 37] = [
+// Settings anchors the bottom; identity (relationship + profiles) lives under Character. OLD_SECTIONS is the prior layout.
+const SECTIONS: [(&str, &str, &[usize]); 43] = [
     // 0 Player — vitality, then abilities, then submenus
     ("Player", "God Mode, Heal, Armor, Stamina, Focus, Regen, Run Speed, Strength, No Ragdoll, Protections, Movement, Camera & HUD", &[26, 29, 51, 28, TOGGLE + 3, TOGGLE + 16, 164, TOGGLE + 38, TOGGLE + 1, SUB + 11, SUB + 12, SUB + 13]),
     // 1 Vehicles
-    ("Vehicles", "Fix, Flip, Spawn, Bring, Lock, Delete; Garage, Tuning, Customization, Controls", &[30, 36, 2, 3, 10, 40, 4, 11, SUB + 15, SUB + 16, SUB + 17, SUB + 18]),
+    ("Vehicles", "Fix, Flip, Spawn, Bring, Lock, Delete; Garage, Tuning, Customization, Controls", &[30, 36, 2, 3, 10, 40, 4, 11, SUB + 14, SUB + 15, SUB + 16, SUB + 17]),
     // 2 Police — stars, chase, frame, stealth, suspect lock
     ("Police", "Clear/Max/Never Wanted, Instant Escape, Heat, Wanted Difficulty, Random Cops, Frame Nearest, Police Ignore, Ignored by Everyone, Suspect Stars & Lock", &[23, 24, 87, 25, 133, 137, 135, 136, 134, TOGGLE + 9, TOGGLE + 17, 52, TOGGLE + 26]),
     // 3 Teleport
-    ("Teleport", "Teleport to Waypoint or Objective, Named Locations, Nuke Waypoint, Forward 50m, Up 20m, Saved Positions", &[9, 53, SUB + 34, 74, 5, 6, 7]),
-    // 4 Weapons
-    ("Weapons", "Give Weapons, Loadouts, Infinite Ammo, No Reload, Special Ammo, Weapons Anywhere", &[49, SUB + 31, 27, TOGGLE, SUB + 14, TOGGLE + 24]),
+    ("Teleport", "Teleport to Waypoint or Objective, Named Locations, Nuke Waypoint, Forward 50m, Up 20m, Saved Positions", &[9, 53, SUB + 32, 74, 5, 6, 7]),
+    // 4 Weapons — Special Ammo flattened in
+    ("Weapons", "Give Weapons, Loadouts, Infinite Ammo, No Reload, Incendiary & Explosive Ammo, Weapons Anywhere", &[49, SUB + 29, 27, TOGGLE, TOGGLE + 37, TOGGLE + 10, TOGGLE + 24]),
     // 5 Money — cash only; profiles moved to Character
     ("Money", "Give Cash, Wallet & Bank, No Wallet Limit, Fill the Bank, Empty the Bank", &[13, 85, TOGGLE + 30, 35, 86]),
-    // 6 World — hubs only; weather/time under Atmosphere
-    ("World", "ESP, Atmosphere, Population & Chaos, Props & Buildings, Riot, Killable Story NPCs, Story", &[SUB + 25, SUB + 28, SUB + 22, SUB + 23, TOGGLE + 40, TOGGLE + 41, SUB + 24]),
-    // 7 People — spawn / copy / guards / director
-    ("People", "Quick Pick, Spawn Person & Enemies, Copy Nearest, Saved People, Bodyguards, Nearby People, NPC Inspector, Scenarios", &[64, 45, 46, 44, 63, 99, 88, 89, 47, 66, 48, 61, 54, SUB + 32, SUB + 33]),
-    // 8 Character — appearance + identity
-    ("Character", "Switch Jason / Lucia, Play as Nearest Person, Switch Model, Clothes, Body, Condition, Relationship, Criminal Profiles", &[76, 77, SUB + 19, SUB + 20, SUB + 21, SUB + 27, 50, 65, 79]),
-    // 9 Settings
-    ("Settings", "Controller, Prompts, Alt + Mouse, Streamer Mode, Clean Recording Mode, Menu Position, Theme, Language, Hotkeys, Reset Everything, Unload MKTrainerVI", &[114, 115, 183, 116, 163, 42, 187, 98, SUB + 26, 80, 91]),
-    // 10 Radio — status, Find Song, then transport / station / library hubs, then power and score tools
-    ("Radio", "Station, Now Playing, Duration, Find Song, Playback, Stations, Library, Radio On / Off, Mission Score, Stop Score", &[117, 120, 151, 125, SUB + 29, SUB + 36, SUB + 30, 128, 181, 182]),
-    // 11+ submenus (indices stable through 27; 28–30 appended)
+    // 6 World — Props & Buildings flattened in; weather/time under Atmosphere
+    ("World", "ESP, Atmosphere, Population & Chaos, Props, Buildings, Riot, Killable Story NPCs, Story", &[SUB + 23, SUB + 26, SUB + 21, 0, 1, TOGGLE + 40, TOGGLE + 41, SUB + 22]),
+    // 7 People — spawn / copy / bodyguards hub / director
+    ("People", "Quick Pick, Spawn Person & Enemies, Copy Nearest, Saved People, Bodyguards, Nearby People, NPC Inspector, Scenarios", &[64, 45, 46, 44, 63, 99, 88, 89, SUB + 35, 54, SUB + 30, SUB + 31]),
+    // 8 Character — appearance + identity (Back to Yourself surfaces here when borrowed)
+    ("Character", "Switch Jason / Lucia, Play as Nearest Person, Back to Yourself, Switch Model, Clothes, Body, Condition, Relationship, Criminal Profiles", &[76, 77, 78, SUB + 18, SUB + 19, SUB + 20, SUB + 25, 50, 65, 79]),
+    // 9 Radio — status, Find Song, then transport / station / library hubs, then power and score tools
+    ("Radio", "Station, Now Playing, Duration, Find Song, Playback, Stations, Library, Radio On / Off, Mission Score, Stop Score", &[117, 120, 151, 125, SUB + 27, SUB + 34, SUB + 28, 128, 181, 182]),
+    // 10 Settings — bottom anchor
+    ("Settings", "Controller, Engage Controller, Prompts, Alt + Mouse, Streamer Mode, Clean Recording Mode, Menu Position, Theme, Language, Hotkeys, About, Reset Everything, Unload MKTrainerVI", &[114, 211, 115, 183, 116, 163, 42, 187, 98, SUB + 24, SUB + 42, 80, 91]),
+    // 11+ submenus
     ("Protections", "Bulletproof, Fireproof, Explosion-Proof, No Knockdown, No Fall Damage", &[TOGGLE + 19, TOGGLE + 20, TOGGLE + 4, TOGGLE + 18, TOGGLE + 2]),
     ("Movement", "Noclip, Fly Speed, Return to Noclip Start, Fly (Jetpack)", &[TOGGLE + 23, 43, 100, TOGGLE + 39]),
     ("Camera & HUD", "First Person, First Person in Vehicles, Free Camera, Hide HUD, Ghost Mode, Ghost Observer, Remove Letterbox, Vignette", &[TOGGLE + 29, TOGGLE + 44, TOGGLE + 35, TOGGLE + 36, TOGGLE + 33, 162, TOGGLE + 42, TOGGLE + 43]),
-    ("Special Ammo", "Incendiary Ammo, Explosive Ammo", &[TOGGLE + 37, TOGGLE + 10]),
-    ("Garage", "Summon Personal Vehicle, Claim, Call from Garage, Copy, Remove Owned Car, Remove Tracker, Autopilot to Waypoint", &[71, 22, 34, 20, 21, 32, 72]),
+    ("Garage", "Summon Personal Vehicle, Claim, Call from Garage, Copy, Remove Owned Car, Remove Tracker", &[71, 22, 34, 20, 21, 32]),
     ("Tuning & Repair", "Max Out Upgrades, Boost Forward, Refuel, Infinite Fuel, Invincible, Auto-Repair, Unlimited Nitrous", &[33, 37, 38, TOGGLE + 21, TOGGLE + 11, TOGGLE + 12, TOGGLE + 7]),
     ("Customization", "Auto-Clean, Max Dirt, Randomize Looks, Paint & Finish, Unique Look, Variants & Upgrades, Dirt Colour", &[TOGGLE + 13, 39, 19, 14, 15, 18, 16, 17, 12]),
-    ("Controls", "Toggle Engine, Lights, Toggle All Doors, Hazard Lights, Speedometer", &[67, 68, 69, 70, TOGGLE + 31]),
-    ("Switch Model", "Play as Vicki, Play as Mandy, or Back to Yourself", &[81, 82, 78]),
-    ("Clothes", "Remove or Restore All Clothes, Cycle Outfit, Character Look, Catalog, Remove Next Piece, Restore Last Piece", &[60, 90, 57, 176, SUB + 35, 58, 59]),
+    ("Controls", "Autopilot to Waypoint, Toggle Engine, Lights, Toggle All Doors, Hazard Lights, Speedometer", &[72, 67, 68, 69, 70, TOGGLE + 31]),
+    ("Switch Model", "Play as Vicki or Play as Mandy", &[81, 82]),
+    ("Clothes", "Remove or Restore All Clothes, Cycle Outfit, Character Look, Catalog, Remove Next Piece, Restore Last Piece", &[60, 90, 57, 176, SUB + 33, 58, 59]),
     ("Body", "Chest Physics, Butt Physics, Muscle, Weight, Body Type, Apply Body Shape", &[83, 84, 95, 94, 96, 97]),
     ("Population & Chaos", "People, Traffic, Aggressive Traffic, Kill Nearby NPCs, Clear Area, Reveal Map", &[TOGGLE + 5, TOGGLE + 6, TOGGLE + 34, 73, 75, 161]),
-    ("Props & Buildings", "Browse and spawn Props and Buildings", &[0, 1]),
     ("Story", "Skip Checkpoint, Auto-Skip Checkpoint on Fail, Skip Cutscenes", &[62, TOGGLE + 28, TOGGLE + 27]),
     ("ESP", "ESP, ESP Range, ESP Box Style, Loot Style, ESP Colours, Box Proportions, ESP Labels", &[55, 56, 105, 106, 107, 108, 109]),
-    ("Hotkeys", "Bind keys for Menu Toggle, Prompt Action, First Person, Noclip, Heal, Repair Car, Teleport to Waypoint, Clear Wanted, Autopilot, God Mode, Never Wanted, Instant Escape, Give Weapons, Summon Personal Vehicle, ESP, Next Song, Previous Song", &[92, 93, 112, 101, 102, 113, 103, 104, 111, 155, 156, 157, 158, 159, 160, 153, 154]),
+    ("Hotkeys", "Menu Toggle, Prompt Action, First Person, and 37 quick-binds grouped by Player, Camera & World, Vehicles, Teleport, Police & Combat, and Radio", &[92, 93, 112, SUB + 36, SUB + 37, SUB + 38, SUB + 39, SUB + 40, SUB + 41]),
     ("Condition", "Sweat, Soak, Facial Mood, Infinite Breath, Clean Up", &[145, 146, 147, 148, 149]),
     ("Atmosphere", "Weather, Time of Day, Date, Time Flow, Season, Rain, Wind, Sea State, Lightning, Freeze Time, Slow Motion", &[41, 31, 138, 139, 140, 141, 142, 143, 144, TOGGLE + 15, TOGGLE + 14]),
     ("Playback", "Next Song, Previous Song, Restart Track, Back 15s, Forward 15s, Repeat", &[124, 150, 121, 122, 123, 131]),
     ("Library", "Saved Tracks, Capture Current Track", &[127, 126]),
-    // 31+
     ("Loadouts", "Built-in presets and your saved loadouts (clear places, then give — nothing dropped)", &[165, 166, 167]),
     ("NPC Inspector", "Select a nearby ped and freeze, flee, attack, play as, clone, delete, or redress", &[168, 169]),
     ("Scenarios", "Play a scenario animation on you or the selected NPC", &[170, 171, 172, 173]),
-    ("Locations", "Teleport to a named place by region", &[174, 175]),
+    ("Locations", "Search or browse named places by region", &[212, 174, 175]),
     ("Clothes Catalog", "Gender filter, category, and piece — put one on the selected or nearest NPC", &[179, 177, 178]),
-    // 36: Stations hub (appended so every earlier section index stays stable)
     ("Stations", "Next Station, Previous Station, Skip Station 30s, Freeze Station, Nearest Car Radio", &[118, 119, 130, 129, 132]),
+    ("Bodyguards", "Guards count, Spawn Bodyguards, Dismiss Bodyguards, Bodyguards: No Clothes", &[66, 47, 48, 61]),
+    // 36..=41: Hotkeys category submenus
+    ("Player & Movement", "Hotkeys for God Mode, Heal, Armor, Noclip, Fly (Jetpack), and Switch Jason / Lucia", &[155, 102, 201, 101, 207, 209]),
+    ("Camera & World", "Hotkeys for Free Camera, Hide HUD, Ghost Observer, ESP, Slow Motion, and Skip Checkpoint", &[189, 190, 208, 160, 191, 210]),
+    ("Vehicles", "Hotkeys for Repair Car, Flip Upright, Boost Forward, Summon Personal Vehicle, Bring Nearest Vehicle, Warp Into Last Spawn, and Autopilot", &[113, 194, 188, 159, 195, 196, 111]),
+    ("Teleport", "Hotkeys for Teleport to Waypoint, Teleport to Objective, Forward 50m, and Nuke Waypoint", &[103, 192, 193, 206]),
+    ("Police & Combat", "Hotkeys for Clear Wanted, Never Wanted, Instant Escape, Give Weapons, Infinite Ammo, No Reload, Kill Nearby NPCs, and Clear Area", &[104, 156, 157, 158, 202, 203, 204, 205]),
+    ("Radio", "Hotkeys for Next Song, Previous Song, Next Station, Previous Station, Radio On / Off, and Capture Current Track", &[153, 154, 197, 198, 199, 200]),
+    // 42: About
+    ("About", "Version, Author, License, Launcher, Build, Credits, GitHub, Support on Ko-fi", &[213, 214, 215, 216, 217, 218, 219, 220]),
 ];
 
 fn parent(k: usize) -> Option<usize> {
@@ -536,7 +596,7 @@ fn var_group(v: &(String, u32, bool)) -> &'static str {
     }
 }
 
-  const ROOT: [&str; 188] = [
+  const ROOT: [&str; 221] = [
     "Props", "Buildings", "Spawn Vehicle", "Bring Nearest Vehicle", "Delete Last Vehicle", "Forward 50m", "Up 20m", "Saved Positions", "(retired: Go to saved position)", "Teleport to Waypoint", "Warp Into Last Spawn", "Delete Spawned Vehicles", "Dirt Colour", "Give Cash (Fill Wallet)", "Paint (Next Colour)", "Paint Finish (Next)", "Respawn as Next Variant", "Respawn with Next Upgrade", "Unique Look (Next)", "Randomize Looks", "Copy Owned Car to Free Garage", "Remove Owned Car", "Claim Vehicle", "Clear Wanted Level & Heat", "Wanted Level +1", "Never Wanted",
     "God Mode", "Infinite Ammo", "Infinite Stamina", "Heal", "Fix Vehicle", "Time of Day",
     "Remove Tracker", "Max Out Upgrades", "Call Vehicle from Garage", "Fill the Bank",
@@ -596,7 +656,60 @@ fn var_group(v: &(String, u32, bool)) -> &'static str {
     "(retired)",
     // 187
     "Theme",
+    // 188..=210: optional Hotkeys bind rows
+    "Boost Forward", "Free Camera", "Hide HUD", "Slow Motion", "Teleport to Objective", "Forward 50m",
+    "Flip Upright", "Bring Nearest Vehicle", "Warp Into Last Spawn",
+    "Next Station", "Previous Station", "Radio On / Off", "Capture Current Track",
+    "Armor", "Infinite Ammo", "No Reload", "Kill Nearby NPCs", "Clear Area", "Nuke Waypoint",
+    "Fly (Jetpack)", "Ghost Observer", "Switch Jason / Lucia", "Skip Checkpoint",
+    // 211
+    "Engage Controller",
+    // 212
+    "Find Location",
+    // 213..=220: Settings > About
+    "Version", "Author", "License", "Launcher", "Build", "Credits", "GitHub", "Support on Ko-fi",
 ];
+
+const GITHUB_URL: &str = "https://github.com/mikakod/MKTrainerVI";
+const KOFI_URL: &str = "https://ko-fi.com/mikakod";
+
+fn about_version() -> &'static str {
+    concat!("v", env!("CARGO_PKG_VERSION"))
+}
+
+fn about_build() -> &'static str {
+    if cfg!(feature = "shipped") {
+        "Shipped release"
+    } else {
+        "Dev build"
+    }
+}
+
+fn open_url(url: &str, name: &str) -> String {
+    let op = wide("open");
+    let target = wide(url);
+    let rc = unsafe {
+        windows_sys::Win32::UI::Shell::ShellExecuteW(
+            std::ptr::null_mut(),
+            op.as_ptr(),
+            target.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+        )
+    } as isize;
+    if rc > 32 {
+        log!("about: opened {url}");
+        match name {
+            "GitHub" => tr("Opened GitHub in browser").to_string(),
+            "Ko-fi" => tr("Opened Ko-fi in browser").to_string(),
+            _ => format!("Opened {name} in browser"),
+        }
+    } else {
+        log!("about: ShellExecuteW({url}) failed ({rc})");
+        format!("{}: {url}", tr("Could not open browser"))
+    }
+}
 
 const QUICK_PICKS: [(&str, u64); 11] = [
     ("Mandy", 0x9546_0bfd_b390_7738),
@@ -767,7 +880,7 @@ struct Menu {
     path: Vec<String>,
     sel: Vec<usize>,
     rows: Vec<Row>,
-    cats: [Vec<Entry>; 5],
+    cats: [Vec<Entry>; 6],
     slots: bool,
     status: String,
     keys: [bool; 6],
@@ -779,7 +892,7 @@ struct Menu {
     index: Vec<Found>,
     search: Option<Search>,
     saved: bool,
-    recent: [Vec<usize>; 5],
+    recent: [Vec<usize>; 6],
     in_recent: bool,
     renaming: Option<(usize, String)>,
     capturing: Option<usize>,
@@ -806,6 +919,132 @@ static THREAD: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
 static VEH_SCAN_THREAD: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
 static VEH_SCANNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static PED_SCANNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static WORLD_SCANNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static LAST_WORLD_HARVEST: Mutex<Option<(std::time::Instant, [f32; 3])>> = Mutex::new(None);
+
+fn world_entries(models: Vec<crate::props::WorldModel>, building: bool) -> Vec<Entry> {
+    models
+        .into_iter()
+        .map(|m| {
+            let size = m.size();
+            let (name, path) = if m.named && !m.name.is_empty() {
+                let p = m.name.split('_').map(str::to_string).collect();
+                (m.name, p)
+            } else {
+                let bucket = if building {
+                    crate::props::building_bucket(size).1
+                } else {
+                    crate::props::prop_bucket(size).1
+                };
+                let label = crate::props::display_label(&m);
+                (label.clone(), vec![bucket.to_string(), label])
+            };
+            Entry { name, hash: m.hash, size, path }
+        })
+        .collect()
+}
+
+fn apply_world_models(props: Option<Vec<crate::props::WorldModel>>, buildings: Option<Vec<crate::props::WorldModel>>) {
+    let has_names = crate::props::data_file("names.txt").is_some();
+    let has_names2 = crate::props::data_file("names2.txt").is_some();
+    let prop_entries = (!has_names).then_some(props).flatten().map(|v| world_entries(v, false));
+    let bldg_entries = (!has_names2).then_some(buildings).flatten().map(|v| world_entries(v, true));
+    if prop_entries.is_none() && bldg_entries.is_none() {
+        return;
+    }
+    let mut m = MENU.lock().unwrap_or_else(|p| p.into_inner());
+    for (kind, entries_opt) in [(Kind::Prop, prop_entries), (Kind::Building, bldg_entries)] {
+        let Some(entries) = entries_opt else { continue };
+        m.cats[kind as usize] = entries;
+        if m.at == Some(kind) {
+            while !m.path.is_empty() && !m.cats[kind as usize].iter().any(|e| e.path.starts_with(&m.path)) {
+                m.path.pop();
+                if m.sel.len() > 1 {
+                    m.sel.pop();
+                }
+            }
+            rebuild(&mut m);
+            if let Some(level) = m.sel.len().checked_sub(1) {
+                let max = m.rows.len().saturating_sub(1);
+                m.sel[level] = m.sel[level].min(max);
+            }
+            if let Some(q) = m.search.as_ref().filter(|s| s.cat == Some(kind)).map(|s| s.text.clone()) {
+                set_search(&mut m, q);
+            }
+        }
+    }
+}
+
+pub(crate) fn preload_world_models(g: &Game) {
+    let (cached_p, cached_b) = crate::props::load_world_caches();
+    apply_world_models(
+        (!cached_p.is_empty()).then_some(cached_p),
+        (!cached_b.is_empty()).then_some(cached_b),
+    );
+    if WORLD_SCANNING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let pos = crate::game::player_ped(g).ok().and_then(crate::game::world_position).unwrap_or([0.0; 3]);
+    *LAST_WORLD_HARVEST.lock().unwrap_or_else(|p| p.into_inner()) = Some((std::time::Instant::now(), pos));
+    let g_copy = *g;
+    std::thread::spawn(move || {
+        crate::guard("world model harvest", || {
+            let (p, b) = crate::props::harvest_world(&g_copy);
+            apply_world_models(p, b);
+        });
+        WORLD_SCANNING.store(false, Ordering::SeqCst);
+    });
+}
+
+/// Lightweight background hook: when the player moves > 120 m (at most once every 20 s),
+/// harvests newly streamed props & buildings on a background thread.
+pub(crate) fn harvest_world_tick(g: &Game) {
+    if WORLD_SCANNING.load(Ordering::Relaxed) {
+        return;
+    }
+    let now = std::time::Instant::now();
+    let should_check = match *LAST_WORLD_HARVEST.lock().unwrap_or_else(|p| p.into_inner()) {
+        Some((t, _)) if now.duration_since(t) < std::time::Duration::from_secs(20) => false,
+        _ => true,
+    };
+    if !should_check {
+        return;
+    }
+    let Some(pos) = crate::game::player_ped(g).ok().and_then(crate::game::world_position) else {
+        return;
+    };
+    let moved_enough = {
+        let mut last = LAST_WORLD_HARVEST.lock().unwrap_or_else(|p| p.into_inner());
+        match *last {
+            Some((_, prev)) => {
+                let dx = pos[0] - prev[0];
+                let dy = pos[1] - prev[1];
+                if dx * dx + dy * dy < 120.0 * 120.0 {
+                    last.as_mut().unwrap().0 = now;
+                    false
+                } else {
+                    *last = Some((now, pos));
+                    true
+                }
+            }
+            None => {
+                *last = Some((now, pos));
+                true
+            }
+        }
+    };
+    if !moved_enough || WORLD_SCANNING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let g_copy = *g;
+    std::thread::spawn(move || {
+        crate::guard("world model harvest", || {
+            let (p, b) = crate::props::harvest_world(&g_copy);
+            apply_world_models(p, b);
+        });
+        WORLD_SCANNING.store(false, Ordering::SeqCst);
+    });
+}
 
 fn vehicle_entries(found: Vec<crate::vehicles::Discovered>) -> Vec<Entry> {
     found
@@ -974,24 +1213,44 @@ fn vehicle_catalog(kept: Option<Vec<Entry>>) -> (Vec<Entry>, bool) {
     crate::vehicles::load_cache().map(|c| (vehicle_entries(c), true)).unwrap_or((Vec::new(), false))
 }
 
-fn load_catalogs() -> [Vec<Entry>; 5] {
+fn load_catalogs() -> [Vec<Entry>; 6] {
     let no_parts = |n: &str| !["_lod", "slod", "proxy", "_shad", "decal", "gi_"].iter().any(|k| n.contains(k));
+    let mut props = load("names.txt", Kind::Prop, |n, s| no_parts(n) && s > 0.05);
+    let mut buildings = load("names2.txt", Kind::Building, |n, s| no_parts(n) && s > 0.5);
+    if props.is_empty() || buildings.is_empty() {
+        let (cached_p, cached_b) = crate::props::load_world_caches();
+        if props.is_empty() && !cached_p.is_empty() {
+            props = world_entries(cached_p, false);
+        }
+        if buildings.is_empty() && !cached_b.is_empty() {
+            buildings = world_entries(cached_b, true);
+        }
+    }
     let cats = [
-        load("names.txt", Kind::Prop, |n, s| no_parts(n) && s > 0.05),
-        load("names2.txt", Kind::Building, |n, s| no_parts(n) && s > 0.5),
+        props,
+        buildings,
         Vec::new(),
         people(),
         song_entries(),
+        place_entries(),
     ];
     log!(
-        "menu: {} props, {} buildings, {} vehicles, {} people, {} songs",
+        "menu: {} props, {} buildings, {} vehicles, {} people, {} songs, {} locations",
         cats[0].len(),
         cats[1].len(),
         cats[2].len(),
         cats[3].len(),
-        cats[4].len()
+        cats[4].len(),
+        cats[5].len()
     );
     cats
+}
+
+fn place_entries() -> Vec<Entry> {
+    crate::places::entries()
+        .into_iter()
+        .map(|p| Entry { path: vec![p.region, p.name.clone()], name: p.name, hash: p.index as u64, size: 0.0 })
+        .collect()
 }
 
 /// The Find Song list: local radio_songs.txt plus captured tracks, grouped by station.
@@ -1069,7 +1328,10 @@ fn rebuild(m: &mut Menu) {
                 let h = *HERE.lock().unwrap();
                 SECTIONS[k].2.iter().filter(|&&i| applies(i, &h)).map(|&i| item_row(i)).collect()
             }
-            None => std::iter::once(Row::Search).chain((0..TOP).map(Row::Section)).chain(TRACKED.load(Ordering::Relaxed).then_some(Row::Action(32))).collect(),
+            None => std::iter::once(Row::Search)
+                .chain(TRACKED.load(Ordering::Relaxed).then_some(Row::Action(32)))
+                .chain((0..TOP).map(Row::Section))
+                .collect(),
         };
         return;
     };
@@ -1097,8 +1359,8 @@ fn rebuild(m: &mut Menu) {
             _ => groups.push((e.path[d].clone(), 1, i)),
         }
     }
-    let search_row = (d == 0 && (kind == Kind::Vehicle || kind == Kind::Song)).then_some(Row::Search);
-    let recent_row = (d == 0 && (kind == Kind::Vehicle || kind == Kind::Person) && !m.recent[kind as usize].is_empty()).then(|| Row::RecentGroup(m.recent[kind as usize].len()));
+    let search_row = (d == 0).then_some(Row::Search);
+    let recent_row = (d == 0 && matches!(kind, Kind::Vehicle | Kind::Person | Kind::Place) && !m.recent[kind as usize].is_empty()).then(|| Row::RecentGroup(m.recent[kind as usize].len()));
     m.rows = search_row
         .into_iter()
         .chain(recent_row)
@@ -1153,8 +1415,15 @@ fn row_label(m: &Menu, r: &Row) -> String {
                     format!("{}  \u{25b8}", tr(ROOT[*i]))
                 }
             }
-            0..=1 => format!("{}  \u{25b8}  ({})", tr(ROOT[*i]), m.cats[*i].len()),
+            0..=1 => if !m.cats[*i].is_empty() {
+                format!("{}  \u{25b8}  ({})", tr(ROOT[*i]), m.cats[*i].len())
+            } else if WORLD_SCANNING.load(Ordering::Relaxed) {
+                format!("{}  \u{25b8}  (scanning...)", tr(ROOT[*i]))
+            } else {
+                format!("{}  \u{25b8}", tr(ROOT[*i]))
+            },
             125 => format!("{}  \u{25b8}  ({})", tr(ROOT[125]), m.cats[Kind::Song as usize].len()),
+            212 => format!("{}  \u{25b8}  ({})", tr(ROOT[212]), m.cats[Kind::Place as usize].len()),
             7 | 20 | 21 | 34 | 89 | 127 => format!("{}  \u{25b8}", tr(ROOT[*i])),
             50 => format!("{}: {}  \u{25b8}", tr(ROOT[50]), HERE.lock().unwrap().bond),
             65 | 79 => format!("{}: {}  \u{25b8}", tr(ROOT[*i]), HERE.lock().unwrap().tempers[usize::from(*i == 79)]),
@@ -1175,7 +1444,7 @@ fn row_label(m: &Menu, r: &Row) -> String {
             83 => crate::jiggle::label(0),
             84 => crate::jiggle::label(1),
             94..=96 => crate::body::label(*i - 94),
-            i @ (92 | 93 | 101..=104 | 111..=113 | 153..=160) => {
+            i if key_bind(i).is_some() => {
                 let val = if m.capturing == Some(i) {
                     tr("Press key...").to_string()
                 } else if let Some((key, _)) = key_bind(i) {
@@ -1212,6 +1481,7 @@ fn row_label(m: &Menu, r: &Row) -> String {
             108 => crate::esp::shape_label(),
             109 => crate::esp::labels_label(),
             114 => format!("{}: {}", tr(ROOT[114]), if crate::padmenu::enabled() { tr("on") } else { tr("off") }),
+            211 => if crate::padmenu::driving() { format!("{}: {}", tr(ROOT[211]), tr("on")) } else { tr(ROOT[211]).into() },
             115 => format!("{}: {}", tr(ROOT[115]), if prompts_on() { tr("on") } else { tr("off") }),
             183 => format!("{}: {}", tr(ROOT[183]), if alt_mouse_on() { tr("on") } else { tr("off") }),
             116 => format!("{}: {}", tr(ROOT[116]), if streamer_on() { tr("on") } else { tr("off") }),
@@ -1256,7 +1526,14 @@ fn row_label(m: &Menu, r: &Row) -> String {
             42 => format!("{}: {}", tr(ROOT[42]), tr(CORNERS[CORNER.load(Ordering::Relaxed) % 4])),
             187 => format!("{}: {}", tr(ROOT[187]), tr(theme().name)),
             98 => format!("{}: {}", tr(ROOT[98]), crate::lang::name()),
-            9 if !HERE.lock().unwrap().waypoint => format!("{} {}", tr(ROOT[9]), tr("(none set)")),
+            213 => format!("{}: {}", tr(ROOT[213]), about_version()),
+            214 => format!("{}: mikakod", tr(ROOT[214])),
+            215 => format!("{}: GPL-3.0-or-later", tr(ROOT[215])),
+            216 => format!("{}: {}", tr(ROOT[216]), crate::host::host().display_name()),
+            217 => format!("{}: {}", tr(ROOT[217]), tr(about_build())),
+            218 => format!("{}: WorldSmith, Kerosene, openrage, gtadb.org", tr(ROOT[218])),
+            219 => format!("{}: github.com/mikakod/MKTrainerVI", tr(ROOT[219])),
+            220 => format!("{}: ko-fi.com/mikakod", tr(ROOT[220])),
             32 if TRACKED.load(Ordering::Relaxed) => format!("{}  \u{25cf}  {}", tr(ROOT[32]), tr("advanced tracker in this car")),
             _ => ROOT.get(*i).map_or_else(String::new, |&s| tr(s).to_string()),
         },
@@ -1304,7 +1581,7 @@ pub(crate) fn spawn_entry(g: &Game, kind: Kind, name: &str, hash: u64, size: f32
         Kind::Prop => 1.5 + size / 2.0,
         Kind::Building => 6.0 + size / 2.0,
         Kind::Vehicle | Kind::Person => 2.5 + size / 2.0,
-        Kind::Song => 0.0,
+        Kind::Song | Kind::Place => 0.0,
     };
     let centre = [p[0] + f[0] * ahead, p[1] + f[1] * ahead];
     if kind == Kind::Vehicle {
@@ -1429,6 +1706,13 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
         crate::padmenu::set_enabled(on);
         return format!("{} {}", tr(ROOT[114]), if on { tr("on") } else { tr("off") });
     }
+    if i == 211 {
+        return if crate::padmenu::engage() {
+            "Controller engaged — pad now drives the menu".into()
+        } else {
+            "Controller is already driving the menu".into()
+        };
+    }
     if i == 115 {
         let on = !prompts_on();
         set_prompts(on);
@@ -1548,7 +1832,7 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
         }
         87 => crate::wanted::max_out(g, ped),
         88 => crate::people::copy_nearest(g),
-        92 | 93 | 101..=104 | 111..=113 | 153..=160 => retarget(i, true),
+        i if key_bind(i).is_some() => retarget(i, true),
         99 => crate::people::remove_spawned(g),
         100 => crate::toggles::return_fly_start(g),
         89 => (0..crate::people::SAVED_COUNT).map(crate::people::saved_label).collect::<Vec<_>>().join(" | "),
@@ -1578,6 +1862,10 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
         134 => crate::law::frame_nearest(g),
         135 => crate::law::step_difficulty(true),
         136 => crate::law::toggle_cops(),
+        213..=217 => format!("MKTrainerVI {} ({}) — {}", about_version(), tr(about_build()), crate::host::host().display_name()),
+        218 => "WorldSmith, Kerosene, openrage, gtadb.org (CC BY 4.0)".into(),
+        219 => open_url(GITHUB_URL, "GitHub"),
+        220 => open_url(KOFI_URL, "Ko-fi"),
         137 => crate::law::report(),
         138 => crate::worldtime::step_date(true),
         139 => crate::worldtime::step_flow(true),
@@ -1848,25 +2136,32 @@ fn quick_pick(fwd: bool) -> String {
     crate::people::choose(key, name)
 }
 
+fn is_pick_run(i: usize) -> bool {
+    matches!(i, 47 | 54 | 165 | 167 | 169 | 171 | 175 | 176 | 178 | 181)
+}
+
 fn slider(i: usize) -> Option<(Option<usize>, usize)> {
     use crate::{esp, jiggle, people, toggles};
     let at = |v: usize, n: usize| Some((Some(v % n), n));
     let at1 = |v: usize, n: usize| Some((v.checked_sub(1), n));
     match i {
         43 => at(toggles::FLY_SPEED.load(Ordering::Relaxed) as usize, toggles::FLY.len()),
+        47 => at(people::SQUAD_MIX.load(Ordering::Relaxed), 2),
+        54 => at(people::NEAR_ACT.load(Ordering::Relaxed), people::NEAR_ACTIONS.len()),
         164 => at(crate::runspeed::STEP.load(Ordering::Relaxed) as usize, crate::runspeed::STEPS.len()),
         165 => at(crate::loadouts::PRESET.load(Ordering::Relaxed), 4),
         167 => at(crate::loadouts::SAVED_SEL.load(Ordering::Relaxed), 8),
-        168 => Some((None, 0)),
+        168 => Some(crate::inspector::sel_slider()),
+        169 => at(crate::inspector::ACT.load(Ordering::Relaxed), crate::inspector::ACTIONS.len()),
         170 => at(crate::scenarios::GROUP.load(Ordering::Relaxed), crate::scenarios::GROUPS.len()),
         171 => at(crate::scenarios::anim_index(), crate::scenarios::anim_count().max(1)),
-        174 => Some((None, 0)),
+        174 => Some(crate::places::region_slider()),
         175 => at(crate::places::place_index(), crate::places::place_count().max(1)),
         176 => {
             let (i, n) = crate::clothes::look_slider();
             at(i, n)
         }
-        177 => Some((None, 0)),
+        177 => Some(crate::clothes::cat_slider()),
         178 => at(crate::clothes::item_index(), crate::clothes::item_count().max(1)),
         179 => at(crate::clothes::GENDER.load(Ordering::Relaxed), crate::clothes::GENDERS.len()),
         181 => {
@@ -1925,10 +2220,13 @@ fn slide_back(g: &Game, i: usize) -> String {
     use crate::{esp, jiggle, people, toggles};
     match i {
         43 => toggles::prev_fly(),
+        47 => people::prev_squad(),
+        54 => people::prev_near(),
         164 => crate::runspeed::step(false),
         165 => crate::loadouts::step(false),
         167 => crate::loadouts::step_saved(false),
-        168 => crate::inspector::select_next(g),
+        168 => crate::inspector::select_prev(g),
+        169 => crate::inspector::prev_action(),
         170 => crate::scenarios::step_group(false),
         171 => crate::scenarios::step_anim(false),
         174 => crate::places::step_region(false),
@@ -2084,24 +2382,33 @@ fn sense(g: &Game) -> Here {
     .unwrap_or_default()
 }
 
-fn applies(i: usize, h: &Here) -> bool {
+fn applies(i: usize, _h: &Here) -> bool {
     match i {
-        32 => TRACKED.load(Ordering::Relaxed),
-        30 => h.car && h.damaged,
-        36 => h.car && h.flipped,
-        37 | 38 | 39 | 40 | 12 | 14..=19 | 33 => h.car,
-        67..=70 | 72 => h.inside,
-        23 => h.wanted,
-        29 => h.hurt,
-        9 => true,
-        53 => h.route,
-        74 => h.waypoint,
         78 => crate::swap::is_borrowed(),
         90 => crate::outfit::active(),
-        48 => crate::people::has_guards(),
         99 => crate::people::spawned_count() > 0,
         100 => crate::toggles::has_fly_start(),
         _ => true,
+    }
+}
+
+fn dim_reason(i: usize, h: &Here) -> Option<&'static str> {
+    let has_spawned_veh = crate::spawn::LAST_VEHICLE.load(Ordering::Relaxed) != 0;
+    match i {
+        32 if !TRACKED.load(Ordering::Relaxed) => Some("none"),
+        30 if !h.car => Some("no car"),
+        30 if !h.damaged => Some("fine"),
+        36 if !h.car => Some("no car"),
+        36 if !h.flipped => Some("upright"),
+        37 | 38 | 39 | 40 | 14 | 15 | 19 | 33 if !h.car => Some("no car"),
+        12 | 16 | 17 | 18 if !has_spawned_veh => Some("spawned car"),
+        67..=70 | 72 if !h.inside => Some("in car"),
+        23 if !h.wanted => Some("none"),
+        29 if !h.hurt => Some("full"),
+        9 | 74 if !h.waypoint => Some("no waypoint"),
+        53 if !h.route => Some("no route"),
+        48 if !crate::people::has_guards() => Some("none"),
+        _ => None,
     }
 }
 
@@ -2494,12 +2801,16 @@ pub fn tick(g: &Game) {
                     } else if in_radio_menu(&m) && m.at != Some(Kind::Song) {
                         // Radio section → Find Song search (not the whole-menu index).
                         start_song_search(&mut m);
+                    } else if in_locations_menu(&m) && m.at != Some(Kind::Place) {
+                        // Teleport > Locations → Find Location search.
+                        start_place_search(&mut m);
                     } else {
                         start_search(&mut m);
                     }
                 }
+                let here_now = *HERE.lock().unwrap();
                 let on_slider = match m.rows.get(m.sel[level]) {
-                    Some(&Row::Action(i)) if m.at.is_none() && slider(i).is_some() => Some(i),
+                    Some(&Row::Action(i)) if m.at.is_none() && slider(i).is_some() && dim_reason(i, &here_now).is_none() => Some(i),
                     _ => None,
                 };
                 let on_key = match m.rows.get(m.sel[level]) {
@@ -2637,6 +2948,23 @@ fn in_radio_menu(m: &Menu) -> bool {
     })
 }
 
+fn in_locations_menu(m: &Menu) -> bool {
+    m.section == Some(32)
+}
+
+fn start_place_search(m: &mut Menu) {
+    if m.cats[Kind::Place as usize].is_empty() {
+        m.cats[Kind::Place as usize] = place_entries();
+    }
+    if m.cats[Kind::Place as usize].is_empty() {
+        m.status = tr("no locations loaded").into();
+        return;
+    }
+    let hits = (0..m.cats[Kind::Place as usize].len()).collect();
+    m.search = Some(Search { text: String::new(), hits, sel: 0, cat: Some(Kind::Place), erased_at: None });
+    TYPING.store(true, Ordering::Relaxed);
+}
+
 fn start_song_search(m: &mut Menu) {
     let entries = song_entries();
     if entries.is_empty() {
@@ -2645,7 +2973,7 @@ fn start_song_search(m: &mut Menu) {
     }
     m.cats[Kind::Song as usize] = entries;
     let hits = (0..m.cats[Kind::Song as usize].len()).collect();
-    m.search = Some(Search { text: String::new(), hits, sel: 0, cat: Some(Kind::Song) });
+    m.search = Some(Search { text: String::new(), hits, sel: 0, cat: Some(Kind::Song), erased_at: None });
     TYPING.store(true, Ordering::Relaxed);
 }
 
@@ -2655,7 +2983,7 @@ fn start_search(m: &mut Menu) {
         m.index = build_index(m);
     }
     let hits = cat.map_or_else(Vec::new, |k| (0..m.cats[k as usize].len()).collect());
-    m.search = Some(Search { text: String::new(), hits, sel: 0, cat });
+    m.search = Some(Search { text: String::new(), hits, sel: 0, cat, erased_at: None });
     TYPING.store(true, Ordering::Relaxed);
 }
 
@@ -2696,6 +3024,7 @@ fn rename_key(m: &mut Menu, press: Option<Key>) {
 
 fn set_search(m: &mut Menu, text: String) {
     let cat = m.search.as_ref().and_then(|s| s.cat);
+    let erased_at = m.search.as_ref().and_then(|s| s.erased_at);
     let hits = if let Some(kind) = cat {
         let entries = &m.cats[kind as usize];
         let q = text.to_lowercase();
@@ -2721,7 +3050,17 @@ fn set_search(m: &mut Menu, text: String) {
                     names.push(i);
                 } else if let Some(group) = e.path.first() {
                     let group = group.to_lowercase();
-                    if words.iter().all(|w| name.contains(w) || grp_hit(&group, w)) {
+                    let extra = if kind == Kind::Place {
+                        crate::places::search_meta(e.hash as usize)
+                            .map(|(d, c)| format!("{} {}", d.to_lowercase(), c.to_lowercase()))
+                    } else {
+                        None
+                    };
+                    if words.iter().all(|w| {
+                        name.contains(w)
+                            || grp_hit(&group, w)
+                            || extra.as_deref().is_some_and(|ex| ex.contains(w))
+                    }) {
                         groups.push(i);
                     }
                 }
@@ -2732,7 +3071,7 @@ fn set_search(m: &mut Menu, text: String) {
     } else {
         search_hits(m.index.iter().map(|f| (f.hay.as_str(), f.sec.as_str())), &text)
     };
-    m.search = Some(Search { text, hits, sel: 0, cat });
+    m.search = Some(Search { text, hits, sel: 0, cat, erased_at });
 }
 
 fn go_to(m: &mut Menu, section: Option<usize>, row: Row) {
@@ -2763,13 +3102,24 @@ fn search_key(g: &Game, m: &mut Menu, press: Option<Key>) -> Option<Box<dyn FnOn
         Key::Char(c) if s.text.len() < 40 => {
             let t = format!("{}{c}", s.text);
             set_search(m, t);
+            if let Some(s) = m.search.as_mut() {
+                s.erased_at = None;
+            }
         }
         Key::Esc => end_search(m),
-        Key::Bksp if s.text.is_empty() => end_search(m),
+        Key::Bksp if s.text.is_empty() => {
+            if s.erased_at.is_none_or(|t| t.elapsed() >= BKSP_GUARD) {
+                end_search(m);
+                KEYS.lock().unwrap_or_else(|p| p.into_inner()).retain(|k| !matches!(k, Key::Bksp | Key::Move(6)));
+            }
+        }
         Key::Bksp => {
             let mut t = s.text.clone();
             t.pop();
             set_search(m, t);
+            if let Some(s) = m.search.as_mut() {
+                s.erased_at = Some(std::time::Instant::now());
+            }
         }
         Key::Move(1) => s.sel = (s.sel + n - 1) % n,
         Key::Move(2) => s.sel = (s.sel + 1) % n,
@@ -2791,7 +3141,7 @@ fn search_key(g: &Game, m: &mut Menu, press: Option<Key>) -> Option<Box<dyn FnOn
             }
             let f = m.index.get(*s.hits.get(s.sel)?)?;
             let (section, row) = (f.section, f.row.clone());
-            let opens = matches!(row, Row::Section(_) | Row::Action(0..=2 | 7 | 45 | 125 | 127 | 20 | 21 | 34 | 50 | 65 | 79 | 89));
+            let opens = matches!(row, Row::Section(_) | Row::Action(0..=2 | 7 | 45 | 125 | 127 | 212 | 20 | 21 | 34 | 50 | 65 | 79 | 89));
             if !opens {
                 return activate(g, m, row, k == 4);
             }
@@ -2808,7 +3158,7 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
     let mut job: Option<Box<dyn FnOnce() -> String>> = None;
     match row {
         Row::Search => start_search(m),
-        Row::Action(i) if i < 3 || i == 45 || i == 125 => {
+        Row::Action(i) if i < 3 || i == 45 || i == 125 || i == 212 => {
             let i = if i == 45 { 3 } else { i };
             if i == 125 {
                 let entries = song_entries();
@@ -2817,6 +3167,27 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
                     return None;
                 }
                 m.cats[Kind::Song as usize] = entries;
+            }
+            if i == 212 {
+                if m.cats[Kind::Place as usize].is_empty() {
+                    m.cats[Kind::Place as usize] = place_entries();
+                }
+                if m.cats[Kind::Place as usize].is_empty() {
+                    m.status = tr("no locations loaded").into();
+                    return None;
+                }
+            }
+            if (i == 0 || i == 1) && m.cats[i].is_empty() {
+                let label = if i == 0 { "scanning props..." } else { "scanning buildings..." };
+                if WORLD_SCANNING.load(Ordering::Relaxed) {
+                    m.status = label.into();
+                } else {
+                    let g_copy = *g;
+                    job = Some(Box::new(move || {
+                        preload_world_models(&g_copy);
+                        label.into()
+                    }));
+                }
             }
             if i == 2 && !m.vehicles_scanned {
                 if VEH_SCANNING.load(Ordering::Relaxed) {
@@ -2840,7 +3211,11 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
                     }));
                 }
             }
-            m.at = Some(if i == 125 { Kind::Song } else { [Kind::Prop, Kind::Building, Kind::Vehicle, Kind::Person][i] });
+            m.at = Some(match i {
+                125 => Kind::Song,
+                212 => Kind::Place,
+                _ => [Kind::Prop, Kind::Building, Kind::Vehicle, Kind::Person][i],
+            });
             m.in_recent = false;
             m.path.clear();
             m.sel.push(0);
@@ -2865,7 +3240,7 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
             let kind = m.at.unwrap_or(Kind::Prop);
             let Some(e) = m.cats[kind as usize].get(i) else { return None };
             let (name, hash, size) = (e.name.clone(), e.hash, e.size);
-            if kind == Kind::Vehicle || kind == Kind::Person {
+            if matches!(kind, Kind::Vehicle | Kind::Person | Kind::Place) {
                 push_recent(m, kind, i);
             }
             if kind == Kind::Person {
@@ -2876,6 +3251,10 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
                 // A play can take seconds (tune + pending + drains); it runs
                 // on the radio job thread so the menu never freezes on it.
                 return Some(Box::new(move || crate::radio::play_packed_async(hash, &name)));
+            }
+            if kind == Kind::Place {
+                let g = *g;
+                return Some(Box::new(move || crate::places::go_index(&g, hash as usize)));
             }
             let variants = if kind == Kind::Vehicle { crate::spawn::unique_variants(g, hash) } else { vec![] };
             if variants.is_empty() {
@@ -2906,9 +3285,14 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
             }
         }
         Row::Action(i @ (20 | 21 | 34)) => {
-            m.cars = Some((i, owned_cars(g)));
-            m.sel.push(0);
-            rebuild(m);
+            let cars = owned_cars(g);
+            if cars.is_empty() {
+                m.status = tr("No owned cars in garage").into();
+            } else {
+                m.cars = Some((i, cars));
+                m.sel.push(0);
+                rebuild(m);
+            }
         }
         Row::Action(i @ (50 | 65 | 79)) => {
             m.pick = Some(match i { 50 => 0, 65 => 1, _ => 2 });
@@ -2957,6 +3341,17 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
                 && let Some((root, label)) = l.get(k).cloned()
             {
                 let what = *what;
+                if what == 21 {
+                    static ARMED: Mutex<Option<(u64, std::time::Instant)>> = Mutex::new(None);
+                    let mut armed = ARMED.lock().unwrap_or_else(|e| e.into_inner());
+                    let ok = armed.is_some_and(|(r, t)| r == root && t.elapsed() < std::time::Duration::from_secs(3));
+                    if !ok {
+                        *armed = Some((root, std::time::Instant::now()));
+                        m.status = tr("Press again to delete this owned car for good").into();
+                        return None;
+                    }
+                    *armed = None;
+                }
                 m.cars = None;
                 let g = *g;
                 job = Some(Box::new(move || {
@@ -3088,7 +3483,7 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             9 => "Jump to the waypoint you set on the map (your car comes along)",
             53 => "Jump to the end of the mission's GPS route",
             62 => "Skips the current mission stage, as the game's own skip",
-            54 => "Right: next action; Enter: everyone within 30 m",
+            54 => "Left / Right: next action; Enter: everyone within 30 m",
             55 => "Left / Right: Off, People, Vehicles, People & vehicles, Loot (guns, ammo, cash, drugs), or Everything",
             56 => "How far ESP looks: Left / Right",
             105 => "Left / Right: Corners, Glow corners, Full box, or Minimal",
@@ -3123,14 +3518,15 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             165 => "Left / Right: Assault, Close Quarters, Marksman, Heavy. Enter: clear places then equip (nothing dropped)",
             166 => "Save the weapons you carry now as a named loadout (mods\\mktrainervi\\loadouts.txt)",
             167 => "Left / Right: your saved loadouts. Enter: clear places then equip",
-            168 => "Select the next nearby ped (nearest first). Commands go to the selected ped",
-            169 => "Right: next command; Enter: run it on the selected ped (Play As refuses mission / story cast)",
+            168 => "Left / Right / Enter: cycle nearby peds (nearest first). Commands go to the selected ped",
+            169 => "Left / Right: command; Enter: run it on the selected ped (Play As refuses mission / story cast)",
             170 => "Left / Right: scenario group (Stand, Sit, Dance…)",
             171 => "Left / Right: animation in the group; Enter: play on you or the selected NPC",
             172 => "Toggle whether scenarios run on you or the Selected NPC",
             173 => "Clear the current scenario / ped tasks",
             174 => "Left / Right: map region",
             175 => "Left / Right: place in that region; PgUp / PgDn jumps 10; Enter: teleport (approx. positions from gtadb)",
+            212 => "Search or browse all named locations by name, region, or district; Enter teleports you there (approx. positions from gtadb)",
             176 => "Left / Right: look for the selected NPC or you; PgUp / PgDn jumps; Enter applies that model look",
             177 => "Left / Right: clothing category from the shipped catalog",
             178 => "Left / Right: piece (gender filter applies); PgUp / PgDn jumps 10; Enter: put it on the selected or nearest NPC",
@@ -3146,7 +3542,7 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             45 => "Pick who Spawn Person and Bodyguards make",
             46 => "How many Spawn Person makes: Left / Right",
             66 => "How many bodyguards the Bodyguards row brings: Left / Right",
-            47 => "Right: chosen person / Mandy & Vicki; Enter: spawn armed guards (count set by Guards)",
+            47 => "Left / Right: chosen person / Mandy & Vicki; Enter: spawn armed guards (count set by Guards)",
             57 => "Next outfit: the last spawned person (10 m), else whoever is within 3 m",
             58 => "One piece off: the last spawned (10 m), else whoever is within 3 m",
             59 => "Puts back what came off (same person rule)",
@@ -3193,7 +3589,31 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             158 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 to Give Weapons",
             159 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 to Summon Personal Vehicle",
             160 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 to cycle ESP",
+            188 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 for Boost Forward",
+            189 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 to toggle Free Camera",
+            190 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 to toggle Hide HUD",
+            191 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 to toggle Slow Motion",
+            192 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 for Teleport to Objective",
+            193 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 for Forward 50m",
+            194 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 for Flip Upright",
+            195 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 for Bring Nearest Vehicle",
+            196 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 for Warp Into Last Spawn",
+            197 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 for Next Station",
+            198 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 for Previous Station",
+            199 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 to toggle Radio On / Off",
+            200 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 for Capture Current Track",
+            201 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 to refill Armor",
+            202 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 to toggle Infinite Ammo",
+            203 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 to toggle No Reload",
+            204 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 for Kill Nearby NPCs",
+            205 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 for Clear Area",
+            206 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 for Nuke Waypoint",
+            207 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 to toggle Fly (Jetpack)",
+            208 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 to toggle Ghost Observer",
+            209 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 for Switch Jason / Lucia",
+            210 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 for Skip Checkpoint",
             114 => "On: R1 (RB) + D-pad left opens the menu and the pad drives it. D-pad moves, D-pad right and Cross (A) run, Circle (B) goes back, Triangle (Y) searches, L1 (LB) + D-pad up or down jumps ten rows. R1 (RB) + D-pad down toggles first person. Off leaves the controller to the game (saved)",
+            211 => "Hands the already-open menu over to your controller right away, just like opening it with R1 (RB) + D-pad left, and blocks D-pad / face buttons from the game until you close the menu",
             115 => "On: a prompt pops up for a flipped car, wanted level, locked car, or a tracker. Off: no prompts (saved)",
             183 => "On: hold Alt while the menu is open to move and click with the mouse. Off: the mouse stays with the game (saved)",
             116 => "On: the menu and ESP stay on your screen but are left out of screenshots, recordings, and screen shares. Off: they show in captures too (saved)",
@@ -3235,6 +3655,14 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             147 => "The face's mood, held until you put it back to Game: Left / Right. Cutscenes can still take over",
             148 => "The diving breath never runs out (saved)",
             149 => "Blood and environment dirt off the character you play",
+            213 => "Installed MKTrainerVI version",
+            214 => "Created by mikakod",
+            215 => "Open-source software under the GNU General Public License v3.0 or later",
+            216 => "Detected compatibility layer / launcher hosting the game",
+            217 => "Release builds embed the shipped spawn, location, clothing, and radio catalogs",
+            218 => "Built with WorldSmith, Kerosene, openrage, and gtadb.org (CC BY 4.0)",
+            219 => "Enter: open github.com/mikakod/MKTrainerVI in your default browser",
+            220 => "Enter: open ko-fi.com/mikakod in your default browser to support development",
             _ => "",
         },
         Row::Search => "Enter, or Tab on any page: type to find any row",
@@ -3483,7 +3911,8 @@ fn wrapped_height(text: &str, width: i32, font_px: i32) -> i32 {
         let old = SelectObject(dc, font);
         let t = wide(text);
         let mut r = RECT { left: 0, top: 0, right: width, bottom: 0 };
-        DrawTextW(dc, t.as_ptr(), (t.len() - 1) as i32, &mut r, DT_WORDBREAK | DT_CALCRECT | DT_NOPREFIX | DT_LEFT);
+        let rtl_flag = if crate::lang::rtl() { DT_RTLREADING } else { 0 };
+        DrawTextW(dc, t.as_ptr(), (t.len() - 1) as i32, &mut r, DT_WORDBREAK | DT_CALCRECT | DT_NOPREFIX | DT_LEFT | rtl_flag);
         SelectObject(dc, old);
         DeleteObject(font);
         DeleteDC(dc);
@@ -3496,48 +3925,80 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
     unsafe {
         let (title, lines, sel, total, first, win, status, hint, foot_keys) = {
             let m = MENU.lock().unwrap_or_else(|p| p.into_inner());
+            let here_now = *HERE.lock().unwrap();
             let glow = |r: &Row| matches!(r, Row::Action(32)) && TRACKED.load(Ordering::Relaxed);
             let line = |r: &Row, is_sel: bool| match r {
                 Row::Search => (
                     is_sel,
-                    if m.at == Some(Kind::Vehicle) {
-                        tr("search by class, e.g. plane, boat").to_string()
-                    } else if m.at == Some(Kind::Song) {
-                        tr("type a song name, e.g. night").to_string()
-                    } else {
-                        tr("type to find anything, e.g. wanted").to_string()
-                    },
+                    match m.at {
+                        Some(Kind::Vehicle) => tr("search by class, e.g. plane, boat"),
+                        Some(Kind::Song) => tr("type a song name, e.g. night"),
+                        Some(Kind::Person) => tr("type a name or group, e.g. swat, bear"),
+                        Some(Kind::Prop) => tr("type a prop name, e.g. chair, barrel"),
+                        Some(Kind::Building) => tr("type a building name, e.g. house, dock"),
+                        Some(Kind::Place) => tr("type a location or region, e.g. beach, airfield"),
+                        None => tr("type to find anything, e.g. wanted"),
+                    }
+                    .to_string(),
                     Tail::Field(false),
+                    false,
                     false,
                 ),
                 &Row::Slot(k) if m.renaming.as_ref().is_some_and(|(rk, _)| *rk == k) => {
                     let txt = m.renaming.as_ref().map_or(String::new(), |(_, t)| t.clone());
-                    (is_sel, txt, Tail::Field(true), false)
+                    (is_sel, txt, Tail::Field(true), false, false)
+                }
+                &Row::Action(i) if let Some(why) = dim_reason(i, &here_now) => {
+                    let name = if i == 40 {
+                        if here_now.locked { tr("Unlock Car") } else { tr("Lock Car") }
+                    } else {
+                        ROOT.get(i).map_or("", |&s| tr(s))
+                    };
+                    (is_sel, name.to_string(), Tail::Aside(tr(why).to_string()), false, true)
                 }
                 &Row::Action(i) if let Some((at, n)) = slider(i) => {
                     let l = row_label(&m, r);
                     let (name, value) = l.rsplit_once(": ").map_or((l.clone(), String::new()), |(a, b)| (a.to_string(), b.to_string()));
-                    (is_sel, name, Tail::Slider(value, at, n), false)
+                    (is_sel, name, Tail::Slider(value, at, n), false, false)
                 }
                 &Row::TrackPage => {
                     let pages = crate::radio::SAVED_PAGES.max(1);
                     let at = m.track_page % pages;
-                    (is_sel, tr("Page").to_string(), Tail::Slider(format!("{} / {pages}", at + 1), Some(at), pages), false)
+                    (is_sel, tr("Page").to_string(), Tail::Slider(format!("{} / {pages}", at + 1), Some(at), pages), false, false)
                 }
                 &Row::Action(85) => {
                     let b = crate::wallet::BALANCES.lock().unwrap().clone();
                     let shown = if b.is_empty() { tr("reading...").to_string() } else { b };
-                    (is_sel, tr(ROOT[85]).to_string(), Tail::Aside(shown), false)
+                    (is_sel, tr(ROOT[85]).to_string(), Tail::Aside(shown), false, false)
                 }
+                &Row::Action(117) => (is_sel, tr(ROOT[117]).to_string(), Tail::Aside(crate::radio::station_line()), false, false),
+                &Row::Action(120) => {
+                    let now = crate::radio::now_line();
+                    if now == tr("off") || now == tr("between songs") || now == tr("Intermission") {
+                        (is_sel, tr(ROOT[120]).to_string(), Tail::Aside(now.clone()), false, now == tr("off"))
+                    } else {
+                        (is_sel, format!("{}: {now}", tr(ROOT[120])), Tail::None, false, false)
+                    }
+                }
+                &Row::Action(137) => (is_sel, tr(ROOT[137]).to_string(), Tail::Aside(crate::law::heat_label()), false, false),
+                &Row::Action(151) => (is_sel, tr(ROOT[151]).to_string(), Tail::Aside(crate::radio::duration_line()), false, false),
+                &Row::Action(213) => (is_sel, tr(ROOT[213]).to_string(), Tail::Aside(about_version().to_string()), false, false),
+                &Row::Action(214) => (is_sel, tr(ROOT[214]).to_string(), Tail::Aside("mikakod".to_string()), false, false),
+                &Row::Action(215) => (is_sel, tr(ROOT[215]).to_string(), Tail::Aside("GPL-3.0-or-later".to_string()), false, false),
+                &Row::Action(216) => (is_sel, tr(ROOT[216]).to_string(), Tail::Aside(crate::host::host().display_name().to_string()), false, false),
+                &Row::Action(217) => (is_sel, tr(ROOT[217]).to_string(), Tail::Aside(tr(about_build()).to_string()), false, false),
+                &Row::Action(218) => (is_sel, tr(ROOT[218]).to_string(), Tail::Aside("WorldSmith, Kerosene, openrage, gtadb.org".to_string()), false, false),
+                &Row::Action(219) => (is_sel, tr(ROOT[219]).to_string(), Tail::Aside("github.com/mikakod/MKTrainerVI".to_string()), false, false),
+                &Row::Action(220) => (is_sel, tr(ROOT[220]).to_string(), Tail::Aside("ko-fi.com/mikakod".to_string()), false, false),
                 _ => {
                     let (l, t) = row_view(row_label(&m, r));
-                    (is_sel, l, t, glow(r))
+                    (is_sel, l, t, glow(r), false)
                 }
             };
             if let Some(s) = &m.search {
                 let win = ROWS - 1;
                 let first = s.sel.saturating_sub(win / 2).min(s.hits.len().saturating_sub(win));
-                let mut lines = vec![(false, s.text.clone(), Tail::Field(true), false)];
+                let mut lines = vec![(false, s.text.clone(), Tail::Field(true), false, false)];
                 let (title, empty_msg, default_hint, hint) = if let Some(kind) = s.cat {
                     let entries = &m.cats[kind as usize];
                     lines.extend(s.hits.iter().enumerate().skip(first).take(win).filter_map(|(i, &h)| {
@@ -3548,46 +4009,59 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
                             e.name.clone()
                         };
                         let grp = e.path.first().map(String::as_str).unwrap_or("");
-                        Some((i == s.sel, format!("{name}  \u{00b7} {grp}"), Tail::None, false))
+                        Some((i == s.sel, format!("{name}  \u{00b7} {grp}"), Tail::None, false, false))
                     }));
-                    let (t, em, dh) = if kind == Kind::Vehicle {
-                        (
+                    let (t, em, dh) = match kind {
+                        Kind::Vehicle => (
                             tr("Search Vehicles"),
                             tr("No vehicles match. Try plane, boat, bike"),
                             tr("Type a class (plane, boat, bike); Enter to spawn"),
-                        )
-                    } else if kind == Kind::Song {
-                        (
+                        ),
+                        Kind::Song => (
                             tr("Search Songs"),
                             tr("No songs match"),
                             tr("Type a song or artist name; Enter plays it on the radio"),
-                        )
-                    } else {
-                        (
-                            tr("Search"),
-                            tr("Nothing matches"),
-                            tr("Type to filter; Enter to select"),
-                        )
+                        ),
+                        Kind::Person => (
+                            tr("Search People"),
+                            tr("No people match"),
+                            tr("Type a name or group; Enter selects for spawning"),
+                        ),
+                        Kind::Prop => (
+                            tr("Search Props"),
+                            tr("No props match"),
+                            tr("Type a prop name; Enter to spawn"),
+                        ),
+                        Kind::Building => (
+                            tr("Search Buildings"),
+                            tr("No buildings match"),
+                            tr("Type a building name; Enter to spawn"),
+                        ),
+                        Kind::Place => (
+                            tr("Search Locations"),
+                            tr("No locations match"),
+                            tr("Type a location, region, or district; Enter teleports you there"),
+                        ),
                     };
                     (t.to_string(), em, dh, dh)
                 } else {
                     lines.extend(s.hits.iter().enumerate().skip(first).take(win).filter_map(|(i, &h)| {
                         let f = m.index.get(h)?;
-                        let (sel, l, t, g) = line(&f.row, i == s.sel);
-                        Some((sel, format!("{l}  \u{00b7} {}", section_name(f.section)), t, g))
+                        let (sel, l, t, g, d) = line(&f.row, i == s.sel);
+                        Some((sel, format!("{l}  \u{00b7} {}", section_name(f.section)), t, g, d))
                     }));
                     let h = s.hits.get(s.sel).and_then(|&h| m.index.get(h)).map_or("", |f| help(&m, &f.row));
                     (tr("Search").to_string(), tr("Nothing matches. Try wanted, car, teleport"), tr("Type a few letters: wanted, god, car, teleport, cash"), h)
                 };
                 if s.hits.is_empty() && !s.text.trim().is_empty() {
-                    lines.push((false, empty_msg.into(), Tail::None, false));
+                    lines.push((false, empty_msg.into(), Tail::None, false, false));
                 }
                 let hint = if s.text.is_empty() { default_hint } else { hint };
                 (title, lines, s.sel, s.hits.len(), first, win, m.status.clone(), hint, 0)
             } else {
                 let sel = *m.sel.last().unwrap_or(&0);
                 let first = sel.saturating_sub(ROWS / 2).min(m.rows.len().saturating_sub(ROWS));
-                let lines: Vec<(bool, String, Tail, bool)> = m.rows.iter().enumerate().skip(first).take(ROWS).map(|(i, r)| line(r, i == sel)).collect();
+                let lines: Vec<(bool, String, Tail, bool, bool)> = m.rows.iter().enumerate().skip(first).take(ROWS).map(|(i, r)| line(r, i == sel)).collect();
                 let title = match (m.at, m.section) {
                     _ if m.slots => tr(ROOT[7]).to_string(),
                     _ if m.saved => tr(ROOT[89]).to_string(),
@@ -3596,8 +4070,24 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
                         format!("{}  {} / {pages}", tr(ROOT[127]), m.track_page % pages + 1)
                     }
                     _ if m.pick.is_some() => match m.pick.unwrap_or(0) % 3 { 0 => tr(ROOT[50]).to_string(), w => format!("{}: {}", tr("Criminal status"), ["Jason", "Lucia"][w - 1]) },
+                    _ if m.cars.is_some() => {
+                        let what = m.cars.as_ref().unwrap().0;
+                        format!("{}  /  {}", tr(SECTIONS[14].0), tr(ROOT[what]))
+                    }
+                    _ if m.var.is_some() => {
+                        let (i, _) = m.var.as_ref().unwrap();
+                        let name = m.cats[Kind::Vehicle as usize].get(*i).map_or("", |e| e.name.as_str());
+                        match m.var_group {
+                            Some(g) => format!("{name}  /  {}", tr(g)),
+                            None => format!("{}  /  {name}", tr(ROOT[2])),
+                        }
+                    }
+                    (Some(k), _) if m.in_recent => {
+                        let root_idx = match k { Kind::Prop => 0, Kind::Building => 1, Kind::Vehicle => 2, Kind::Person => 45, Kind::Song => 125, Kind::Place => 212 };
+                        format!("{}  /  {}", tr(ROOT[root_idx]), tr("Recent"))
+                    }
                     (Some(k), _) => {
-                        let root_idx = match k { Kind::Prop => 0, Kind::Building => 1, Kind::Vehicle => 2, Kind::Person => 45, Kind::Song => 125 };
+                        let root_idx = match k { Kind::Prop => 0, Kind::Building => 1, Kind::Vehicle => 2, Kind::Person => 45, Kind::Song => 125, Kind::Place => 212 };
                         std::iter::once(tr(ROOT[root_idx]).to_string()).chain(m.path.iter().cloned()).collect::<Vec<_>>().join("  /  ")
                     }
                     (None, Some(k)) => chain(k).iter().map(|&j| tr(SECTIONS[j].0)).collect::<Vec<_>>().join("  /  "),
@@ -3606,8 +4096,10 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
                 let hint = m.rows.get(sel).map_or("", |r| help(&m, r));
                 let keys = if m.capturing.is_some() {
                     3
+                } else if matches!(m.rows.get(sel), Some(&Row::Action(i)) if m.at.is_none() && is_pick_run(i) && dim_reason(i, &here_now).is_none()) {
+                    4
                 } else if matches!(m.rows.get(sel), Some(Row::TrackPage))
-                    || matches!(m.rows.get(sel), Some(&Row::Action(i)) if m.at.is_none() && (slider(i).is_some() || key_bind(i).is_some()))
+                    || matches!(m.rows.get(sel), Some(&Row::Action(i)) if m.at.is_none() && ((slider(i).is_some() && dim_reason(i, &here_now).is_none()) || key_bind(i).is_some()))
                 {
                     2
                 } else {
@@ -3684,7 +4176,7 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
         paint_card(px, &mut a_map, w, hh, r_card, s(14) as f32, pal.card_bg, 0.90, pal.border, 0.80, sh as f32 * 0.9);
 
         let mut spots = Vec::new();
-        for (i, (is_sel, _, tail, glow)) in lines.iter().enumerate() {
+        for (i, (is_sel, _, tail, glow, _)) in lines.iter().enumerate() {
             let y = card_y + pad_y + rh * i as i32;
             let at = if foot_keys == 0 { if i == 0 { usize::MAX } else { first + i - 1 } } else { first + i };
             if foot_keys != 0 || i == 0 || at < total {
@@ -3784,26 +4276,42 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
         let f_arrow = font(26, 600, false, "Segoe UI");
         SetBkMode(dc, TRANSPARENT as i32);
         let old_font = SelectObject(dc, f_brand);
-        let paint_text = |s_: &str, mut r: RECT, col: u32, f: HFONT, fmt: u32| {
+        let rtl = crate::lang::rtl();
+        let rtl_flag = if rtl { DT_RTLREADING } else { 0 };
+        let paint_text_raw = |s_: &str, mut r: RECT, col: u32, f: HFONT, fmt: u32| {
             let t = wide(s_);
             SelectObject(dc, f);
             SetTextColor(dc, bgr(col));
             DrawTextW(dc, t.as_ptr(), (t.len() - 1) as i32, &mut r, fmt);
         };
+        let paint_text = |s_: &str, r: RECT, col: u32, f: HFONT, fmt: u32| {
+            paint_text_raw(s_, r, col, f, fmt | rtl_flag);
+        };
         let text = |s_: &str, r: RECT, col: u32, f: HFONT, fmt: u32| {
             paint_text(s_, r, col, f, fmt | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+        };
+        let text_ltr = |s_: &str, r: RECT, col: u32, f: HFONT, fmt: u32| {
+            paint_text_raw(s_, r, col, f, fmt | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
         };
         let pad = s(22);
         let title_x = if has_logo { sh + logo_w + s(14) } else { sh + s(84) };
         if !has_logo {
-            text("MKVI", rect(sh + s(27), sh, sh + s(70), sh + head), pal.accent, f_brand, DT_LEFT);
+            text_ltr("MKVI", rect(sh + s(27), sh, sh + s(70), sh + head), pal.accent, f_brand, DT_LEFT);
         }
         text(&title, rect(title_x, sh, sh + cw - s(66), sh + head), pal.text_hi, f_bar, DT_LEFT);
-        text(&format!("{} / {}", (sel + 1).min(total), total), rect(title_x, sh, sh + cw - s(18), sh + head), pal.text_mid, f_small, DT_RIGHT);
+        text_ltr(&format!("{} / {}", (sel + 1).min(total), total), rect(title_x, sh, sh + cw - s(18), sh + head), pal.text_mid, f_small, DT_RIGHT);
 
-        for (i, (is_sel, l, tail, glow)) in lines.iter().enumerate() {
+        for (i, (is_sel, l, tail, glow, dimmed)) in lines.iter().enumerate() {
             let y = card_y + pad_y + rh * i as i32;
-            let (fg, dim) = if *is_sel { (pal.text_hi, pal.text_hi) } else if *glow { (pal.warn, pal.warn) } else { (pal.text_row, pal.text_mid) };
+            let (fg, dim) = if *dimmed {
+                if *is_sel { (pal.text_mid, pal.text_mid) } else { (pal.text_dim, pal.text_dim) }
+            } else if *is_sel {
+                (pal.text_hi, pal.text_hi)
+            } else if *glow {
+                (pal.warn, pal.warn)
+            } else {
+                (pal.text_row, pal.text_mid)
+            };
             let mut label_end = right;
             match tail {
                 Tail::Toggle(_) => {
@@ -3853,8 +4361,16 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
                     SelectObject(dc, f_small);
                     GetTextExtentPoint32W(dc, wt.as_ptr(), (wt.len() - 1) as i32, &mut sz);
                     let room = (right - (sh + pad)).max(1);
-                    let vw = (sz.cx + s(4)).min(room);
-                    paint_text(v, rect(right - vw, y, right, y + rh), if *is_sel { pal.text_hi } else { pal.accent }, f_small, DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+                    let max_vw = (room * 68 / 100).max(s(90)).min(room);
+                    let vw = (sz.cx + s(4)).min(max_vw);
+                    let col = if *dimmed {
+                        if *is_sel { pal.text_mid } else { pal.text_dim }
+                    } else if *is_sel {
+                        pal.text_hi
+                    } else {
+                        pal.accent
+                    };
+                    paint_text(v, rect(right - vw, y, right, y + rh), col, f_small, DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
                     label_end = right - vw - s(12);
                 }
                 Tail::None => {}
@@ -3914,14 +4430,16 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
             }
         }
         if hint_h > 0 {
-            paint_text(hint, rect(sh + pad, div_y + s(4), sh + cw - pad, div_y + hint_h - s(4)), pal.text_mid, f_foot, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS);
+            let hint_align = if rtl { DT_RIGHT } else { DT_LEFT };
+            paint_text(hint, rect(sh + pad, div_y + s(4), sh + cw - pad, div_y + hint_h - s(4)), pal.text_mid, f_foot, hint_align | DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS);
         }
         let close = key_name(KEY_OPEN.load(Ordering::Relaxed));
         let keys = match foot_keys {
-            3 => format!("{}   Esc {}   Bksp {}", tr("Press any key"), tr("Cancel"), tr("Clear")),
-            2 => format!("\u{2191}\u{2193} {}   \u{2190}\u{2192} {}   Bksp {}   Tab {}   {close} {}", tr("Move"), tr("Change"), tr("Back"), tr("Search"), tr("Close")),
-            1 => format!("\u{2191}\u{2193} {}   \u{2192} {}   \u{2190} {}   Tab {}   {close} {}", tr("Move"), tr("Select"), tr("Back"), tr("Search"), tr("Close")),
-            _ => format!("{}   \u{2191}\u{2193} {}   Enter {}   Esc {}", tr("Type to search"), tr("Move"), tr("Run"), tr("Cancel")),
+            3 => format!("{}  Esc {}  Bksp {}", tr("Press any key"), tr("Cancel"), tr("Clear")),
+            4 => format!("\u{2191}\u{2193} {}  \u{2190}\u{2192} {}  Enter {}  Bksp {}  {close} {}", tr("Move"), tr("Pick"), tr("Run"), tr("Back"), tr("Close")),
+            2 => format!("\u{2191}\u{2193} {}   \u{2190}\u{2192} {}   Bksp {}   {close} {}", tr("Move"), tr("Change"), tr("Back"), tr("Close")),
+            1 => format!("\u{2191}\u{2193} {}  \u{2192} {}  \u{2190} {}  Tab {}  {close} {}", tr("Move"), tr("Select"), tr("Back"), tr("Search"), tr("Close")),
+            _ => format!("{}  \u{2191}\u{2193} {}  Enter {}  Esc {}", tr("Type to search"), tr("Move"), tr("Run"), tr("Cancel")),
         };
         let back_r = rect(sh + s(10), div_y + hint_h + s(4), sh + s(62), card_y + card_h - s(4));
         paint_rrect(px, &mut a_map, w, hh, back_r, s(6) as f32, pal.surface, 0.98);
@@ -3940,10 +4458,10 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
             sz.cx + s(14)
         };
         text(&keys, rect(back_r.right + s(4), div_y + hint_h, sh + cw - ver_w, card_y + card_h - s(2)), pal.text_dim, f_foot, DT_CENTER);
-        text(ver, rect(sh + cw - ver_w, card_y + card_h - s(16), sh + cw - s(8), card_y + card_h - s(1)), pal.text_dim, f_ver, DT_RIGHT);
+        text_ltr(ver, rect(sh + cw - ver_w, card_y + card_h - s(16), sh + cw - s(8), card_y + card_h - s(1)), pal.text_dim, f_ver, DT_RIGHT);
         if let Some(t) = &toast {
             let ty = panel_h + gap;
-            text(t, rect(sh + s(22), ty, sh + cw - s(14), ty + toast_h), pal.text_hi, f_row, DT_LEFT);
+            text(t, rect(sh + s(22), ty, sh + cw - s(14), ty + toast_h), pal.text_hi, f_row, if rtl { DT_RIGHT } else { DT_LEFT });
         }
         GdiFlush();
         SelectObject(dc, old_font);
@@ -4016,6 +4534,8 @@ fn render_prompt(client_h: i32, text: &str, keys: bool) -> Option<(i32, i32, Vec
         let font = |size: i32, weight: i32| CreateFontW(-s(size), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET as u32, 0, 0, CLEARTYPE_QUALITY as u32, 0, wide(crate::lang::font("Segoe UI")).as_ptr());
         let (fk, ft, fs) = (font(14, 800), font(17, 600), font(13, 600));
         let old_font = SelectObject(dc, fk);
+        let rtl = crate::lang::rtl();
+        let rtl_flag = if rtl { DT_RTLREADING } else { 0 };
         let draw_text = |t: &str, mut r: RECT, col: u32, f: HFONT, fmt: u32| {
             let t = wide(t);
             SelectObject(dc, f);
@@ -4025,10 +4545,10 @@ fn render_prompt(client_h: i32, text: &str, keys: bool) -> Option<(i32, i32, Vec
         if keys {
             for (b, key, what) in &badges {
                 draw_text(key, *b, pal.accent, fk, DT_CENTER);
-                draw_text(what, RECT { left: b.right + s(6), top: sh, right: b.right + s(64), bottom: sh + ch }, pal.text_mid, fs, DT_LEFT);
+                draw_text(what, RECT { left: b.right + s(6), top: sh, right: b.right + s(64), bottom: sh + ch }, pal.text_mid, fs, DT_LEFT | rtl_flag);
             }
         }
-        draw_text(text, RECT { left: sh + s(22), top: sh, right: sh + if keys { cw - s(214) } else { cw - s(14) }, bottom: sh + ch }, pal.text_hi, ft, DT_LEFT);
+        draw_text(text, RECT { left: sh + s(22), top: sh, right: sh + if keys { cw - s(214) } else { cw - s(14) }, bottom: sh + ch }, pal.text_hi, ft, (if rtl { DT_RIGHT } else { DT_LEFT }) | rtl_flag);
         GdiFlush();
         SelectObject(dc, old_font);
         DeleteObject(fk);
@@ -4246,6 +4766,8 @@ fn render_welcome(client_w: i32, client_h: i32) -> Option<(i32, i32, Vec<u32>)> 
         };
         let (f_title, f_key, f_body, f_foot) = (font(22, 700), font(16, 700), font(16, 550), font(15, 600));
         let old_font = SelectObject(dc, f_title);
+        let rtl = crate::lang::rtl();
+        let rtl_flag = if rtl { DT_RTLREADING } else { 0 };
         let draw_text = |t: &str, mut r: RECT, col: u32, f: HFONT, fmt: u32| {
             let t = wide(t);
             SelectObject(dc, f);
@@ -4255,17 +4777,17 @@ fn render_welcome(client_w: i32, client_h: i32) -> Option<(i32, i32, Vec<u32>)> 
         let left = sh + pad;
         let right = sh + cw - pad;
         let mut y = sh + pad;
-        draw_text(tr("First-Time Help"), RECT { left: left + s(14), top: y, right, bottom: y + title_h }, pal.text_hi, f_title, DT_LEFT);
+        draw_text(tr("First-Time Help"), RECT { left: left + s(14), top: y, right, bottom: y + title_h }, pal.text_hi, f_title, (if rtl { DT_RIGHT } else { DT_LEFT }) | rtl_flag);
         y += title_h + gap;
         let key_w = s(150);
         for (key, tip) in &lines {
             let key_label = if key.is_empty() || key == "Off" { "—" } else { key.as_str() };
             draw_text(key_label, RECT { left, top: y, right: left + key_w, bottom: y + row_h }, pal.accent, f_key, DT_LEFT);
-            draw_text(tip, RECT { left: left + key_w + s(12), top: y, right, bottom: y + row_h }, pal.text_hi, f_body, DT_LEFT);
+            draw_text(tip, RECT { left: left + key_w + s(12), top: y, right, bottom: y + row_h }, pal.text_hi, f_body, (if rtl { DT_RIGHT } else { DT_LEFT }) | rtl_flag);
             y += row_h;
         }
         y += gap;
-        draw_text(tr("Press Enter to close"), RECT { left, top: y, right, bottom: y + foot_h }, pal.text_mid, f_foot, DT_CENTER);
+        draw_text(tr("Press Enter to close"), RECT { left, top: y, right, bottom: y + foot_h }, pal.text_mid, f_foot, DT_CENTER | rtl_flag);
         GdiFlush();
         SelectObject(dc, old_font);
         DeleteObject(f_title);
@@ -4457,7 +4979,7 @@ pub fn pad_back() {
         remote("esc");
         return;
     }
-    let root = m.sel.len() <= 1 && m.at.is_none() && m.var.is_none() && m.var_group.is_none() && m.cars.is_none() && !m.slots && !m.saved && m.pick.is_none() && !m.in_recent;
+    let root = m.sel.len() <= 1 && m.section.is_none() && m.at.is_none() && m.var.is_none() && m.var_group.is_none() && m.cars.is_none() && !m.slots && !m.saved && !m.tracks && m.pick.is_none() && !m.in_recent;
     if root {
         m.open = false;
         OPEN.store(false, Ordering::Relaxed);
@@ -4764,53 +5286,195 @@ mod tests {
     use super::*;
 
     /// Render menu pages offscreen to PNGs (no game needed):
-    /// `MK_SHOT_DIR=docs/screenshots cargo test --release menu_pngs -- --ignored`
+    /// `MK_SHOT_DIR=docs/screenshots cargo test --release --features shipped menu_pngs -- --ignored`
     #[test]
     #[ignore]
     fn menu_pngs() {
         let dir = std::path::PathBuf::from(std::env::var("MK_SHOT_DIR").unwrap_or(".".into()));
+        let themes_dir = dir.join("themes");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&themes_dir).unwrap();
         crate::lang::set_code(&std::env::var("MK_SHOT_LANG").unwrap_or_default());
-        let pages: &[(&str, Option<usize>, Row)] = &[
-            ("menu-root", None, Row::Section(0)),
-            ("menu-player", Some(0), Row::Action(26)),
-            ("menu-vehicles", Some(1), Row::Section(15)),
-            ("menu-police", Some(2), Row::Action(23)),
-            ("menu-teleport", Some(3), Row::Action(9)),
-            ("menu-weapons", Some(4), Row::Section(31)),
-            ("menu-money", Some(5), Row::Action(13)),
-            ("menu-world", Some(6), Row::Section(25)),
-            ("menu-people", Some(7), Row::Action(64)),
-            ("menu-character", Some(8), Row::Action(76)),
-            ("menu-settings", Some(9), Row::Section(26)),
-            ("menu-radio", Some(10), Row::Action(117)),
-            ("menu-protections", Some(11), Row::Action(TOGGLE + 19)),
-            ("menu-movement", Some(12), Row::Action(43)),
-            ("menu-garage", Some(15), Row::Action(71)),
-            ("menu-esp", Some(25), Row::Action(55)),
-            ("menu-hotkeys", Some(26), Row::Action(92)),
-            ("menu-atmosphere", Some(28), Row::Action(141)),
-            ("menu-library", Some(30), Row::Action(127)),
-        ];
-        let shot = |name: &str| {
+
+        // Load shipped catalogs so counts (Vehicles, Props, Buildings, People, Songs) and search results are real.
+        if let Some(cached_peds) = crate::people::load_cache() {
+            crate::people::remember(cached_peds);
+        }
+        let mut cats = load_catalogs();
+        let (vehicles, scanned) = vehicle_catalog(None);
+        cats[Kind::Vehicle as usize] = vehicles;
+        {
+            let mut m = MENU.lock().unwrap();
+            m.cats = cats;
+            m.vehicles_scanned = scanned;
+            m.people_scanned = !m.cats[Kind::Person as usize].is_empty();
+            m.loaded = true;
+        }
+
+        // Seed realistic in-game preview state so toggles, sliders, readouts, and dimmed hints all make sense.
+        let prev_theme = THEME.load(Ordering::Relaxed);
+        *HERE.lock().unwrap() = Here {
+            car: true,
+            damaged: true,
+            flipped: false,
+            wanted: true,
+            hurt: false,
+            locked: false,
+            inside: true,
+            bond: "Partners in Crime",
+            partners: true,
+            tempers: ["Balanced", "Cautious"],
+            crime: 2,
+            waypoint: true,
+            route: false,
+        };
+        crate::player::GOD.store(true, Ordering::Relaxed);
+        crate::player::STAMINA.store(true, Ordering::Relaxed);
+        crate::player::AMMO.store(true, Ordering::Relaxed);
+        crate::runspeed::STEP.store(2, Ordering::Relaxed); // 2.0x
+        crate::toggles::WEATHER.store(2, Ordering::Relaxed); // Clear
+        TIME.store(3, Ordering::Relaxed); // evening
+        crate::worldtime::set_preview_date(14, 7, 2026);
+        crate::worldtime::SEASON.store(2, Ordering::Relaxed); // Summer
+        crate::worldtime::WIND.store(2, Ordering::Relaxed);
+        crate::worldtime::SEA.store(2, Ordering::Relaxed);
+        crate::esp::MODE.store(3, Ordering::Relaxed); // People & vehicles
+        crate::esp::RANGE.store(2, Ordering::Relaxed); // 200 m
+        crate::esp::BOX_STYLE.store(1, Ordering::Relaxed); // Glow corners
+        *crate::wallet::BALANCES.lock().unwrap() = "$20,000 | $400,000".into();
+        crate::law::set_preview_heat(420, 3, true);
+        crate::law::DIFFICULTY.store(2, Ordering::Relaxed);
+        // Set realistic optional hotkeys for the Hotkeys showcase
+        crate::hotkey::KEY_GOD.store(0x76, Ordering::Relaxed); // F7
+        crate::hotkey::KEY_NOCLIP.store(0x77, Ordering::Relaxed); // F8
+        crate::hotkey::KEY_WAYPOINT.store(0x78, Ordering::Relaxed); // F9
+        crate::hotkey::KEY_WANTED.store(0x79, Ordering::Relaxed); // F10
+        // Pick a real song from the shipped catalog so Station, Now Playing, and Duration render authentically.
+        {
+            let songs = crate::radio::songs();
+            if let Some(&(packed, ref _title, ref station)) = songs.iter().find(|(_, t, s)| !s.is_empty() && t.contains(" - ") && t.len() <= 34) {
+                let st_hash = (packed >> 32) as u32;
+                let tr_hash = (packed & 0xffff_ffff) as u32;
+                let st_label = if station.len() == 8 && station.chars().all(|c| c.is_ascii_hexdigit()) {
+                    "Vice FM"
+                } else {
+                    station.as_str()
+                };
+                crate::radio::set_preview_now(Some((st_label, st_hash)), Some((tr_hash, 102.0, 238.0)));
+            } else {
+                crate::radio::set_preview_now(Some(("Vice FM", 1)), None);
+            }
+        }
+        // Enable a few clean showcase toggles (No Reload, Speedometer, Invincible Vehicle, Auto-Clean, Explosive Ammo)
+        for &bit in &[0usize, 31, 11, 13, 10] {
+            if !crate::toggles::is_on(bit) {
+                crate::toggles::toggle(bit);
+            }
+        }
+
+        let shot_to = |out_dir: &std::path::Path, name: &str| {
             let (w, h, px) = render(1080).unwrap();
             let rgb: Vec<u8> = px.iter().flat_map(|p| {
                 let a = p >> 24;
-                let c = |sh: u32| (((p >> sh) & 0xff) + 0x50 * (255 - a) / 255) as u8;
+                let c = |sh: u32| (((p >> sh) & 0xff) + 0x48 * (255 - a) / 255) as u8;
                 [c(16), c(8), c(0)]
             }).collect();
-            assert!(crate::shot::save(&dir.join(format!("{name}.png")), w as usize, h as usize, &rgb));
+            assert!(crate::shot::save(&out_dir.join(format!("{name}.png")), w as usize, h as usize, &rgb));
         };
+
+        // 1) Core menu & submenu gallery in signature Obsidian & Mint
+        THEME.store(0, Ordering::Relaxed);
+        let pages: &[(&str, Option<usize>, Row)] = &[
+            ("menu-root", None, Row::Section(0)),
+            ("menu-player", Some(0), Row::Action(26)),
+            ("menu-vehicles", Some(1), Row::Section(14)),
+            ("menu-controls", Some(17), Row::Action(72)),
+            ("menu-garage", Some(14), Row::Action(71)),
+            ("menu-police", Some(2), Row::Action(23)),
+            ("menu-teleport", Some(3), Row::Action(9)),
+            ("menu-locations", Some(32), Row::Action(175)),
+            ("menu-weapons", Some(4), Row::Section(29)),
+            ("menu-loadouts", Some(29), Row::Action(165)),
+            ("menu-money", Some(5), Row::Action(13)),
+            ("menu-world", Some(6), Row::Section(23)),
+            ("menu-atmosphere", Some(26), Row::Action(41)),
+            ("menu-esp", Some(23), Row::Action(55)),
+            ("menu-people", Some(7), Row::Section(35)),
+            ("menu-bodyguards", Some(35), Row::Action(47)),
+            ("menu-npc-inspector", Some(30), Row::Action(169)),
+            ("menu-character", Some(8), Row::Action(76)),
+            ("menu-clothes", Some(19), Row::Action(176)),
+            ("menu-radio", Some(9), Row::Action(125)),
+            ("menu-settings", Some(10), Row::Action(187)),
+            ("menu-hotkeys", Some(24), Row::Action(92)),
+            ("menu-hotkeys-player", Some(36), Row::Action(155)),
+            ("menu-protections", Some(11), Row::Action(TOGGLE + 19)),
+            ("menu-movement", Some(12), Row::Action(43)),
+            ("menu-library", Some(28), Row::Action(127)),
+        ];
         for &(name, section, ref row) in pages {
             go_to(&mut MENU.lock().unwrap(), section, row.clone());
-            shot(name);
+            shot_to(&dir, name);
         }
+
+        // Global search preview
         {
             let mut m = MENU.lock().unwrap();
             go_to(&mut m, Some(0), Row::Action(26));
             start_search(&mut m);
             set_search(&mut m, "heal".into());
         }
-        shot("menu-search");
+        shot_to(&dir, "menu-search");
+        end_search(&mut MENU.lock().unwrap());
+
+        // Catalog search preview (Spawn Vehicle with real shipped models)
+        {
+            let mut m = MENU.lock().unwrap();
+            go_to(&mut m, Some(1), Row::Action(2));
+            m.at = Some(Kind::Vehicle);
+            m.path.clear();
+            m.in_recent = false;
+            m.sel.push(0);
+            rebuild(&mut m);
+        }
+        shot_to(&dir, "menu-vehicles-catalog");
+
+        // People catalog preview (with inline Search bar + real shipped ped groups)
+        {
+            let mut m = MENU.lock().unwrap();
+            go_to(&mut m, Some(7), Row::Action(45));
+            m.at = Some(Kind::Person);
+            m.path.clear();
+            m.in_recent = false;
+            m.sel.push(0);
+            rebuild(&mut m);
+        }
+        shot_to(&dir, "menu-people-catalog");
+
+        // 2) Theme showcase: all 7 palettes on Settings > Theme + 7 thematic submenu pairings
+        for (idx, pal) in THEMES.iter().enumerate() {
+            THEME.store(idx, Ordering::Relaxed);
+            go_to(&mut MENU.lock().unwrap(), Some(10), Row::Action(187));
+            let slug = pal.name.to_lowercase().replace(|c: char| !c.is_ascii_alphanumeric(), "-").replace("--", "-");
+            shot_to(&themes_dir, &format!("theme-{idx}-{slug}"));
+        }
+
+        let themed_submenus: &[(usize, &str, Option<usize>, Row)] = &[
+            (0, "showcase-obsidian-mint-root", None, Row::Section(0)),
+            (1, "showcase-abyssal-teal-atmosphere", Some(26), Row::Action(41)),
+            (2, "showcase-emerald-carbon-esp", Some(23), Row::Action(55)),
+            (3, "showcase-arctic-slate-controls", Some(17), Row::Action(72)),
+            (4, "showcase-vice-neon-radio", Some(9), Row::Action(125)),
+            (5, "showcase-gilded-noir-money", Some(5), Row::Action(13)),
+            (6, "showcase-crimson-steel-police", Some(2), Row::Action(23)),
+        ];
+        for &(theme_idx, name, section, ref row) in themed_submenus {
+            THEME.store(theme_idx, Ordering::Relaxed);
+            go_to(&mut MENU.lock().unwrap(), section, row.clone());
+            shot_to(&themes_dir, name);
+        }
+
+        THEME.store(prev_theme, Ordering::Relaxed);
     }
 
     fn veh(name: &str, hash: u64) -> Entry {
@@ -4829,6 +5493,56 @@ mod tests {
         m.at = None;
         m.open = false;
         assert!(remote_results(&mut m, "No Rain").contains("Rain"));
+        assert!(m.search.is_none());
+    }
+
+    #[test]
+    fn place_search_matches_name_and_region() {
+        let mut m = Menu { open: true, at: Some(Kind::Place), ..Menu::default() };
+        m.cats[Kind::Place as usize] = vec![
+            Entry { name: "Airfield".into(), hash: 0, size: 0.0, path: vec!["Counties & Wilderness".into(), "Airfield".into()] },
+            Entry { name: "Vice Beach Pier".into(), hash: 1, size: 0.0, path: vec!["Vice City".into(), "Vice Beach Pier".into()] },
+            Entry { name: "Beach Club".into(), hash: 2, size: 0.0, path: vec!["Vice Beach".into(), "Beach Club".into()] },
+        ];
+        assert_eq!(remote_results(&mut m, "airfield"), "> Airfield");
+        assert_eq!(remote_results(&mut m, "wilderness"), "> Airfield");
+        assert_eq!(remote_results(&mut m, "vice"), "> Vice Beach Pier | Beach Club");
+        end_search(&mut m);
+    }
+
+    #[test]
+    fn search_backspace_guard_prevents_immediate_exit_after_erasing() {
+        let g = Game { base: 0, build: &crate::build::BUILDS[0] };
+        let mut m = Menu { open: true, ..Menu::default() };
+
+        // 1) Empty search with no prior erase exits immediately on Backspace.
+        start_search(&mut m);
+        assert!(m.search.is_some());
+        search_key(&g, &mut m, Some(Key::Bksp));
+        assert!(m.search.is_none());
+
+        // 2) Typing then erasing to empty activates the 2s guard so held Backspace stays in search.
+        start_search(&mut m);
+        search_key(&g, &mut m, Some(Key::Char('a')));
+        assert_eq!(m.search.as_ref().unwrap().text, "a");
+        search_key(&g, &mut m, Some(Key::Bksp));
+        assert!(m.search.is_some());
+        assert_eq!(m.search.as_ref().unwrap().text, "");
+        assert!(m.search.as_ref().unwrap().erased_at.is_some());
+        // Additional Backspace within 2s is ignored.
+        search_key(&g, &mut m, Some(Key::Bksp));
+        assert!(m.search.is_some());
+
+        // 3) Esc still exits immediately during the guard.
+        search_key(&g, &mut m, Some(Key::Esc));
+        assert!(m.search.is_none());
+
+        // 4) Once the 2s guard expires, Backspace on empty search exits cleanly.
+        start_search(&mut m);
+        search_key(&g, &mut m, Some(Key::Char('x')));
+        search_key(&g, &mut m, Some(Key::Bksp));
+        m.search.as_mut().unwrap().erased_at = Some(std::time::Instant::now() - BKSP_GUARD - std::time::Duration::from_millis(50));
+        search_key(&g, &mut m, Some(Key::Bksp));
         assert!(m.search.is_none());
     }
 
@@ -4862,15 +5576,16 @@ mod tests {
         assert_eq!(all.iter().filter(|&&i| i == 141).count(), 1);
         assert!((0..TOP).all(|k| parent(k).is_none()));
         assert!((TOP..SECTIONS.len()).all(|k| all.iter().filter(|&&i| i == SUB + k).count() == 1 && chain(k)[0] < TOP));
-        assert_eq!(chain(16), [1, 16]);
-        assert_eq!(SECTIONS[16].0, "Tuning & Repair");
-        assert_eq!((SECTIONS[MONEY].0, SECTIONS[26].0, parent(26)), ("Money", "Hotkeys", Some(9)));
+        assert_eq!(chain(15), [1, 15]);
+        assert_eq!(SECTIONS[15].0, "Tuning & Repair");
+        assert_eq!((SECTIONS[MONEY].0, SECTIONS[24].0, parent(24)), ("Money", "Hotkeys", Some(10)));
         assert_eq!((SECTIONS[1].0, SECTIONS[2].0), ("Vehicles", "Police"));
-        assert_eq!((SECTIONS[9].0, SECTIONS[10].0, parent(10)), ("Settings", "Radio", None));
-        assert_eq!((SECTIONS[28].0, chain(28)), ("Atmosphere", vec![6, 28]));
-        assert_eq!((SECTIONS[29].0, chain(29)), ("Playback", vec![10, 29]));
-        assert_eq!((SECTIONS[30].0, chain(30)), ("Library", vec![10, 30]));
-        assert_eq!((SECTIONS[36].0, chain(36)), ("Stations", vec![10, 36]));
+        assert_eq!((SECTIONS[9].0, SECTIONS[10].0, parent(10)), ("Radio", "Settings", None));
+        assert_eq!((SECTIONS[26].0, chain(26)), ("Atmosphere", vec![6, 26]));
+        assert_eq!((SECTIONS[27].0, chain(27)), ("Playback", vec![9, 27]));
+        assert_eq!((SECTIONS[28].0, chain(28)), ("Library", vec![9, 28]));
+        assert_eq!((SECTIONS[34].0, chain(34)), ("Stations", vec![9, 34]));
+        assert_eq!((SECTIONS[35].0, chain(35)), ("Bodyguards", vec![7, 35]));
         assert_eq!(OLD_SECTIONS.len(), 28);
         assert_eq!(OLD_RADIO.len(), 3);
         // 131 was Music Only (retired); reused for session-only Repeat.
@@ -4881,19 +5596,32 @@ mod tests {
         assert!((138..=144).all(|i| all.contains(&i)));
         assert!((145..=149).all(|i| all.contains(&i)));
         assert!((153..=160).all(|i| all.contains(&i)));
+        assert!((188..=210).all(|i| all.contains(&i)));
         assert!((165..=178).all(|i| all.contains(&i)));
-        assert_eq!(chain(27), [8, 27]);
-        assert_eq!(SECTIONS[27].0, "Condition");
-        assert_eq!((SECTIONS[31].0, chain(31)), ("Loadouts", vec![4, 31]));
-        assert_eq!((SECTIONS[32].0, chain(32)), ("NPC Inspector", vec![7, 32]));
-        assert_eq!((SECTIONS[33].0, chain(33)), ("Scenarios", vec![7, 33]));
-        assert_eq!((SECTIONS[34].0, chain(34)), ("Locations", vec![3, 34]));
-        assert_eq!((SECTIONS[35].0, chain(35)), ("Clothes Catalog", vec![8, 20, 35]));
+        assert_eq!(chain(25), [8, 25]);
+        assert_eq!(SECTIONS[25].0, "Condition");
+        assert_eq!((SECTIONS[29].0, chain(29)), ("Loadouts", vec![4, 29]));
+        assert_eq!((SECTIONS[30].0, chain(30)), ("NPC Inspector", vec![7, 30]));
+        assert_eq!((SECTIONS[31].0, chain(31)), ("Scenarios", vec![7, 31]));
+        assert_eq!((SECTIONS[32].0, chain(32)), ("Locations", vec![3, 32]));
+        assert_eq!((SECTIONS[33].0, chain(33)), ("Clothes Catalog", vec![8, 19, 33]));
+        assert_eq!((SECTIONS[42].0, chain(42)), ("About", vec![10, 42]));
+        assert!((213..=220).all(|i| all.contains(&i)));
+        // IA invariants: Back to Yourself in Character root, Autopilot in Controls, flattened Special Ammo & Props/Buildings, People <= 12 rows.
+        assert!(SECTIONS[8].2.contains(&78));
+        assert!(SECTIONS[17].2.contains(&72) && !SECTIONS[14].2.contains(&72));
+        assert!(SECTIONS[4].2.contains(&(TOGGLE + 37)) && SECTIONS[4].2.contains(&(TOGGLE + 10)));
+        assert!(SECTIONS[6].2.contains(&0) && SECTIONS[6].2.contains(&1));
+        assert!(SECTIONS[7].2.len() <= ROWS);
+        assert!([47, 54, 168, 169].iter().all(|&i| slider(i).is_some()));
         assert!([43, TOGGLE + 5, TOGGLE + 6, TOGGLE + 43, 41, 55, 56, 46, 66, 83, 84, 52, 31, 12, 64].iter().all(|i| all.contains(i) || *i == 42));
         assert!([50, 65, 79].iter().all(|i| SECTIONS[8].2.contains(i)));
         assert!([50, 65, 79].iter().all(|i| !SECTIONS[MONEY].2.contains(i)));
         assert_eq!((step1(0, 4, true), step1(0, 4, false), step1(4, 4, true), step1(1, 4, false), step1(3, 4, false)), (1, 4, 1, 4, 2));
         assert!(slider(29).is_none() && slider(31) == Some((None, 4)));
+        assert_eq!(dim_reason(29, &Here::default()), Some("full"));
+        assert_eq!(dim_reason(9, &Here::default()), Some("no waypoint"));
+        assert_eq!(dim_reason(67, &Here::default()), Some("in car"));
     }
 
     #[test]
@@ -4915,7 +5643,7 @@ mod tests {
             std::fs::create_dir_all(&dir).unwrap();
             for (idx, pal) in THEMES.iter().enumerate() {
                 THEME.store(idx, Ordering::Relaxed);
-                go_to(&mut MENU.lock().unwrap(), Some(9), Row::Action(187));
+                go_to(&mut MENU.lock().unwrap(), Some(10), Row::Action(187));
                 let (w, h, px) = render(1080).unwrap();
                 let rgb: Vec<u8> = px.iter().flat_map(|p| {
                     let a = p >> 24;
@@ -4979,6 +5707,7 @@ mod tests {
         v.extend(THEMES.iter().map(|t| t.name));
         v.extend(inspector::ACTIONS.iter().copied());
         v.extend(["Assault", "Close Quarters", "Marksman", "Heavy"]);
+        v.extend(["no car", "fine", "upright", "spawned car", "in car", "full", "no waypoint", "no route"]);
         v.extend(crate::clothes::GENDERS.iter().copied());
         v.extend(scenarios::GROUPS.iter().copied().filter(|g| !["Jason", "Lucia", "Vehicles"].contains(g)));
         v.extend(TIMES.iter().map(|t| t.1).chain(DIRTS.iter().map(|d| d.0)).chain(FLY_KEYS.iter().map(|f| f.1)));

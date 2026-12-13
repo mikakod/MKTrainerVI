@@ -194,13 +194,14 @@ fn run() {
     props::load();
     menu::preload_vehicles(&g);
     menu::preload_people(&g);
+    menu::preload_world_models(&g);
     menu::on_session_ready();
 
     let mut prev: Option<Vec<u8>> = None;
     let (mut f5, mut f11, mut f12) = (false, false, false);
     let mut fp = false;
     // Edge state for optional gameplay / radio hotkeys (menu closed only).
-    let mut extra_held = [false; 14];
+    let mut extra_held = [false; 37];
     // While the menu is open the worker wakes every 15 ms so keys and the
     // mouse feel instant; the heavier state ticks still run about every
     // 45-50 ms, as they always did when the menu was closed.
@@ -222,6 +223,7 @@ fn run() {
                 world::traffic_tick(&g);
                 world::chaos_tick(&g);
                 player::tick(&g);
+                menu::harvest_world_tick(&g);
                 settings::save();
             }
         });
@@ -234,7 +236,7 @@ fn run() {
         }
         fp = now_fp;
         guard("extra hotkeys", || {
-            let keys: [(&std::sync::atomic::AtomicU32, usize); 14] = [
+            let keys: [(&std::sync::atomic::AtomicU32, usize); 37] = [
                 (&hotkey::KEY_NOCLIP, 0),
                 (&hotkey::KEY_HEAL, 1),
                 (&hotkey::KEY_REPAIR, 2),
@@ -249,6 +251,29 @@ fn run() {
                 (&hotkey::KEY_ESP, 11),
                 (&hotkey::KEY_NEXT_SONG, 12),
                 (&hotkey::KEY_PREV_SONG, 13),
+                (&hotkey::KEY_BOOST, 14),
+                (&hotkey::KEY_FREECAM, 15),
+                (&hotkey::KEY_HIDE_HUD, 16),
+                (&hotkey::KEY_SLOWMO, 17),
+                (&hotkey::KEY_OBJECTIVE, 18),
+                (&hotkey::KEY_FORWARD_50, 19),
+                (&hotkey::KEY_FLIP, 20),
+                (&hotkey::KEY_BRING_VEH, 21),
+                (&hotkey::KEY_WARP_LAST, 22),
+                (&hotkey::KEY_NEXT_STATION, 23),
+                (&hotkey::KEY_PREV_STATION, 24),
+                (&hotkey::KEY_RADIO_POWER, 25),
+                (&hotkey::KEY_CAPTURE_TRACK, 26),
+                (&hotkey::KEY_ARMOR, 27),
+                (&hotkey::KEY_INF_AMMO, 28),
+                (&hotkey::KEY_NO_RELOAD, 29),
+                (&hotkey::KEY_KILL_NEAR, 30),
+                (&hotkey::KEY_CLEAR_AREA, 31),
+                (&hotkey::KEY_NUKE_WP, 32),
+                (&hotkey::KEY_JETPACK, 33),
+                (&hotkey::KEY_GHOST_OBS, 34),
+                (&hotkey::KEY_SWITCH_LEAD, 35),
+                (&hotkey::KEY_SKIP_CP, 36),
             ];
             for (key, i) in keys {
                 let now = !open && hotkey::pressed_opt(key);
@@ -280,6 +305,29 @@ fn run() {
                         11 => log!("{}", menu::run_action(&g, 55)),
                         12 => log!("{}", menu::run_action(&g, 124)),
                         13 => log!("{}", menu::run_action(&g, 150)),
+                        14 => log!("{}", menu::run_action(&g, 37)),
+                        15 => log!("{}", menu::run_action(&g, menu::TOGGLE + 35)),
+                        16 => log!("{}", menu::run_action(&g, menu::TOGGLE + 36)),
+                        17 => log!("{}", menu::run_action(&g, menu::TOGGLE + 14)),
+                        18 => log!("{}", menu::run_action(&g, 53)),
+                        19 => log!("{}", menu::run_action(&g, 5)),
+                        20 => log!("{}", menu::run_action(&g, 36)),
+                        21 => log!("{}", menu::run_action(&g, 3)),
+                        22 => log!("{}", menu::run_action(&g, 10)),
+                        23 => log!("{}", menu::run_action(&g, 118)),
+                        24 => log!("{}", menu::run_action(&g, 119)),
+                        25 => log!("{}", menu::run_action(&g, 128)),
+                        26 => log!("{}", menu::run_action(&g, 126)),
+                        27 => log!("{}", menu::run_action(&g, 51)),
+                        28 => log!("{}", menu::run_action(&g, 27)),
+                        29 => log!("{}", menu::run_action(&g, menu::TOGGLE)),
+                        30 => log!("{}", menu::run_action(&g, 73)),
+                        31 => log!("{}", menu::run_action(&g, 75)),
+                        32 => log!("{}", menu::run_action(&g, 74)),
+                        33 => log!("{}", menu::run_action(&g, menu::TOGGLE + 39)),
+                        34 => log!("{}", menu::run_action(&g, 162)),
+                        35 => log!("{}", menu::run_action(&g, 76)),
+                        36 => log!("{}", menu::run_action(&g, 62)),
                         _ => {}
                     }
                 }
@@ -287,29 +335,7 @@ fn run() {
             }
         });
         let dev = log::dev();
-        let bound = |vk: u16| {
-            let b = u32::from(vk);
-            [
-                menu::KEY_OPEN.load(Ordering::Relaxed),
-                menu::KEY_ACT.load(Ordering::Relaxed),
-                hotkey::KEY_FP.load(Ordering::Relaxed),
-                hotkey::KEY_NOCLIP.load(Ordering::Relaxed),
-                hotkey::KEY_HEAL.load(Ordering::Relaxed),
-                hotkey::KEY_REPAIR.load(Ordering::Relaxed),
-                hotkey::KEY_WAYPOINT.load(Ordering::Relaxed),
-                hotkey::KEY_WANTED.load(Ordering::Relaxed),
-                hotkey::KEY_AUTOPILOT.load(Ordering::Relaxed),
-                hotkey::KEY_GOD.load(Ordering::Relaxed),
-                hotkey::KEY_NEVER_WANTED.load(Ordering::Relaxed),
-                hotkey::KEY_ESCAPE.load(Ordering::Relaxed),
-                hotkey::KEY_WEAPONS.load(Ordering::Relaxed),
-                hotkey::KEY_SUMMON.load(Ordering::Relaxed),
-                hotkey::KEY_ESP.load(Ordering::Relaxed),
-                hotkey::KEY_NEXT_SONG.load(Ordering::Relaxed),
-                hotkey::KEY_PREV_SONG.load(Ordering::Relaxed),
-            ]
-            .contains(&b)
-        };
+        let bound = |vk: u16| menu::is_bound(u32::from(vk));
         let (n5, n11) = (dev && !bound(VK_F5) && pressed(VK_F5), dev && !bound(VK_F11) && pressed(VK_F11));
         if n11 && !f11 {
             if pressed(VK_CONTROL) { props::remove_last() } else { props::spawn(&g) }

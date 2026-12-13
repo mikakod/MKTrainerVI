@@ -82,6 +82,14 @@ pub fn selected() -> Option<u64> {
 }
 
 pub fn select_next(g: &Game) -> String {
+    select_step(g, true)
+}
+
+pub fn select_prev(g: &Game) -> String {
+    select_step(g, false)
+}
+
+fn select_step(g: &Game, fwd: bool) -> String {
     let list = rescan(g);
     if list.is_empty() {
         *lock(&SEL) = None;
@@ -89,7 +97,13 @@ pub fn select_next(g: &Game) -> String {
         return format!("{} {RADIUS:.0} m", tr("no peds within"));
     }
     let cur = lock(&SEL).clone();
-    let i = cur.and_then(|e| list.iter().position(|&x| x == e)).map_or(0, |i| (i + 1) % list.len());
+    let n = list.len();
+    let i = match cur.and_then(|e| list.iter().position(|&x| x == e)) {
+        Some(pos) if fwd => (pos + 1) % n,
+        Some(pos) => (pos + n - 1) % n,
+        None if fwd => 0,
+        None => n - 1,
+    };
     let e = list[i];
     *lock(&SEL) = Some(e);
     *lock(&LIST) = list.clone();
@@ -99,7 +113,17 @@ pub fn select_next(g: &Game) -> String {
         .and_then(|me| crate::game::world_position(me))
         .and_then(|p| crate::game::world_position(e).map(|q| (q[0] - p[0]).hypot(q[1] - p[1])))
         .unwrap_or(0.0);
-    format!("{}: {name} ({:.0} m) {}/{}", tr("Selected NPC"), dist, i + 1, list.len())
+    format!("{}: {name} ({:.0} m) {}/{}", tr("Selected NPC"), dist, i + 1, n)
+}
+
+pub fn sel_slider() -> (Option<usize>, usize) {
+    let list = lock(&LIST);
+    let n = list.len();
+    if n == 0 {
+        return (None, 0);
+    }
+    let idx = selected().and_then(|e| list.iter().position(|&x| x == e));
+    (idx, n)
 }
 
 pub fn select_label() -> String {
@@ -121,6 +145,12 @@ pub fn action_label() -> String {
 
 pub fn cycle_action() -> String {
     ACT.store((ACT.load(Ordering::Relaxed) + 1) % ACTIONS.len(), Ordering::Relaxed);
+    action_label()
+}
+
+pub fn prev_action() -> String {
+    let n = ACTIONS.len();
+    ACT.store((ACT.load(Ordering::Relaxed) + n - 1) % n, Ordering::Relaxed);
     action_label()
 }
 

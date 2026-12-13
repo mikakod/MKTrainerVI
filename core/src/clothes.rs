@@ -105,6 +105,15 @@ pub fn cat_label() -> String {
     format!("{}: {} ({n})", tr("Clothes Category"), c[i])
 }
 
+pub fn cat_slider() -> (Option<usize>, usize) {
+    let n = cats().len();
+    if n == 0 {
+        (None, 0)
+    } else {
+        (Some(CAT.load(Ordering::Relaxed) % n), n)
+    }
+}
+
 pub fn step_cat(fwd: bool) -> String {
     let c = cats();
     if c.is_empty() {
