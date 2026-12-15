@@ -4,7 +4,7 @@ use crate::log;
 use crate::mem::read;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::Duration;
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 
@@ -36,7 +36,28 @@ pub fn game_base() -> u64 {
 type Job = Box<dyn FnOnce() + Send>;
 static QUEUE: Mutex<Vec<Job>> = Mutex::new(Vec::new());
 
-type Affine = (u64, fn() -> bool, Box<dyn FnOnce(u64) + Send>);
+struct Affine {
+    thread: u64,
+    want: fn() -> bool,
+    pending: Arc<AtomicBool>,
+    job: Box<dyn FnOnce(u64) + Send>,
+}
+
+impl Affine {
+    fn run(self, id: u64) {
+        if self.pending.swap(false, Ordering::AcqRel) {
+            (self.job)(id);
+        }
+    }
+}
+
+fn cancel_affine(queue: &mut Vec<Affine>, pending: &Arc<AtomicBool>) {
+    // A matched batch may already have left the queue. Cancel only this
+    // request, including if it is still waiting behind another job.
+    pending.store(false, Ordering::Release);
+    queue.retain(|task| !Arc::ptr_eq(&task.pending, pending));
+}
+
 static AFFINE: Mutex<Vec<Affine>> = Mutex::new(Vec::new());
 static AFFINE_PENDING: AtomicBool = AtomicBool::new(false);
 static AT: AtomicU64 = AtomicU64::new(0);
@@ -144,7 +165,7 @@ fn run_affine() {
     if !AFFINE_PENDING.load(Ordering::Acquire) {
         return;
     }
-    let mine: Vec<Affine> = {
+    let (id, mine) = {
         let Ok(mut q) = AFFINE.try_lock() else { return };
         if q.is_empty() {
             AFFINE_PENDING.store(false, Ordering::Release);
@@ -152,13 +173,13 @@ fn run_affine() {
         }
         let Some(id) = current_thread_id() else { return };
         let all = std::mem::take(&mut *q);
-        let (mine, rest): (Vec<_>, Vec<_>) = all.into_iter().partition(|(t, want, _)| *t == id || (*t == 0 && want()));
+        let (mine, rest): (Vec<_>, Vec<_>) = all.into_iter().partition(|task| task.thread == id || (task.thread == 0 && (task.want)()));
         *q = rest;
         AFFINE_PENDING.store(!q.is_empty(), Ordering::Release);
-        mine.into_iter().map(|(_, w, j)| (id, w, j)).collect()
+        (id, mine)
     };
-    for (id, _, j) in mine {
-        j(id);
+    for task in mine {
+        task.run(id);
     }
 }
 
@@ -167,17 +188,21 @@ pub fn call_in<R: Send + 'static>(thread: u64, want: fn() -> bool, wait: Duratio
         return None;
     }
     let (tx, rx) = mpsc::channel();
+    let pending = Arc::new(AtomicBool::new(true));
     {
         let mut q = AFFINE.lock().unwrap_or_else(|e| e.into_inner());
-        q.push((thread, want, Box::new(move |id| {
-            let _ = tx.send((f(), id));
-        })));
+        q.push(Affine {
+            thread,
+            want,
+            pending: pending.clone(),
+            job: Box::new(move |id| { let _ = tx.send((f(), id)); }),
+        });
         AFFINE_PENDING.store(true, Ordering::Release);
     }
     let r = rx.recv_timeout(wait).ok();
     if r.is_none() {
         let mut q = AFFINE.lock().unwrap_or_else(|e| e.into_inner());
-        q.retain(|(t, w, _)| !(*t == thread && std::ptr::fn_addr_eq(*w, want)));
+        cancel_affine(&mut q, &pending);
         AFFINE_PENDING.store(!q.is_empty(), Ordering::Release);
     }
     r
@@ -321,3 +346,30 @@ pub const SET_VEHICLE_DOORS_LOCKED_FOR_ALL_PLAYERS: u64 = 0x56B7_0723_DC7E_6882;
 pub const SET_VEHICLE_TINT_RGB: u64 = 0xF572_D40E_6E37_C972;
 pub const IS_PED_IN_VEHICLE: u64 = 0xD864_4624_5C11_B5F8;
 pub const IS_PED_SITTING_IN_ANY_VEHICLE: u64 = 0x1246_0107_7D95_5A79;
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timeout_does_not_cancel_another_request_for_the_same_thread() {
+        let task = |pending: &Arc<AtomicBool>| Affine {
+            thread: 7,
+            want: test_ready,
+            pending: pending.clone(),
+            job: Box::new(|id| assert_eq!(id, 7)),
+        };
+        fn test_ready() -> bool { true }
+        let expired = Arc::new(AtomicBool::new(true));
+        let next = Arc::new(AtomicBool::new(true));
+        let mut queue = vec![task(&expired), task(&next)];
+        cancel_affine(&mut queue, &expired);
+        assert_eq!(queue.len(), 1);
+        assert!(Arc::ptr_eq(&queue[0].pending, &next));
+        let claimed = queue.pop().unwrap();
+        cancel_affine(&mut queue, &next);
+        claimed.run(99); // Already dequeued, but must not execute.
+        task(&Arc::new(AtomicBool::new(true))).run(7);
+    }
+}

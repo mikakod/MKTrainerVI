@@ -1,8 +1,8 @@
 
 use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows_sys::Win32::System::Memory::{
-    MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY, PAGE_GUARD,
-    PAGE_NOACCESS, PAGE_READWRITE, PAGE_WRITECOPY, VirtualQuery,
+    MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY,
+    PAGE_READWRITE, PAGE_WRITECOPY, VirtualQuery,
 };
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
@@ -22,7 +22,17 @@ pub fn read_bytes(at: u64, len: usize) -> Option<Vec<u8>> {
     (ok != 0 && got == len).then_some(buf)
 }
 
-pub fn read<T: Copy>(at: u64) -> Option<T> {
+/// # Safety
+/// Every bit pattern must be valid for this type. Copy alone also permits
+/// references, bools and enums with invalid representations.
+pub(crate) unsafe trait ReadValue: Copy {}
+macro_rules! read_values {
+    ($($t:ty),*) => { $(unsafe impl ReadValue for $t {})* };
+}
+read_values!(u8, u16, u32, u64, usize, i8, i16, i32, i64, isize, f32, f64);
+unsafe impl<T: ReadValue, const N: usize> ReadValue for [T; N] {}
+
+pub fn read<T: ReadValue>(at: u64) -> Option<T> {
     if size_of::<T>() > MAX_READ_BYTES {
         return None;
     }
@@ -39,21 +49,22 @@ pub fn ptr_ok(at: u64) -> bool {
 }
 
 pub fn is_writable(at: u64, len: usize) -> bool {
-    const WRITABLE: u32 = PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
     if at < 0x1_0000 || (at >> 47) != 0 || len == 0 {
         return false;
     }
     let Some(end) = at.checked_add(len as u64) else { return false };
-    let mut cur = at & !0xfff;
+    if end > 1 << 47 { return false; }
+    let mut cur = at;
     while cur < end {
         let mut mbi: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
         if unsafe { VirtualQuery(cur as *const _, &mut mbi, size_of::<MEMORY_BASIC_INFORMATION>()) } == 0 {
             return false;
         }
-        if mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) != 0 || (mbi.Protect & WRITABLE) == 0 {
+        // Reject guard pages and unexpected modifiers even on writable mappings.
+        if mbi.State != MEM_COMMIT || !matches!(mbi.Protect, PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY) {
             return false;
         }
-        let Some(next) = (mbi.BaseAddress as u64).checked_add((mbi.RegionSize as u64).max(0x1000)) else {
+        let Some(next) = (mbi.BaseAddress as u64).checked_add(mbi.RegionSize as u64) else {
             return false;
         };
         if next <= cur {
@@ -67,6 +78,17 @@ pub fn is_writable(at: u64, len: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn writable_requires_a_valid_nonempty_range() {
+        let mut data = [0u8; 32];
+        let at = data.as_mut_ptr() as u64;
+        assert!(is_writable(at + 1, 31));
+        assert!(!is_writable(at, 0));
+        assert!(!is_writable(0, 4));
+        assert!(!is_writable(at, usize::MAX));
+        assert!(!is_writable((1 << 47) - 4, 8));
+    }
 
     #[test]
     fn stack_read_succeeds_and_null_fails() {

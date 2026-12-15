@@ -96,3 +96,29 @@ pub fn call<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> Option
     }));
     rx.recv_timeout(Duration::from_secs(5)).ok()
 }
+
+// Use for user actions that must not start after the caller has timed out.
+// Restoration jobs keep their existing dispatch semantics.
+pub(crate) fn call_if_pending<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> Option<R> {
+    let (ticket, action) = pending_action(f);
+    let result = call(action);
+    if result.is_none() {
+        ticket.store(false, Ordering::Release);
+    }
+    result.flatten()
+}
+
+fn pending_action<R>(f: impl FnOnce() -> R) -> (std::sync::Arc<AtomicBool>, impl FnOnce() -> Option<R>) {
+    let pending = std::sync::Arc::new(AtomicBool::new(true));
+    let ticket = pending.clone();
+    (pending, move || ticket.swap(false, Ordering::AcqRel).then(f))
+}
+
+#[test]
+fn expired_action_cannot_start_after_timeout() {
+    let (ticket, late) = pending_action(|| panic!("expired action started"));
+    ticket.store(false, Ordering::Release);
+    assert_eq!(late(), None::<()>);
+    let (_, ready) = pending_action(|| 17);
+    assert_eq!(ready(), Some(17));
+}
