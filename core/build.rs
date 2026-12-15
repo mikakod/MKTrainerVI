@@ -65,6 +65,35 @@ fn main() {
     let dest = PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("lang_data.rs");
     std::fs::write(dest, out).unwrap();
     build_logo();
+    build_world_models();
+}
+
+fn build_world_models() {
+    let path = "../resources/shipped/world-models.tsv";
+    println!("cargo:rerun-if-changed={path}");
+    let source = std::fs::read_to_string(path).unwrap();
+    let mut models = Vec::new();
+    let mut previous = None;
+    for line in source.lines() {
+        let (key, name) = line.split_once('\t').expect("expected world model ID and name");
+        let id = u64::from_str_radix(key, 16).expect("invalid world model ID");
+        assert!(previous.is_none_or(|last| last < id), "duplicate or unsorted world model ID {key}");
+        assert!(!name.is_empty() && !name.contains(['\0', '\t']), "invalid world model name for {key}");
+        previous = Some(id);
+        models.push((name, id));
+    }
+    // Keep similar names together for DEFLATE. The parallel ID array is nearly random.
+    models.sort_unstable();
+    let mut ids = Vec::with_capacity(models.len() * 8);
+    let mut names = Vec::new();
+    for (name, id) in models {
+        ids.extend_from_slice(&id.to_le_bytes());
+        names.extend_from_slice(name.as_bytes());
+        names.push(0);
+    }
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    std::fs::write(out.join("world.ids"), ids).unwrap();
+    std::fs::write(out.join("world.names.z"), miniz_oxide::deflate::compress_to_vec_zlib(&names, 9)).unwrap();
 }
 
 fn build_logo() {

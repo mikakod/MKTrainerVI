@@ -178,14 +178,19 @@ fn parse_dims(s: &str) -> Option<[f32; 3]> {
 
 // Match the full archetype ID. Never infer a name from size or a partial hash.
 fn world_name(hash: u64) -> &'static str {
+    static NAMES: LazyLock<String> = LazyLock::new(|| {
+        let packed = include_bytes!(concat!(env!("OUT_DIR"), "/world.names.z"));
+        let bytes = miniz_oxide::inflate::decompress_to_vec_zlib(packed).expect("embedded world model names");
+        String::from_utf8(bytes).expect("world model UTF-8")
+    });
     static INDEX: LazyLock<Vec<(u64, &'static str)>> = LazyLock::new(|| {
-        include_str!("../../resources/shipped/world-models.tsv")
-            .lines()
-            .filter_map(|line| {
-                let (key, name) = line.split_once('\t')?;
-                Some((u64::from_str_radix(key, 16).ok()?, name))
-            })
-            .collect()
+        let ids = include_bytes!(concat!(env!("OUT_DIR"), "/world.ids"));
+        let mut index = Vec::with_capacity(ids.len() / 8);
+        for (id, name) in ids.chunks_exact(8).zip(NAMES.split_terminator('\0')) {
+            index.push((u64::from_le_bytes(id.try_into().unwrap()), name));
+        }
+        index.sort_unstable_by_key(|row| row.0);
+        index
     });
     INDEX.binary_search_by_key(&hash, |e| e.0).map_or("", |i| INDEX[i].1)
 }
@@ -601,6 +606,15 @@ mod tests {
         assert_eq!(display_label(&rows[0]), "Clock Grandfather 01a");
         assert_eq!(rows[1].name, "My Clock");
         assert_eq!(world_name(0x1010e9db870a051d), "");
-        assert!(include_str!("../../resources/shipped/world-models.tsv").lines().is_sorted());
+    }
+
+    #[test]
+    fn packed_world_names_match_every_source_record() {
+        let source = include_str!("../../resources/shipped/world-models.tsv");
+        assert!(source.lines().is_sorted());
+        for line in source.lines() {
+            let (key, name) = line.split_once('\t').unwrap();
+            assert_eq!(world_name(u64::from_str_radix(key, 16).unwrap()), name, "{key}");
+        }
     }
 }

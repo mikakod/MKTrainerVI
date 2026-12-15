@@ -1,5 +1,8 @@
 MKTrainerVI
 
+0.1.1
+- The trainer DLL is about 5.7 MB smaller and still includes all 186,847 world model names. No extra downloads are needed.
+
 0.1.0
 - Button Icons: the menu shows available actions using PlayStation symbols or Xbox and Nintendo letters. Auto follows the last controller used. Choose PC, PlayStation or Xbox under Settings > Appearance > Button Icons to override it. Victrix Pro BFG Reloaded now supports PS5 mode alongside PS4 mode.
 - Menu: clearer labels and group dividers, separate Population and Chaos pages, and a logo that matches your theme. Short pages fit up to 15 rows. Long lists scroll near the edges and remember your place when you go back. Each D-pad press moves one step.
