@@ -200,7 +200,7 @@ unsafe fn slot<T>(obj: *mut c_void, index: usize) -> Option<T> {
 // input to the game through the Xbox GDK GameInput interface imported by the
 // game image (GameInput.dll!GameInputCreate). While the mod menu is open via
 // controller (`padmenu::driving()`), we mask the menu's navigation buttons
-// (D-pad Up/Down/Left/Right, A, B, Y) out of IGameInputReading::GetGamepadState
+// (D-pad Up/Down/Left/Right, A, B, X, Y) out of IGameInputReading::GetGamepadState
 // so D-pad Up does not open the in-game phone and menu navigation never leaks
 // into gameplay.
 //
@@ -214,8 +214,8 @@ unsafe fn slot<T>(obj: *mut c_void, index: usize) -> Option<T> {
 const SLOT_GAMEPAD_STATE: usize = 22;
 
 /// Buttons hidden from the game while the controller drives the mod menu:
-/// D-pad (including D-pad Up, which opens the in-game phone), A, B, and Y.
-const NAV_BLOCK: u32 = GI_A | GI_B | GI_Y | GI_DPAD_UP | GI_DPAD_DOWN | GI_DPAD_LEFT | GI_DPAD_RIGHT;
+/// D-pad (including D-pad Up, which opens the in-game phone), A, B, X, and Y.
+const NAV_BLOCK: u32 = GI_A | GI_B | GI_X | GI_Y | GI_DPAD_UP | GI_DPAD_DOWN | GI_DPAD_LEFT | GI_DPAD_RIGHT;
 
 /// Magic tag ("MKGI") identifying a StubData block created by MKTrainerVI so a
 /// hot-reloaded copy reuses the existing vtable stub instead of stacking one.
@@ -643,7 +643,7 @@ pub(crate) fn ensure_game_filter() {
     };
     if try_hook_gi(gi) {
         FILTER_DONE.store(true, Ordering::Release);
-        log!("pad: GameInput filter installed on GetGamepadState (blocks D-pad / A / B / Y from game while controller menu is open)");
+        log!("pad: GameInput filter installed on GetGamepadState (blocks D-pad / A / B / X / Y from game while controller menu is open)");
     }
 }
 
@@ -923,15 +923,17 @@ mod tests {
         assert_eq!(unsafe { wrapped(std::ptr::null_mut(), &mut st) }, 1);
         assert_ne!(st.buttons & GI_DPAD_UP, 0);
         assert_ne!(st.buttons & GI_A, 0);
+        assert_ne!(st.buttons & GI_X, 0);
         assert_eq!(st.left_trigger, 0.75);
 
-        // Active (until in the future): D-pad / A / B / Y are masked, others stay.
+        // Active (until in the future): D-pad / A / B / X / Y are masked, others stay.
         let now = unsafe { GetTickCount64() };
         unsafe { (*data).until.store(now + 5_000, Ordering::Relaxed) };
         let mut st = GamepadState::default();
         assert_eq!(unsafe { wrapped(std::ptr::null_mut(), &mut st) }, 1);
         assert_eq!(st.buttons & NAV_BLOCK, 0);
-        assert_eq!(st.buttons, GI_X | GI_RB | GI_MENU);
+        assert_eq!(st.buttons & GI_X, 0, "Favourites must not reach gameplay");
+        assert_eq!(st.buttons, GI_RB | GI_MENU);
         assert_eq!(st.left_trigger, 0.75);
 
         // Expired (until <= now): every button passes through again.
@@ -940,6 +942,7 @@ mod tests {
         assert_eq!(unsafe { wrapped(std::ptr::null_mut(), &mut st) }, 1);
         assert_ne!(st.buttons & GI_DPAD_UP, 0);
         assert_ne!(st.buttons & GI_B, 0);
+        assert_ne!(st.buttons & GI_X, 0);
 
         // When orig returns false (0), the stub returns 0 and leaves state alone.
         let (data_fail, code_fail) = make_stub(mock_fail as *const c_void).expect("fail stub allocation");
