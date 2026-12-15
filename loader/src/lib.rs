@@ -1,5 +1,4 @@
 
-use std::io::Write;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -16,12 +15,7 @@ fn wide(p: &Path) -> Vec<u16> {
     p.as_os_str().encode_wide().chain([0]).collect()
 }
 
-fn log(dir: &Path, text: &str) {
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("mktrainervi.log")) {
-        let secs = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
-        let _ = writeln!(f, "[{secs:.3}] loader: {text}");
-    }
-}
+macro_rules! log { ($dir:expr, $msg:expr) => { if false { let _ = ($dir, $msg); } }; }
 
 unsafe extern "system" fn loader_thread(param: *mut core::ffi::c_void) -> u32 {
     let _ = std::panic::catch_unwind(|| {
@@ -53,11 +47,7 @@ extern "system" fn DllMain(module: HINSTANCE, reason: u32, _: *mut core::ffi::c_
 }
 
 fn core_path(dir: &Path) -> PathBuf {
-    std::fs::read_to_string(dir.join("mktrainervi.dev"))
-        .ok()
-        .map(|s| PathBuf::from(s.trim()))
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| dir.join("mktrainervi").join("mktrainervi_core.dll"))
+    dir.join("mktrainervi").join("mktrainervi_core.dll")
 }
 
 struct Loaded {
@@ -150,7 +140,7 @@ fn clean_old_install(dir: &Path) {
     remove(old_home.join("mikatrainer_core.dll"));
     if !gone.is_empty() {
         let _ = std::fs::create_dir_all(&home);
-        log(&home, &format!("removed files of an earlier release: {}", gone.join(", ")));
+        log!(&home, &format!("removed files of an earlier release: {}", gone.join(", ")));
     }
 }
 
@@ -180,7 +170,7 @@ fn run(dir: PathBuf) {
         home if home.is_dir() => home,
         _ => dir,
     };
-    log(&dir, &format!("watching {}", src.display()));
+    log!(&dir, &format!("watching {}", src.display()));
     let request = dir.join("unload.request");
     let _ = std::fs::remove_file(&request);
     let mut current: Option<Loaded> = None;
@@ -190,13 +180,13 @@ fn run(dir: PathBuf) {
         if request.exists() {
             let _ = std::fs::remove_file(&request);
             if !ready_to_unload(current.as_ref()) {
-                log(&dir, "unload refused; current core remains active");
+                log!(&dir, "unload refused; current core remains active");
                 std::thread::sleep(Duration::from_secs(1));
                 continue;
             }
             if let Some(old) = current.take() {
                 unload(old);
-                log(&dir, "core stopped and unloaded on request");
+                log!(&dir, "core stopped and unloaded on request");
             }
             if EMBEDDED_CORE.is_some() {
                 let _ = std::fs::remove_file(&src);
@@ -212,20 +202,20 @@ fn run(dir: PathBuf) {
                 {
                     seen = Some(stamp);
                     if !ready_to_unload(current.as_ref()) {
-                        log(&dir, "reload refused; return to your original character and request reload again");
+                        log!(&dir, "reload refused; return to your original character and request reload again");
                         continue;
                     }
                     if let Some(old) = current.take() {
                         unload(old);
-                        log(&dir, "core stopped and unloaded");
+                        log!(&dir, "core stopped and unloaded");
                     }
                     n += 1;
                     match load(&dir, &src, &live, n) {
                         Ok(l) => {
-                            log(&dir, &format!("core #{n} started"));
+                            log!(&dir, &format!("core #{n} started"));
                             current = Some(l);
                         }
-                        Err(e) => log(&dir, &format!("core #{n} not started: {e}")),
+                        Err(e) => log!(&dir, &format!("core #{n} not started: {e}")),
                     }
                 }
             }
@@ -261,12 +251,11 @@ mod tests {
         std::fs::write(dir.join("vehicles.txt"), "another mod's file").unwrap();
         std::fs::write(dir.join("README.txt"), "MKTrainerVI (experimental) - edited").unwrap();
         std::fs::write(home.join("mktrainervi_core.dll"), "old core").unwrap();
-        std::fs::write(dir.join("mktrainervi.log"), "[1.0] loader: watching x\n").unwrap();
         std::fs::write(dir.join("other.log"), "[1.0] loader: not ours by name\n").unwrap();
         super::clean_old_install(&dir);
         assert!(!dir.join("names.txt").exists() && !home.join("liveries.tsv").exists());
         assert!(dir.join("vehicles.txt").exists() && dir.join("README.txt").exists() && dir.join("other.log").exists());
-        assert!(!home.join("mktrainervi_core.dll").exists() && dir.join("mktrainervi.log").exists());
+        assert!(!home.join("mktrainervi_core.dll").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
