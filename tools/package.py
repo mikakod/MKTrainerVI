@@ -7,9 +7,6 @@ radio_songs). Optional --data still embeds the full external prop/livery lists.
 
 Usage:
   python tools/package.py
-  python tools/package.py --channel private --no-install
-  python tools/package.py --channel private --workdir MKTrainer-Private
-  python tools/package.py --channel public --workdir MKTrainer-Public
 
 The release folder and zip include LICENSE, NOTICE, THIRD_PARTY_NOTICES.md, and
 a source link. Public packaging never installs into mods folders and refuses a
@@ -211,7 +208,7 @@ def readme_body(*, shipped: bool, vehicles: bool) -> str:
     if shipped or vehicles:
         note = (
             "This build includes vehicle, ped, place, clothes, scenario, and radio song\n"
-            "catalogs. Spawn Vehicle, People, Locations, and Find Song open with those\n"
+            "catalogs. Spawn Vehicle, NPC Model, Known Locations, and Find Song open with those\n"
             "lists; you do not have to discover everything in-game first.\n\n"
         )
         spawn = "  Start the game and press F11. Spawn / Find Song already include the shipped catalogs."
@@ -275,29 +272,38 @@ CONTROLS (saved in mods\\mktrainervi\\settings.txt)
     F11   Open / close menu (with a prompt visible, jumps straight to it)
     F6    Prompt Action (starts on F4 on Vodka, Larp, and Darner)
     F5    First Person  (starts on F3 on Vodka, Larp, and Darner)
-    Off   37 optional quick-binds grouped into 6 submenus (Player & Movement,
+    Off   Quick Menu opens Favourites directly (bind under Hotkeys)
+    Off   38 optional quick-binds grouped into 6 submenus (Player & Movement,
           Camera & World, Vehicles, Teleport, Police & Combat, Radio):
           God Mode, Heal, Armor, Noclip, Fly (Jetpack), Switch Jason / Lucia,
           Free Camera, Hide HUD, Ghost Observer, ESP, Slow Motion, Skip
-          Checkpoint, Repair Car, Flip Upright, Boost Forward, Summon Personal
+          Checkpoint, Repair Vehicle, Flip Upright, Boost Forward, Summon Personal
           Vehicle, Bring Nearest Vehicle, Warp Into Last Spawn, Autopilot,
-          Teleport to Waypoint / Objective, Forward 50m, Nuke Waypoint,
+          Teleport to Waypoint / Objective, Forward (adjustable), Nuke Waypoint,
           Clear / Never Wanted, Instant Escape, Give Weapons, Infinite Ammo,
-          No Reload, Kill Nearby NPCs, Clear Area, Next / Previous Song,
-          Next / Previous Station, Radio On / Off, Capture Current Track.
+          No Reload, Kill Nearby NPCs, Ignite Nearby NPCs, Clear Area, Next / Previous Song,
+          Next / Previous Station, Radio On / Off, Save Current Track.
           Press Enter to capture any key or Ctrl/Shift/Alt combo; Left/Right
           cycles F1-F12; Bksp clears an optional bind.
 
-  Controller (on by default; toggle in Settings > Controller):
+  Controller (on by default; toggle in Settings > Input & Controls > Controller):
     Works with Xbox, PlayStation (DualSense/DS4 USB & BT), Switch Pro /
     8BitDo, licensed & generic HID pads via GameInput, XInput & Direct HID.
     Menu navigation buttons are masked from the game while the pad drives
-    the menu; use Settings > Engage Controller to hand an open menu to pad.
+    the menu; use Settings > Input & Controls > Use Controller Now to hand an open menu to pad.
+    Settings > Appearance > Button Icons saves your label preference. Auto follows
+    the active pad, including Nintendo layouts. PC keeps keyboard hints.
+    PlayStation shows shapes and Xbox shows letters. Button assignments stay
+    the same. Release the D-pad between presses.
+    Nintendo: B selects, A goes back, Y pins and X searches or renames.
     R1/RB + D-pad Left   Open / close menu
-    D-pad Up / Down      Navigate (hold to scroll); L1/LB + Up/Down jumps 10
-    D-pad Right / A / X  Open, run, or increment slider
-    D-pad Left / B / O   Back, or decrement slider
-    Y / Triangle         Search
+    D-pad Up / Down      Move one row per press
+    D-pad Right          Open, run or increase a value
+    A / Cross            Select
+    D-pad Left           Go back or decrease a value
+    B / Circle           Back
+    X / Square           Pin or unpin a favourite
+    Y / Triangle         Search or rename a supported saved slot
     R1/RB + D-pad Down   Toggle First Person (menu closed)
 
   Menu navigation (arrows, or Numpad 8/2/4/6/5 for Up/Down/Left/Right/Enter):
@@ -305,64 +311,105 @@ CONTROLS (saved in mods\\mktrainervi\\settings.txt)
     Left         Back · previous slider value · previous F-key on hotkeys
     Right        Open / run · next slider value · next F-key · save slot
     Enter        Run · start hotkey capture · teleport/spawn saved slot
+    Q or X/Square  Pin or unpin a favourite. PgUp/PgDn reorder in Favourites.
     Bksp         Back one page (never edits sliders or hotkeys)
-    PgUp / PgDn  Jump 10 rows   |   Home / End: first / last row
-    Tab          Search current catalog or all sections; rename Saved Position
+    PgUp / PgDn  Reorder Favourites or jump 10 rows   |   Home / End: first / last row
+    Tab          Search current catalog or all sections; rename a position, vehicle, outfit or scene
     Esc          Close search, cancel rename, or cancel hotkey capture
     Alt + Mouse  Hold Alt in the open menu to hover and left-click a row or
                  Back (automatically unlocks cursor on Vodka/Larp/Darner)
 
+  Pause Gameplay Hotkeys leaves the menu and Favourites available.
+  Favourites holds 32 entries. Saved Vehicles and Saved Outfits (experimental)
+  have ten slots each. Parts may differ on copies. Use the same outfit model.
+
+  World > Scene Editor (Experimental):
+    Add Prop / Add Building places a frozen object at the camera target.
+    Object Transform > Carry with Camera moves it with your aim. Reopen the menu
+    to place, or press Esc to cancel. Left / Right fine-tunes transforms.
+    Scene Library saves ten slots beside settings.txt. Tab renames a slot.
+    Save before unloading. Scene files contain models and transforms only.
+
   Noclip, Jetpack & Free Camera (menu closed; speed starts at Normal):
     W/S/A/D move, Space up, Ctrl down, Shift 3x boost.
     PgUp (or RB alone): faster. PgDn (or LB alone): slower.
-    Jetpack is inactive in vehicles and while Noclip is on. Free Camera moves
+    Jetpack is experimental and can be choppy. It is inactive in vehicles and while Noclip is on. Free Camera moves
     slower, aims with the mouse, and freezes your character until turned off.
 
 ------------------------------------------------------------------------
-MENU SECTIONS (11)
+FAVOURITES AND 11 MENU SECTIONS
 ------------------------------------------------------------------------
-  - Player       God Mode, Heal, Armor, Stamina, Focus, Regen, Run Speed (5x),
-                 Super Strength, No Ragdoll, Protections, Movement (Noclip,
-                 Fly Speed, Return to Start, Jetpack), Camera & HUD (First
-                 Person, First Person in Vehicles, Free Cam, Hide HUD, Ghost)
-  - Vehicles     Fix, Flip, Spawn Vehicle + Recents, Bring, Warp, Lock, Delete,
-                 Garage (Summon, Claim, Remove Tracker), Tuning & Repair,
-                 Customization, Controls (Autopilot, Engine, Lights, Doors,
-                 Hazards, Speedometer)
-  - Police       Clear / +1 / Max / Never Wanted, Instant Escape, Heat,
-                 Wanted Difficulty, Random Cops, Frame Nearest, Police/All
-                 Ignore, Suspect Stars & Lock
-  - Teleport     Waypoint, Objective, Locations (Find Location + Recents +
-                 browse by region), Nuke Waypoint, Forward 50m, Up 20m,
-                 10 Named Saved Positions
+  - Player       God Mode, Heal, Armor, Regen, Stamina, Focus, Breath, Strength,
+                 No Ragdoll, Protections, Movement (Run Speed, Noclip, Jetpack),
+                 Camera & HUD (First Person, Free Camera, Hide HUD, Ghost)
+  - Character    Switch Jason/Lucia, Play as Nearest NPC, Restore Original
+                 Character, Character Models, Wardrobe (Saved Outfits and
+                 Character Look), Body, Condition, Identity & Profiles
+  - Vehicles     Repair Vehicle, Flip Upright, Spawn Vehicle with previews,
+                 Saved Vehicles, Bring, Warp, Lock, Garage, Customization
+                 (experimental Parts & Liveries and Paint Studio), Performance
+                 & Repair, Speed Controls, Vehicle Controls (Autopilot, Engine,
+                 Lights, Doors, Hazards, Speedometer), Spawned Vehicles (delete)
+  - Teleport     Waypoint, Objective, Known Locations, 10 Saved Positions,
+                 Teleport History, Undo Last Teleport, Teleport Forward,
+                 Forward Distance, Teleport Up 20m, Nuke Waypoint
   - Weapons      Give Weapons, Loadouts (presets + save carried), Infinite
                  Ammo, No Reload, Incendiary & Explosive Ammo, Weapons Anywhere
-  - Money        Give Cash (Fill Wallet), Wallet & Bank, No Wallet Limit,
-                 Fill / Empty Bank
-  - World        Customizable ESP (modes, range, box/loot styles, themes,
-                 labels), Atmosphere (weather, time, date, time flow, rain,
-                 sea state, lightning, slow-mo), Population & Chaos, Props &
-                 Buildings (auto-harvested, searchable), Riot, Killable Story
-                 NPCs, Story skips
-  - People       Quick Pick, Spawn Person (x1/10/20) + Recents, Enemies, Copy
-                 Nearest, 10 Saved People, Bodyguards, Nearby People,
-                 NPC Inspector, Scenarios
-  - Character    Switch Jason/Lucia, Play as Nearest, Back to Yourself, Switch
-                 Model (Vicki, Mandy), Clothes & Clothes Catalog (gender
-                 filter), Body physics & shape, Condition, Relationship &
-                 Criminal Profiles
-  - Radio        Station, Now Playing, Duration, Custom Radio (Experimental),
-                 Find Song, Playback (skip, restart, +/-15s, repeat), Stations
-                 (step, skip 30s, freeze, nearest car radio), Library (Saved
-                 Tracks, Capture), Radio On/Off, Mission Score & Stop Score
-  - Settings     Controller, Engage Controller, Prompts, Alt + Mouse, Streamer
-                 Mode, Clean Recording Mode, Menu Position, Theme (7 palettes),
-                 Language (17 built-in, auto-detected), Hotkeys (40 across 6
-                 submenus), About, Reset Everything, Unload MKTrainerVI
+  - Police       Clear / +1 / Max / Never Wanted, Instant Escape, Heat,
+                 Police Behaviour, Suspect Settings
+  - Money        Wallet & Bank, Fill Wallet, No Wallet Limit, Add to Bank,
+                 Add Exact Amount to Bank, Fill Bank, Empty Bank.
+                 Experimental deposits may fail or disappear after reloading.
+  - World        Weather & Time, Population, Chaos (Riot, Killable Story NPCs,
+                 Ignite Nearby NPCs with 5-100 m range), ESP, Scene Editor,
+                 Props, Buildings, Story & Missions, Reveal Map (permanent,
+                 confirm twice). Some object and part names are incomplete.
+  - NPCs         Quick Pick, NPC Model, Spawn Count, Spawn NPC, Spawn Enemies,
+                 Saved NPCs, Copy Nearest NPC, NPC Inspector (NPC Clothes
+                 Catalog), Nearby NPCs, Nearby Outfits, Bodyguards, Scenarios,
+                 Delete Spawned NPCs
+  - Radio        Station, Now Playing, Duration, Find Song, Playback, Stations,
+                 Music Library (Saved Tracks, Save Current Track), Custom Radio
+                 (Experimental), Radio On / Off, Radio with Engine Off (on by
+                 default), Jam Style and supported WKTT world stereos
+  - Settings     Language (17 built-in), Appearance (Theme, Menu Position,
+                 Button Icons), Input & Controls (Controller, Use Controller
+                 Now, Alt + Mouse, Gameplay Prompts), Hotkeys (42 total),
+                 Recording & Privacy (Streamer Mode, Clean Recording Mode),
+                 About, Reset Everything, Unload MKTrainerVI
+
+FAQ
+  Why is my HUD visible again?
+    Hide HUD lasts for the current session only.
+
+  Why does first person return when I put the phone away?
+    The phone can temporarily show third person. Vodka and other compatibility
+    layers may also have their own first-person setting. With the phone closed,
+    turn off both First Person options under Player > Camera & HUD and disable
+    first person in your layer. Open and close the phone again on foot. If the
+    view stays in third person, enable first person in just one place.
+
+  How do I use first person only in vehicles?
+    Leave First Person off and First Person in Vehicles on before getting in.
+    If you were already in first person, getting out keeps that view.
+
+  Why does the menu work but gameplay shortcuts don't?
+    Check Settings > Hotkeys > Pause Gameplay Hotkeys and your assigned keys.
+
+  How do I open Favourites directly?
+    Pin an action, page or saved slot with Q or X / Square. Assign a key under
+    Settings > Hotkeys > Quick Menu to open and close Favourites.
+
+  Why do prompts and ESP disappear when I close the menu?
+    Reopen the menu and turn off Settings > Recording & Privacy > Clean Recording Mode. If only
+    prompts are missing, check Settings > Input & Controls > Gameplay Prompts too.
+
+  Why are some menu items still in English?
+    Labels without a translation use English. You can change the language
+    under Settings > Language without restarting the game.
 
 Note: Back up your saves before experimenting. MKTrainerVI verifies the host
-executable before attaching and stays inactive on unsupported builds. Logs
-are written to mods\\mktrainervi\\mktrainervi.log.
+executable before attaching and stays inactive on unsupported builds.
 """
     )
 
