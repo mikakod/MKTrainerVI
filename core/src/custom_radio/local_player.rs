@@ -85,8 +85,14 @@ fn scan_rec(dir: &Path, subfolders: bool, depth: usize, out: &mut Vec<LocalTrack
     if depth > 8 {
         return;
     }
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return;
+    let rd = match std::fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(e) => {
+            if depth == 0 {
+                log!("custom_radio: cannot read folder {}: {e}", dir.display());
+            }
+            return;
+        }
     };
     for entry in rd.flatten() {
         let path = entry.path();
@@ -240,6 +246,7 @@ struct Shared {
     cmd: Mutex<Cmd>,
     cv: Condvar,
     now: Mutex<Option<LocalTrack>>,
+    scanned: AtomicBool,
     track_count: AtomicU32,
     folder: Mutex<PathBuf>,
     shuffle: AtomicBool,
@@ -264,6 +271,7 @@ impl LocalPlayer {
             cmd: Mutex::new(Cmd::None),
             cv: Condvar::new(),
             now: Mutex::new(None),
+            scanned: AtomicBool::new(false),
             track_count: AtomicU32::new(0),
             folder: Mutex::new(folder),
             shuffle: AtomicBool::new(shuffle),
@@ -276,6 +284,7 @@ impl LocalPlayer {
         let thread = std::thread::Builder::new()
             .name("mk-local-radio".into())
             .spawn(move || player_thread(s))
+            .inspect_err(|e| { log!("custom_radio: player thread failed to start: {e}"); })
             .ok();
         Self { shared, thread }
     }
@@ -365,6 +374,17 @@ impl LocalPlayer {
         self.shared.now.lock().ok().and_then(|g| g.clone())
     }
 
+    pub fn scan_status(&self) -> String {
+        use crate::lang::tr;
+        if self.thread.as_ref().is_none_or(|t| t.is_finished()) {
+            tr("player unavailable").into()
+        } else if !self.shared.scanned.load(Ordering::Acquire) {
+            tr("scanning").into()
+        } else {
+            format!("{}: {}", tr("tracks"), self.track_count())
+        }
+    }
+
     pub fn track_count(&self) -> usize {
         self.shared.track_count.load(Ordering::Relaxed) as usize
     }
@@ -425,6 +445,7 @@ fn player_thread(shared: Arc<Shared>) {
         let tracks = scan_folder(&dir, shared.subfolders.load(Ordering::Relaxed));
         log!("custom_radio: local scan '{}' -> {} track(s)", dir.display(), tracks.len());
         shared.track_count.store(tracks.len() as u32, Ordering::Relaxed);
+        shared.scanned.store(true, Ordering::Release);
         LocalQueue::new(tracks, shared.shuffle.load(Ordering::Relaxed))
     };
 
@@ -442,6 +463,7 @@ fn player_thread(shared: Arc<Shared>) {
                 let tracks = scan_folder(&dir, shared.subfolders.load(Ordering::Relaxed));
                 log!("custom_radio: local scan '{}' -> {} track(s)", dir.display(), tracks.len());
                 shared.track_count.store(tracks.len() as u32, Ordering::Relaxed);
+                shared.scanned.store(true, Ordering::Release);
                 queue = LocalQueue::new(tracks, shared.shuffle.load(Ordering::Relaxed));
             }
             Cmd::Next => {
@@ -548,6 +570,7 @@ fn player_thread(shared: Arc<Shared>) {
                     let tracks = scan_folder(&dir, shared.subfolders.load(Ordering::Relaxed));
                     log!("custom_radio: local scan '{}' -> {} track(s)", dir.display(), tracks.len());
                     shared.track_count.store(tracks.len() as u32, Ordering::Relaxed);
+                    shared.scanned.store(true, Ordering::Release);
                     queue = LocalQueue::new(tracks, shared.shuffle.load(Ordering::Relaxed));
                     if wave_active {
                         w.reset();
@@ -917,6 +940,7 @@ struct WaveHdr {
 
 const WHDR_DONE: u32 = 0x0000_0001;
 const WHDR_PREPARED: u32 = 0x0000_0002;
+const WHDR_INQUEUE: u32 = 0x10;
 const WAVE_MAPPER: u32 = 0xFFFF_FFFF;
 
 type FnWaveOutOpen = unsafe extern "system" fn(*mut *mut c_void, u32, *const WaveFormatEx, usize, usize, u32) -> u32;
@@ -936,6 +960,11 @@ pub(crate) struct WaveOut {
     buffers: Vec<Box<[u8]>>,
     headers: Vec<Box<WaveHdr>>,
     next_buf: usize,
+    warned: bool,
+}
+
+fn slot_available(flags: u32) -> bool {
+    flags & WHDR_INQUEUE == 0 && (flags & WHDR_PREPARED == 0 || flags & WHDR_DONE != 0)
 }
 
 impl WaveOut {
@@ -965,10 +994,16 @@ impl WaveOut {
                 cb_size: 0,
             };
             let mut handle: *mut c_void = std::ptr::null_mut();
-            if open(&mut handle, WAVE_MAPPER, &fmt, 0, 0, 0) != 0 || handle.is_null() {
+            let mmr = open(&mut handle, WAVE_MAPPER, &fmt, 0, 0, 0);
+            static OPEN_WARNED: AtomicBool = AtomicBool::new(false);
+            if mmr != 0 || handle.is_null() {
+                if !OPEN_WARNED.swap(true, Ordering::Relaxed) {
+                    log!("custom_radio: waveOutOpen failed mmr={mmr}");
+                }
                 return None;
             }
 
+            OPEN_WARNED.store(false, Ordering::Relaxed);
             let buf_bytes = BLOCK_FRAMES * 2 * 2;
             let mut buffers = Vec::with_capacity(NUM_BUFFERS);
             let mut headers = Vec::with_capacity(NUM_BUFFERS);
@@ -998,6 +1033,7 @@ impl WaveOut {
                 buffers,
                 headers,
                 next_buf: 0,
+                warned: false,
             })
         }
     }
@@ -1006,20 +1042,30 @@ impl WaveOut {
         let idx = self.next_buf;
         self.next_buf = (self.next_buf + 1) % self.headers.len();
 
-        // Wait until this ring buffer slot is free
-        for _ in 0..200 {
-            if (self.headers[idx].dw_flags & WHDR_PREPARED) == 0
-                || (self.headers[idx].dw_flags & WHDR_DONE) != 0
-            {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(2));
-        }
-
+        let hdr_ptr = &raw mut *self.headers[idx];
+        let size = std::mem::size_of::<WaveHdr>() as u32;
+        // WinMM updates the flags asynchronously. A timeout does not transfer ownership.
         unsafe {
-            let hdr_ptr = &mut *self.headers[idx] as *mut WaveHdr;
-            if ((*hdr_ptr).dw_flags & WHDR_PREPARED) != 0 {
-                (self.unprepare)(self.handle, hdr_ptr, std::mem::size_of::<WaveHdr>() as u32);
+            let flags = || std::ptr::read_volatile(&raw const (*hdr_ptr).dw_flags);
+            for _ in 0..200 {
+                if slot_available(flags()) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            let state = flags();
+            if !slot_available(state) {
+                if !self.warned {
+                    log!("custom_radio: waveOut buffer timeout");
+                    self.warned = true;
+                }
+                return;
+            }
+            if state & WHDR_PREPARED != 0 {
+                let rc = (self.unprepare)(self.handle, hdr_ptr, size);
+                if !self.accepted("waveOutUnprepareHeader", rc) {
+                    return;
+                }
             }
             let bytes = std::slice::from_raw_parts(samples.as_ptr() as *const u8, samples.len() * 2);
             let n = bytes.len().min(self.buffers[idx].len());
@@ -1027,36 +1073,96 @@ impl WaveOut {
             (*hdr_ptr).lp_data = self.buffers[idx].as_mut_ptr();
             (*hdr_ptr).dw_buffer_length = n as u32;
             (*hdr_ptr).dw_flags = 0;
-            if (self.prepare)(self.handle, hdr_ptr, std::mem::size_of::<WaveHdr>() as u32) == 0 {
-                (self.write)(self.handle, hdr_ptr, std::mem::size_of::<WaveHdr>() as u32);
+            let rc = (self.prepare)(self.handle, hdr_ptr, size);
+            if !self.accepted("waveOutPrepareHeader", rc) {
+                return;
             }
+            let rc = (self.write)(self.handle, hdr_ptr, size);
+            if !self.accepted("waveOutWrite", rc) {
+                // A rejected block was prepared but never queued.
+                let _ = (self.unprepare)(self.handle, hdr_ptr, size);
+                return;
+            }
+            self.warned = false;
         }
+    }
+
+    fn accepted(&mut self, operation: &str, rc: u32) -> bool {
+        if rc != 0 && !self.warned {
+            log!("custom_radio: {operation} failed mmr={rc}");
+            self.warned = true;
+        }
+        rc == 0
     }
 
     pub(crate) fn reset(&mut self) {
-        unsafe {
-            (self.reset)(self.handle);
-        }
+        let rc = unsafe { (self.reset)(self.handle) };
+        self.accepted("waveOutReset", rc);
     }
 
     pub(crate) fn close(&mut self) {
-        unsafe {
-            (self.reset)(self.handle);
-            for hdr in &mut self.headers {
-                let hdr_ptr = &mut **hdr as *mut WaveHdr;
-                if ((*hdr_ptr).dw_flags & WHDR_PREPARED) != 0 {
-                    (self.unprepare)(self.handle, hdr_ptr, std::mem::size_of::<WaveHdr>() as u32);
+        self.reset();
+        for (mut hdr, buffer) in self.headers.drain(..).zip(self.buffers.drain(..)) {
+            let ptr = &raw mut *hdr;
+            let flags = unsafe { std::ptr::read_volatile(&raw const (*ptr).dw_flags) };
+            if flags & WHDR_PREPARED != 0 {
+                let rc = unsafe { (self.unprepare)(self.handle, ptr, std::mem::size_of::<WaveHdr>() as u32) };
+                if rc != 0 {
+                    // On shutdown only: never free memory WinMM may still reference.
+                    log!("custom_radio: waveOutUnprepareHeader failed on close mmr={rc}; retaining buffer");
+                    std::mem::forget((hdr, buffer));
                 }
             }
-            (self.close)(self.handle);
-            self.handle = std::ptr::null_mut();
         }
+        let rc = unsafe { (self.close)(self.handle) };
+        if rc != 0 {
+            log!("custom_radio: waveOutClose failed mmr={rc}");
+        }
+        self.handle = std::ptr::null_mut();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn never_reuse_a_prepared_buffer_before_completion() {
+        assert!(slot_available(0));
+        assert!(slot_available(WHDR_DONE));
+        assert!(slot_available(WHDR_DONE | WHDR_PREPARED));
+        assert!(!slot_available(WHDR_PREPARED));
+        assert!(!slot_available(WHDR_PREPARED | WHDR_INQUEUE | WHDR_DONE));
+    }
+
+    #[test]
+    fn rejected_unprepare_preserves_buffer_and_later_writes_still_work() {
+        unsafe extern "system" fn reject(_: *mut c_void, _: *mut WaveHdr, _: u32) -> u32 { 33 }
+        unsafe extern "system" fn ok(_: *mut c_void, _: *mut WaveHdr, _: u32) -> u32 { 0 }
+        unsafe extern "system" fn noop(_: *mut c_void) -> u32 { 0 }
+
+        let mut data = vec![9u8; 4].into_boxed_slice();
+        let mut header: Box<WaveHdr> = Box::new(unsafe { std::mem::zeroed() });
+        header.lp_data = data.as_mut_ptr();
+        header.dw_flags = WHDR_PREPARED | WHDR_DONE;
+        let mut wave = WaveOut {
+            handle: std::ptr::null_mut(),
+            prepare: ok, unprepare: reject, write: ok, reset: noop, close: noop,
+            headers: vec![header], buffers: vec![data], next_buf: 0, warned: false,
+        };
+        wave.write(&[0, 0]);
+        assert_eq!(&*wave.buffers[0], &[9; 4]);
+        assert_eq!(wave.headers[0].dw_flags, WHDR_PREPARED | WHDR_DONE);
+        assert!(wave.warned);
+        wave.unprepare = ok;
+        wave.write(&[0, 0]);
+        assert_eq!(&*wave.buffers[0], &[0; 4]);
+        assert!(!wave.warned);
+        wave.write = reject;
+        wave.write(&[1, 1]);
+        assert!(wave.warned);
+        wave.close();
+    }
 
     #[test]
     fn parses_artist_and_title_from_filename() {

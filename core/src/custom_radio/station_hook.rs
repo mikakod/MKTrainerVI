@@ -13,7 +13,7 @@ use crate::log;
 use crate::mem::{ptr_ok, read};
 use crate::scriptthread::game_base;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 
 pub const CUSTOM_STATION_KEY: u32 = 0x8aa1_5692; // WKTT
 pub const CUSTOM_STATION_INDEX: usize = 20;
@@ -48,15 +48,33 @@ static ORIGINAL_STATION: AtomicU64 = AtomicU64::new(0);
 static REPLACEMENT_STATION: AtomicU64 = AtomicU64::new(0);
 
 fn matches(addr: u64, expected: &[u8]) -> bool {
-    if !ptr_ok(addr) {
+    // Instruction signatures can start at any byte, unlike aligned object pointers.
+    // Keep the entire read within the same user address range as ptr_ok.
+    if expected.is_empty() || addr < 0x1_0000
+        || addr.checked_add(expected.len() as u64).is_none_or(|end| end > (1u64 << 47))
+    {
         return false;
     }
-    for (i, &b) in expected.iter().enumerate() {
-        if read::<u8>(addr + i as u64) != Some(b) {
-            return false;
-        }
+    crate::mem::read_bytes(addr, expected.len()).as_deref() == Some(expected)
+}
+
+#[test]
+fn radio_signatures_match_at_byte_boundaries_only_when_exact() {
+    #[repr(align(4))]
+    struct Code([u8; 8]);
+    let code = Code([1, 2, 3, 4, 5, 6, 7, 8]);
+    let base = code.0.as_ptr() as u64;
+    for offset in 0..4 {
+        let addr = base + offset as u64;
+        let mut bytes = code.0[offset..offset + 4].to_vec();
+        assert!(matches(addr, &bytes));
+        bytes[3] ^= 1;
+        assert!(!matches(addr, &bytes));
     }
-    true
+    assert!(!matches(base, &[]));
+    assert!(!matches(0, &[1]));
+    assert!(!matches((1u64 << 47) - 1, &[1, 2]));
+    assert!(!matches(u64::MAX, &[1]));
 }
 
 fn signatures_ok(base: u64) -> bool {
@@ -295,6 +313,7 @@ pub struct WorldEmitter {
     pub pos: [f32; 3],
     pub max_distance: f32,
     pub is_frontend: bool,
+    pub is_static: bool,
 }
 
 pub fn replacement_station() -> u64 {
@@ -328,7 +347,8 @@ pub fn emitter_is_active_wktt(emitter: u64) -> bool {
     let on = read::<u8>(emitter + EMITTER_ON_OFFSET).unwrap_or(0);
     let state = read::<u32>(emitter + EMITTER_STATE_OFFSET).unwrap_or(0);
     let st = read::<u64>(emitter + EMITTER_STATION_OFFSET).unwrap_or(0);
-    station_is_custom(st) && (on == 1 || (1..=4).contains(&state))
+    let custom = station_is_custom(st);
+    custom && (on == 1 || (1..=4).contains(&state))
 }
 
 pub fn world_emitters_supported(base: u64) -> bool {
@@ -373,6 +393,15 @@ pub fn active_wktt_world_emitters() -> Vec<WorldEmitter> {
     }
 
     let mut out = Vec::new();
+    collect_primary_wktt_emitters(base, &mut out);
+    collect_static_cluster_wktt_emitters(base, &mut out);
+    collect_object_pool_wktt_emitters(base, &mut out);
+    out
+}
+
+// An empty primary table says nothing about the independent cluster and object pools.
+// Release the primary lock before entering either of those collectors.
+fn collect_primary_wktt_emitters(base: u64, out: &mut Vec<WorldEmitter>) {
     unsafe {
         let enter: extern "C" fn(*mut std::ffi::c_void) =
             std::mem::transmute((base + ENTER_LOCK_CODE) as usize);
@@ -385,7 +414,7 @@ pub fn active_wktt_world_emitters() -> Vec<WorldEmitter> {
         let count = read::<u32>(base + WORLD_EMITTER_COUNT_RVA).unwrap_or(0).min(512);
         let arr = read::<u64>(base + WORLD_EMITTER_ARRAY_RVA).unwrap_or(0);
         if count == 0 || arr == 0 || !ptr_ok(arr) {
-            return out;
+            return;
         }
 
         let pos_fn: unsafe extern "system" fn(u64, *mut [f32; 4]) -> *mut [f32; 4] =
@@ -432,29 +461,15 @@ pub fn active_wktt_world_emitters() -> Vec<WorldEmitter> {
                     f(emitter) != 0
                 });
 
-            {
-                static SEEN: Mutex<Vec<u64>> = Mutex::new(Vec::new());
-                if let Ok(mut seen) = SEEN.lock() {
-                    if !seen.contains(&emitter) && seen.len() < 32 {
-                        seen.push(emitter);
-                        log!(
-                            "custom_radio: detected WKTT world emitter {emitter:#x} pos=({:.1}, {:.1}, {:.1}) max_dist={max_distance:.1} frontend={is_frontend}",
-                            pos[0], pos[1], pos[2]
-                        );
-                    }
-                }
-            }
 
             out.push(WorldEmitter {
                 pos,
                 max_distance,
                 is_frontend,
+                is_static: false,
             });
         }
     }
-    collect_static_cluster_wktt_emitters(base, &mut out);
-    collect_object_pool_wktt_emitters(base, &mut out);
-    out
 }
 
 // ---------------------------------------------------------------------------
@@ -483,6 +498,70 @@ fn obj_radio_pool_supported(base: u64) -> bool {
             && matches(base + OBJ_POOL_UPDATE_RVA, SIG_LOOP)
             && matches(base + OBJ_COMP_UPDATE_RVA, SIG_COMP)
     })
+}
+
+// Only cache a single block within this scan. Never read beyond the pool or
+// treat an unreadable block as empty. Unlocked callers recheck live candidates.
+pub(crate) fn radio_pool_candidates<const RECHECK: bool>(
+    flags: u64, count: u32, mask: u32,
+) -> impl Iterator<Item = u64> {
+    const BLOCK: u64 = 64;
+    let end = u64::from(count.min(65536));
+    let mut block = None;
+    let mut occupied = 0;
+    (0..end).filter(move |&i| {
+        let offset = i % BLOCK;
+        if offset == 0 {
+            // Dense unlocked blocks save few calls. Use individual reads for
+            // the next block until at least a quarter of slots are empty.
+            let dense = RECHECK && occupied > BLOCK * 3 / 4;
+            occupied = 0;
+            block = if !dense && end - i >= BLOCK {
+                read::<[u32; BLOCK as usize]>(flags + i * 4)
+            } else {
+                None
+            };
+        }
+        if let Some(values) = &block {
+            if values[offset as usize] & mask != mask {
+                return false;
+            }
+            if !RECHECK {
+                return true;
+            }
+        }
+        let live = read::<u32>(flags + i * 4).unwrap_or(0) & mask == mask;
+        if RECHECK && live {
+            occupied += 1;
+        }
+        live
+    })
+}
+
+#[test]
+fn radio_pool_candidates_match_scalar_scan() {
+    let flags: Vec<u32> = (0..65540).map(|i| [0, 1, 4, 5, 7][i % 5]).collect();
+    for count in [0, 1, 63, 64, 65, 127, 128, 129, 65540] {
+        let expected = flags.iter().take(count.min(65536)).enumerate()
+            .filter_map(|(i, &v)| (v & 5 == 5).then_some(i as u64));
+        let addr = flags.as_ptr() as u64;
+        assert!(radio_pool_candidates::<false>(addr, count as u32, 5).eq(expected.clone()));
+        assert!(radio_pool_candidates::<true>(addr, count as u32, 5).eq(expected));
+    }
+    let mut dense = [1u32; 192];
+    dense[64..128].fill(0);
+    assert!(radio_pool_candidates::<true>(dense.as_ptr() as u64, 192, 1).eq((0..64).chain(128..192)));
+    assert_eq!(radio_pool_candidates::<false>(0, 64, 1).count(), 0);
+}
+
+#[test]
+fn unlocked_radio_scan_rechecks_removed_vehicles() {
+    let mut flags = [1u32; 64];
+    let mut scan = radio_pool_candidates::<true>(flags.as_ptr() as u64, 64, 1);
+    assert_eq!(scan.next(), Some(0));
+    flags[1] = 0;
+    std::hint::black_box(&flags);
+    assert_eq!(scan.next(), Some(2));
 }
 
 fn collect_object_pool_wktt_emitters(base: u64, out: &mut Vec<WorldEmitter>) {
@@ -529,10 +608,7 @@ fn collect_object_pool_wktt_emitters(base: u64, out: &mut Vec<WorldEmitter>) {
             p.iter().all(|x| x.is_finite()) && p[0].abs() + p[1].abs() + p[2].abs() >= 0.01
         };
 
-        for i in 0..u64::from(cap) {
-            if read::<u32>(flags + i * 4).unwrap_or(0) & occ != occ {
-                continue;
-            }
+        for i in radio_pool_candidates::<false>(flags, cap, occ) {
             let comp = storage + i * elem;
             let vt = read::<u64>(comp).unwrap_or(0);
             if vt == 0 || !ptr_ok(vt) {
@@ -552,7 +628,6 @@ fn collect_object_pool_wktt_emitters(base: u64, out: &mut Vec<WorldEmitter>) {
 
             let on = read::<u8>(emitter + EMITTER_ON_OFFSET).unwrap_or(0);
             let state = read::<u32>(emitter + EMITTER_STATE_OFFSET).unwrap_or(0);
-            let e388 = read::<u32>(emitter + 0x388).unwrap_or(0);
 
             let parent = read::<u64>(emitter + EMITTER_PARENT_OFFSET).unwrap_or(0);
             let mut pos = if parent == 0 {
@@ -578,18 +653,6 @@ fn collect_object_pool_wktt_emitters(base: u64, out: &mut Vec<WorldEmitter>) {
             }
             let Some(pos) = pos else { continue };
 
-            {
-                static SEEN_OBJ: Mutex<Vec<u64>> = Mutex::new(Vec::new());
-                if let Ok(mut seen) = SEEN_OBJ.lock() {
-                    if !seen.contains(&emitter) && seen.len() < 32 {
-                        seen.push(emitter);
-                        log!(
-                            "custom_radio: detected WKTT object boombox/stereo emitter {emitter:#x} pos=({:.1}, {:.1}, {:.1}) on={on} state={state} e388={e388}",
-                            pos[0], pos[1], pos[2]
-                        );
-                    }
-                }
-            }
 
             if !(on == 1 || (1..=4).contains(&state)) {
                 continue;
@@ -619,6 +682,7 @@ fn collect_object_pool_wktt_emitters(base: u64, out: &mut Vec<WorldEmitter>) {
                 pos,
                 max_distance: 28.0,
                 is_frontend,
+                is_static: false,
             });
         }
     }
@@ -707,13 +771,14 @@ fn collect_static_cluster_wktt_emitters(base: u64, out: &mut Vec<WorldEmitter>) 
                 },
             };
 
-            let dup = out.iter().any(|w| {
+            if let Some(existing) = out.iter_mut().find(|w| {
                 let dx = w.pos[0] - pos[0];
                 let dy = w.pos[1] - pos[1];
                 let dz = w.pos[2] - pos[2];
                 dx * dx + dy * dy + dz * dz < 0.25 * 0.25
-            });
-            if dup {
+            }) {
+                // Keep the primary entry's range when both registries report this speaker.
+                existing.is_static = true;
                 continue;
             }
 
@@ -729,26 +794,12 @@ fn collect_static_cluster_wktt_emitters(base: u64, out: &mut Vec<WorldEmitter>) 
                     })
             };
 
-            {
-                static SEEN_STATIC: Mutex<Vec<u64>> = Mutex::new(Vec::new());
-                if let Ok(mut seen) = SEEN_STATIC.lock() {
-                    if !seen.contains(&emitter) && seen.len() < 32 {
-                        seen.push(emitter);
-                        let on = read::<u8>(emitter + EMITTER_ON_OFFSET).unwrap_or(0);
-                        let state = read::<u32>(emitter + EMITTER_STATE_OFFSET).unwrap_or(0);
-                        let e388 = read::<u32>(emitter + 0x388).unwrap_or(0);
-                        log!(
-                            "custom_radio: detected WKTT static cluster emitter {emitter:#x} pos=({:.1}, {:.1}, {:.1}) on={on} state={state} e388={e388} frontend={is_frontend}",
-                            pos[0], pos[1], pos[2]
-                        );
-                    }
-                }
-            }
 
             out.push(WorldEmitter {
                 pos,
                 max_distance: 28.0,
                 is_frontend,
+                is_static: true,
             });
         }
     }
@@ -780,4 +831,3 @@ pub fn vehicle_ptr_emitter(veh_ptr: u64) -> Option<u64> {
         None
     }
 }
-

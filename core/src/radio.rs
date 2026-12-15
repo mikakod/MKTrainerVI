@@ -2,13 +2,13 @@
 //
 // A station is its 32-bit key hash; every radio command here takes it. The tuned
 // station and its track (live sound-name hash from GET_CURRENT_TRACK_SOUND_NAME)
-// are read from the running game — nothing about the radio ships with the
+// are read from the running game â€” nothing about the radio ships with the
 // trainer. Optional radio_names.txt / radio_songs.txt beside the log name
 // hashes and feed Find Song. Catalog joaats often differ from live capture
 // ids; play expands through hear-cache, Saved slots, title overlap, and
-// settings radioaliasN. Heard replay uses type-0x0F pending + rem+ε + drain
+// settings radioaliasN. Heard replay uses type-0x0F pending + rem+Îµ + drain
 // (not native force / type 0x12). Artist/song labels come from the vehicle
-// radio emitter via _FIND_ENTITY_RADIO_* → _CREATE_LOCALIZED_TEXT.
+// radio emitter via _FIND_ENTITY_RADIO_* â†’ _CREATE_LOCALIZED_TEXT.
 // Research: research/RADIO.md.
 
 use crate::lang::tr;
@@ -29,7 +29,7 @@ const _GET_CURRENT_TRACK_TIME: u64 = 0x9F04_FC8D_DB7D_C4CA;
 const _GET_CURRENT_TRACK_DURATION: u64 = 0xBD16_1DCE_A282_7A85;
 const _SKIP_RADIO_CURRENT_TRACK_TO_TIME: u64 = 0xB5F3_6A82_7459_0B89;
 const _GET_CURRENT_TRACK_TIME_REMAINING: u64 = 0xC5B4_8E0F_BDE6_25BF;
-// Global ~300 s step on every station — do not use for Skip To Next Song.
+// Global ~300 s step on every station â€” do not use for Skip To Next Song.
 #[allow(dead_code)]
 const SKIP_RADIO_FORWARD: u64 = 0x71D1_63DA_9224_4226;
 const _FORCE_RADIO_STATION_TRACK: u64 = 0x998A_94AA_11CD_5714;
@@ -47,9 +47,9 @@ const _FIND_ENTITY_RADIO_SONG_TEXT: u64 = 0x2698_153D_BC2B_0B9A;
 const _CREATE_LOCALIZED_TEXT: u64 = 0x2383_CE86_E9D5_2467;
 const _IS_LOCALIZED_TEXT_EMPTY: u64 = 0x018E_AFFA_A2C5_01E5;
 const DOES_TEXT_LABEL_EXIST: u64 = 0x8BA6_C1B4_5C84_9525;
-/// `(char* labelName, size) -> managed string` — useful once `%dA`/`%dS` is inverted.
+/// `(char* labelName, size) -> managed string` â€” useful once `%dA`/`%dS` is inverted.
 const _TEXT_LABEL_TO_STRING: u64 = 0x1DB1_E7D1_420C_2FDB;
-/// `(managedString, char* dest, size)` — copies the managed string into a C buffer.
+/// `(managedString, char* dest, size)` â€” copies the managed string into a C buffer.
 const _STRING_TO_TEXT_LABEL: u64 = 0x05F3_3D59_1702_14EA;
 /// Vehicle / entity station setter (replaces GTA V `SET_VEH_RADIO_STATION`).
 /// Looks up RadioStationSettings (type 0x36) by the station key hash.
@@ -80,6 +80,17 @@ struct Snapshot {
 static SNAP: Mutex<Snapshot> = Mutex::new(Snapshot { station: None, track: None, retuning: false });
 
 static STATIONS: Mutex<Vec<(u32, String)>> = Mutex::new(Vec::new());
+static PARKED: AtomicBool = AtomicBool::new(true);
+
+pub fn parked_line() -> &'static str {
+    if PARKED.load(Ordering::Relaxed) { tr("on") } else { tr("off") }
+}
+
+pub fn toggle_parked() -> String {
+    PARKED.fetch_xor(true, Ordering::Relaxed);
+    format!("{}: {}", tr("Radio with Engine Off"), parked_line())
+}
+
 static POWER: AtomicBool = AtomicBool::new(true);
 // A held station: the key hash and the seconds the song is pinned at. The
 // game's own freeze flag only locks the schedule against script skips, so a
@@ -102,27 +113,27 @@ static HEARD: Mutex<Vec<Heard>> = Mutex::new(Vec::new());
 /// Recent live tracks per station (newest last). Negative station-clock only
 /// restarts the current song; Skip Previous plays the prior entry here.
 static TRACK_HIST: Mutex<Vec<(u32, u32)>> = Mutex::new(Vec::new());
-/// Label hashes → display strings resolved live from the game's text table.
+/// Label hashes â†’ display strings resolved live from the game's text table.
 /// Empty string means "tried and failed" so refresh does not re-CREATE every tick.
 static LABEL_CACHE: std::sync::OnceLock<Mutex<HashMap<u32, String>>> = std::sync::OnceLock::new();
-/// Live sound-name hash → display title. Survives in settings as `radiolivetitleN`.
+/// Live sound-name hash â†’ display title. Survives in settings as `radiolivetitleN`.
 /// Find Song expands catalog rows through this cache by title overlap.
 static LIVE_TITLES: std::sync::OnceLock<Mutex<HashMap<u32, String>>> = std::sync::OnceLock::new();
-/// Live sound-name hash → the station it plays on. The "correct path" for a
-/// learned song is (station, live id) — Find Song needs both to tune and play.
+/// Live sound-name hash â†’ the station it plays on. The "correct path" for a
+/// learned song is (station, live id) â€” Find Song needs both to tune and play.
 /// Persisted alongside the title as `radiolivetitleN=liveHex,stationHex,title`.
 static LIVE_STATION: std::sync::OnceLock<Mutex<HashMap<u32, u32>>> = std::sync::OnceLock::new();
-/// Catalog id ↔ live capture id (both directions). Find Song's joaat("RHYNO") is
+/// Catalog id â†” live capture id (both directions). Find Song's joaat("RHYNO") is
 /// not what `GET_CURRENT_TRACK_SOUND_NAME` returns; once linked, play uses the live
 /// type-0x0F row and Saved rows can show the catalog title.
 static ALIASES: std::sync::OnceLock<Mutex<HashMap<u32, u32>>> = std::sync::OnceLock::new();
-/// Schedule label index → `(Artist - Song, failed_at)`, resolved once per
+/// Schedule label index â†’ `(Artist - Song, failed_at)`, resolved once per
 /// index from the game's own `%dA`/`%dS` text labels. `None` title with a
 /// recent `failed_at` = "tried and failed for now"; a stale failure is
 /// re-attempted (the song's text may have streamed in since).
 static INDEX_TITLES: std::sync::OnceLock<Mutex<HashMap<u32, (Option<String>, Option<std::time::Instant>)>>> =
     std::sync::OnceLock::new();
-/// Last Find Song / play that had no type-0x0F — if the next successful play on
+/// Last Find Song / play that had no type-0x0F â€” if the next successful play on
 /// the same station lands soon after, treat that live hash as the catalog alias.
 static LAST_FAIL: Mutex<Option<(u32, u32, String, std::time::Instant)>> = Mutex::new(None);
 
@@ -161,7 +172,7 @@ fn label_tokens(s: &str) -> Vec<String> {
 }
 
 /// True when one title's words are covered by the other (order-independent).
-/// `"RHYNO - Travis Scott"` ↔ `"Travis Scott - Rhyno"`.
+/// `"RHYNO - Travis Scott"` â†” `"Travis Scott - Rhyno"`.
 fn labels_overlap(a: &str, b: &str) -> bool {
     tokens_overlap(&label_tokens(a), &label_tokens(b))
 }
@@ -281,7 +292,7 @@ fn live_title_of(track: u32) -> Option<String> {
 }
 
 /// Lowercase joaat of `"%dA"` / `"%dS"` for track-index artist/song labels.
-/// Live indices run well past 1k (logs saw 1515…15100); build once.
+/// Live indices run well past 1k (logs saw 1515â€¦15100); build once.
 fn index_label_name(hash: u32) -> Option<String> {
     static MAP: std::sync::OnceLock<HashMap<u32, String>> = std::sync::OnceLock::new();
     let map = MAP.get_or_init(|| {
@@ -298,7 +309,7 @@ fn index_label_name(hash: u32) -> Option<String> {
 }
 
 /// Packed radio string tables are often byte-aligned, not 4-byte (live Don Da
-/// Da / 1593A sat at `…993b`). `ptr_ok`'s align check would skip them.
+/// Da / 1593A sat at `â€¦993b`). `ptr_ok`'s align check would skip them.
 fn string_ptr_ok(at: u64) -> bool {
     at >= 0x1_0000 && (at >> 47) == 0
 }
@@ -317,7 +328,7 @@ fn read_cstr(p: u64) -> Option<String> {
     sanitize_title(&scrub_gxt(raw))
 }
 
-/// Strip GXT control codes (`~n~`, `~COLOR_…~`, …) and collapse whitespace.
+/// Strip GXT control codes (`~n~`, `~COLOR_â€¦~`, â€¦) and collapse whitespace.
 fn scrub_gxt(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars();
@@ -336,7 +347,7 @@ fn scrub_gxt(s: &str) -> String {
 }
 
 /// Radio UI titles are Latin song/artist names. Reject mis-decoded LocalizedText
-/// junk (live saw `` `Ա `` from a bad script-string layout read, and `@YMn` /
+/// junk (live saw `` `Ô± `` from a bad script-string layout read, and `@YMn` /
 /// `@ZMn` placeholders that poisoned Saved Tracks when the real string sat
 /// behind an unaligned pool per-object pointer).
 fn sanitize_title(s: &str) -> Option<String> {
@@ -354,7 +365,7 @@ fn sanitize_title(s: &str) -> Option<String> {
         } else if c == '#' {
             // "#1 Stunna" etc.
         } else {
-            // `@YMn`, backticks, non-ASCII mojibake, …
+            // `@YMn`, backticks, non-ASCII mojibake, â€¦
             weird += 1;
         }
     }
@@ -366,7 +377,7 @@ fn sanitize_title(s: &str) -> Option<String> {
     if lower.starts_with("track ") || lower == "-" || lower.contains('`') || lower.contains('@') {
         return None;
     }
-    // Tiny all-caps codes from a truncated read (live: "UH38") — real titles
+    // Tiny all-caps codes from a truncated read (live: "UH38") â€” real titles
     // are almost always longer once both halves join as "Artist - Song".
     let compact: String = t.chars().filter(|c| !c.is_ascii_whitespace()).collect();
     if compact.len() <= 4 && compact.chars().any(|c| c.is_ascii_digit()) {
@@ -382,7 +393,7 @@ fn is_sane_title(s: &str) -> bool {
 /// Scan raw pool bytes for a plausible title: some `_CREATE_LOCALIZED_TEXT`
 /// objects keep the text in a small pool block behind `+0x18` with no clear
 /// header the generic probes recognize (live 0.0.16: blocks at
-/// `0x26e4ceXXX`, ~0x30–0x40 stride). Longest printable UTF-8 run wins;
+/// `0x26e4ceXXX`, ~0x30â€“0x40 stride). Longest printable UTF-8 run wins;
 /// `sanitize_title` keeps binary junk from ever passing.
 fn scan_title_bytes(bytes: &[u8]) -> Option<String> {
     let mut best: Option<String> = None;
@@ -410,8 +421,8 @@ fn scan_title_bytes(bytes: &[u8]) -> Option<String> {
 }
 
 /// Live dump layout of the small pool block behind a LocalizedText `+0x18`
-/// (Don Da Da / 1593A, 0.0.16): `{shared_ptr, 1, per_object_ptr, 0, …, label_hash}`.
-/// The printable title is not inline — it sits behind `per_object` at `+0x10`.
+/// (Don Da Da / 1593A, 0.0.16): `{shared_ptr, 1, per_object_ptr, 0, â€¦, label_hash}`.
+/// The printable title is not inline â€” it sits behind `per_object` at `+0x10`.
 fn pool_block_per_object(bytes: &[u8]) -> Option<u64> {
     if bytes.len() < 0x18 {
         return None;
@@ -501,7 +512,7 @@ fn managed_string_to_text(managed: u64) -> Option<String> {
     if !ptr_ok(managed) {
         return None;
     }
-    // Fixed buffer in .bss — some natives dislike transient stack dest pointers.
+    // Fixed buffer in .bss â€” some natives dislike transient stack dest pointers.
     static DEST: Mutex<[u8; 96]> = Mutex::new([0; 96]);
     {
         let mut buf = DEST.lock().unwrap_or_else(|p| p.into_inner());
@@ -592,24 +603,9 @@ fn read_script_string(obj: u64) -> Option<String> {
         })
 }
 
-fn dump_label_obj(hash: u32, obj: u64) {
-    use crate::mem::{ptr_ok, read};
-    static DUMPED: Mutex<Vec<u32>> = Mutex::new(Vec::new());
-    let mut seen = DUMPED.lock().unwrap_or_else(|p| p.into_inner());
-    if seen.contains(&hash) || seen.len() >= 256 {
-        return;
-    }
-    seen.push(hash);
-    let mut parts = Vec::new();
-    for off in (0u64..0x40).step_by(8) {
-        let v = read::<u64>(obj + off).unwrap_or(0);
-        parts.push(format!("+{off:02x}={v:016x}{}", if ptr_ok(v) { "*" } else { "" }));
-    }
-    crate::log!("radio: label {hash:08x} obj={obj:x} {}", parts.join(" "));
-}
 
 /// Turn a text-label hash into the game's localized string. Successes cache
-/// forever; **failures are retryable** — the game streams a song's text with
+/// forever; **failures are retryable** â€” the game streams a song's text with
 /// its schedule block, so a label that reads as unreadable before the song
 /// plays often resolves once it becomes current. A failed attempt only
 /// suppresses re-tries for `retry_after` (live proof: playing a whole saved
@@ -664,14 +660,13 @@ fn resolve_label_retrying(hash: u32, retry_after: Duration) -> Option<String> {
         failed.get(&hash).map_or(0, |&(_, n)| n)
     };
     let text = crate::scriptthread::call(move || {
-        use crate::mem::{ptr_ok, read, read_bytes};
         use crate::scriptthread::native;
         // Only the first couple of attempts per label log their failure
         // detail; retries are quiet until one of them succeeds.
-        let verbose = attempts < 2;
+        let verbose = false;
         let exists = native(DOES_TEXT_LABEL_EXIST, &[u64::from(hash)]).is_some_and(|r| r[0] & 0xff != 0);
-        // Prefer `%dA`/`%dS` → TEXT_LABEL_TO_STRING: CREATE_LOCALIZED_TEXT's
-        // object layout was mis-read as junk (`` `Ա ``) and poisoned Saved titles.
+        // Prefer `%dA`/`%dS` â†’ TEXT_LABEL_TO_STRING: CREATE_LOCALIZED_TEXT's
+        // object layout was mis-read as junk (`` `Ô± ``) and poisoned Saved titles.
         if let Some(name) = index_label_name(hash) {
             // Label names like "1515A" / "15100S" need a NUL-terminated buffer.
             let mut buf = [0u8; 24];
@@ -726,26 +721,6 @@ fn resolve_label_retrying(hash: u32, retry_after: Duration) -> Option<String> {
                 }
                 if verbose && let Some(probe) = rejected {
                     crate::log!("radio: label {hash:08x} localized junk rejected ({probe:?})");
-                }
-                if verbose {
-                    dump_label_obj(hash, obj);
-                    // Live layout: text sits behind +0x18 → block → +0x10
-                    // per-object. Dump the block and the followed pointer.
-                    if let Some(p) = read::<u64>(obj + 0x18).filter(|&p| p != 0 && ptr_ok(p))
-                        && let Some(bytes) = read_bytes(p, 0x60)
-                    {
-                        let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ");
-                        crate::log!("radio: label {hash:08x} pool {p:x} [{hex}]");
-                        if let Some(inner) = pool_block_per_object(&bytes) {
-                            crate::log!("radio: label {hash:08x} pool +0x10 -> {inner:x}");
-                            if let Some(ib) = read_bytes(inner, 0x40) {
-                                let ihex: String =
-                                    ib.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ");
-                                crate::log!("radio: label {hash:08x} per-object [{ihex}]");
-                            }
-                        }
-                    }
-                    crate::log!("radio: label {hash:08x} create ok but string unread/insane (exists={exists})");
                 }
             } else if verbose {
                 crate::log!("radio: label {hash:08x} create empty (exists={exists})");
@@ -953,7 +928,7 @@ fn play_hashes(track: u32, label: &str) -> Vec<u32> {
             out.push(h);
         }
     };
-    // Catalog joaat("RHYNO") ↔ live capture, once learned.
+    // Catalog joaat("RHYNO") â†” live capture, once learned.
     if let Some(a) = alias_of(track) {
         push(&mut v, a);
     }
@@ -1016,7 +991,7 @@ fn play_hashes(track: u32, label: &str) -> Vec<u32> {
                 }
             }
         }
-        // Live title cache: Find Song "Xanny Family - Future" → live 31721604.
+        // Live title cache: Find Song "Xanny Family - Future" â†’ live 31721604.
         let cached: Vec<(u32, String)> = live_titles()
             .lock()
             .unwrap_or_else(|p| p.into_inner())
@@ -1044,7 +1019,7 @@ pub fn refresh() {
     refresh_ex(true);
 }
 
-/// Snapshot + title learn. `scan` runs the schedule window harvest — skip it on
+/// Snapshot + title learn. `scan` runs the schedule window harvest â€” skip it on
 /// the play-job success path: those label resolves are `scriptthread::call`-
 /// bound (5 s each) and were what left "still starting the previous song"
 /// stuck after a live land (0.0.16 Don Da Da / e0779562).
@@ -1078,7 +1053,7 @@ fn refresh_ex(scan: bool) {
         } else if let Some(title) = live_title_of(t) {
             remember_live_title(Some(h), t, &title);
         } else if let Some(cat) = alias_of(t) {
-            // Already linked catalog↔live: show the catalog title on Saved rows.
+            // Already linked catalogâ†”live: show the catalog title on Saved rows.
             let title = track_name_files(cat);
             if is_sane_title(&title) {
                 remember_live_title(Some(h), t, &title);
@@ -1127,7 +1102,7 @@ pub fn station_line() -> String {
 }
 
 /// Row label: artist and song for what is playing (titles from live cache / files).
-/// Untitled airtime (hash-only / no sane Artist - Song) is ads/talk — show Intermission.
+/// Untitled airtime (hash-only / no sane Artist - Song) is ads/talk â€” show Intermission.
 pub fn now_line() -> String {
     if crate::custom_radio::is_tuned() {
         return crate::custom_radio::now_playing().unwrap_or_else(|| tr("Custom Radio").into());
@@ -1257,14 +1232,14 @@ fn now_playing_labels() -> Option<(String, String)> {
         return None;
     }
     // The current song's text is streamed in with it, so retry failures fast
-    // here — a label the schedule scan could not read while the song was
+    // here â€” a label the schedule scan could not read while the song was
     // still queued resolves once it actually plays.
     let artist = resolve_label_current(a)?;
     let song = resolve_label_current(s)?;
     Some((artist, song))
 }
 
-/// Match a live title to catalog rows on this station and remember catalog↔live.
+/// Match a live title to catalog rows on this station and remember catalogâ†”live.
 fn learn_catalog_alias(station: u32, live: u32, title: &str) {
     let Some(title) = sanitize_title(title) else { return };
     set_heard_label(live, &title);
@@ -1312,7 +1287,7 @@ pub fn report() -> String {
         _ => return no_station(),
     };
     match named {
-        Some((artist, song)) => format!("{base} — {artist} - {song}"),
+        Some((artist, song)) => format!("{base} â€” {artist} - {song}"),
         None => base,
     }
 }
@@ -1361,7 +1336,7 @@ pub fn nudge(delta: f32) -> String {
 }
 
 /// Station clock step on this station only (`[station+0x3a8]`). Negative rewinds.
-/// Do **not** use `SKIP_RADIO_FORWARD` for next-song — it adds a fixed ~300 s
+/// Do **not** use `SKIP_RADIO_FORWARD` for next-song â€” it adds a fixed ~300 s
 /// step to every station and lands mid-track in the schedule.
 fn station_clock(h: u32, sec: f32) -> bool {
     with_station(move |st| {
@@ -1498,7 +1473,7 @@ pub fn skip_song() -> String {
 }
 
 /// Previous song: live negative station-clock only restarts the current track
-/// (confirmed on 1.0.2.1 — `-time` / `-120` leave the same sound-name at 0:00).
+/// (confirmed on 1.0.2.1 â€” `-time` / `-120` leave the same sound-name at 0:00).
 /// Play the prior heard track on this station via the same pending path as Saved.
 pub fn skip_song_back() -> String {
     if crate::custom_radio::is_tuned() {
@@ -1566,7 +1541,7 @@ fn wheel() -> Vec<(u32, String)> {
 }
 
 /// Player ped handle, plus the vehicle they are using when there is one
-/// (vehicle first — car radio is the usual listener).
+/// (vehicle first â€” car radio is the usual listener).
 fn radio_entities() -> Vec<[u64; 2]> {
     crate::scriptthread::call(|| {
         use crate::scriptthread::{PLAYER_PED_ID, native};
@@ -1582,14 +1557,14 @@ fn radio_entities() -> Vec<[u64; 2]> {
     .unwrap_or_default()
 }
 
-/// Live logs: `_CHANGE_ENTITY_RADIO_STATION(stationHash)` always returns 0 —
+/// Live logs: `_CHANGE_ENTITY_RADIO_STATION(stationHash)` always returns 0 â€”
 /// arg1 is looked up as type `0x36` and station keys are not in that pool (Kerosene:
 /// genre-like list). Tune the active listener audio the same way the native's
 /// success path does, but pass the station object from `0x9c9040` directly.
 ///
 /// In a vehicle that is the vehicle audio entity. On foot with Clef earbuds /
 /// headphones, `0x0183_B4C0` on the ped (type byte 3) resolves to the same
-/// player radio emitter `_GET_PLAYER_RADIO_STATION_HASH` reads — so Next /
+/// player radio emitter `_GET_PLAYER_RADIO_STATION_HASH` reads â€” so Next /
 /// Previous Station must use the ped when there is no vehicle.
 fn set_station_engine(station: u32) -> bool {
     crate::scriptthread::call(move || {
@@ -1630,13 +1605,13 @@ fn set_station_engine(station: u32) -> bool {
         } else if audio_from_player != 0 {
             audio_from_player
         } else {
-            crate::log!("radio: set_station engine — no {via} audio (physical={physical:x})");
+            crate::log!("radio: set_station engine â€” no {via} audio (physical={physical:x})");
             return Some(false);
         };
         let by_hash: unsafe extern "system" fn(u64, u32) -> u64 = unsafe { std::mem::transmute(base + STATION_BY_HASH_RVA) };
         let station_obj = unsafe { by_hash(mgr, station) };
         if station_obj == 0 {
-            crate::log!("radio: set_station engine — 0x9c9040 missed {station:08x}");
+            crate::log!("radio: set_station engine â€” 0x9c9040 missed {station:08x}");
             return Some(false);
         }
 
@@ -1682,10 +1657,10 @@ fn set_station(station: u32) -> bool {
         return true;
     }
     if radio_entities().is_empty() {
-        crate::log!("radio: set_station {station:08x} — no ped handle");
+        crate::log!("radio: set_station {station:08x} â€” no ped handle");
         return false;
     }
-    // Engine apply can return true without the listener hash changing — still
+    // Engine apply can return true without the listener hash changing â€” still
     // fall through to CHANGE / longer poll / PAD (see tune_to).
     let engine_ok = set_station_engine(station);
     let wait_land = |steps: usize| -> bool {
@@ -1738,7 +1713,7 @@ fn tune_to(target: u32) -> bool {
     if with_station(|h| Some(h)).is_some_and(|h| same_station(h, target)) {
         return true;
     }
-    // Two engine/CHANGE attempts — the first apply often races a retune window.
+    // Two engine/CHANGE attempts â€” the first apply often races a retune window.
     if set_station(target) || set_station(target) {
         return true;
     }
@@ -1761,7 +1736,7 @@ fn tune_to(target: u32) -> bool {
             match with_station(|h| Some(h)) {
                 Some(h) => h,
                 None => {
-                    crate::log!("radio: tune_to {target:08x} — no listener hash for PAD");
+                    crate::log!("radio: tune_to {target:08x} â€” no listener hash for PAD");
                     return false;
                 }
             }
@@ -1849,7 +1824,7 @@ fn force_hashes(track: u32) -> Vec<u32> {
 const POOL_STORE_RVA: u64 = 0x4DDB_100;
 const POOL_LOOKUP_RVA: u64 = 0x4E7E_0F0;
 /// Pending next-track slots on the station object (consumed by `0x245E880` /
-/// the selector at `0x245DEAA`). Soft request — no freeze, no queue append.
+/// the selector at `0x245DEAA`). Soft request â€” no freeze, no queue append.
 const STATION_PENDING_HASH: u64 = 0x630;
 const STATION_PENDING_HASH_ALT: u64 = 0x628;
 const STATION_PENDING_OBJ: u64 = 0x388;
@@ -1894,7 +1869,7 @@ fn station_object(station: u32) -> Option<u64> {
 
 /// Resolve the live RadioTrackSettings / metadata record for `track` in audio
 /// store 2 and read a u32 field. Types tried: 0x0F (RadioTrackSettings), 0x12
-/// (force's lookup — almost never present for live captures).
+/// (force's lookup â€” almost never present for live captures).
 fn track_record_field(track: u32, offset: u32) -> Option<u32> {
     crate::scriptthread::call(move || {
         use crate::mem::read;
@@ -1938,17 +1913,23 @@ fn ensure_freeze_flag(obj: u64) {
     }
 }
 
+// Both hashes form a single update. Check the full span, including page crossings.
+fn pending_hashes_writable(obj: u64) -> bool {
+    const SPAN: usize = (STATION_PENDING_HASH - STATION_PENDING_HASH_ALT) as usize + size_of::<u32>();
+    crate::mem::ptr_ok(obj) && crate::mem::is_writable(obj + STATION_PENDING_HASH_ALT, SPAN)
+}
+
 /// Clear pending so a successful land cannot re-select the same track forever.
 fn clear_pending(station_obj: u64) {
     use crate::mem::is_writable;
-    if is_writable(station_obj + STATION_PENDING_HASH, 4) {
+    if pending_hashes_writable(station_obj) {
         unsafe {
             *((station_obj + STATION_PENDING_HASH) as *mut u32) = 0;
             *((station_obj + STATION_PENDING_HASH_ALT) as *mut u32) = 0;
         }
     }
-    if is_writable(station_obj + STATION_PENDING_OBJ, 8) {
-        unsafe { *((station_obj + STATION_PENDING_OBJ) as *mut u64) = 0 };
+    if crate::mem::ptr_ok(station_obj) && is_writable(station_obj + STATION_PENDING_OBJ, 8) {
+        unsafe { ((station_obj + STATION_PENDING_OBJ) as *mut u64).write_unaligned(0) };
     }
 }
 
@@ -1975,22 +1956,18 @@ fn resolve_type0f_on_thread(hashes: &[u32]) -> Option<(u32, u64)> {
 /// that `0x245E880` / `0x245DEAA` consume.
 fn request_pending(station_obj: u64, track: u32, settings: u64) -> bool {
     use crate::mem::{is_writable, read};
-    let mut ok = false;
-    if is_writable(station_obj + STATION_PENDING_HASH, 4) {
-        unsafe {
-            *((station_obj + STATION_PENDING_HASH) as *mut u32) = track;
-            *((station_obj + STATION_PENDING_HASH_ALT) as *mut u32) = track;
-        }
-        ok = true;
+    if !pending_hashes_writable(station_obj) { return false; }
+    unsafe {
+        *((station_obj + STATION_PENDING_HASH) as *mut u32) = track;
+        *((station_obj + STATION_PENDING_HASH_ALT) as *mut u32) = track;
     }
     if settings != 0 && is_writable(station_obj + STATION_PENDING_OBJ, 8) {
-        unsafe { *((station_obj + STATION_PENDING_OBJ) as *mut u64) = settings };
-        ok = true;
+        unsafe { ((station_obj + STATION_PENDING_OBJ) as *mut u64).write_unaligned(settings) };
     }
     let h = read::<u32>(station_obj + STATION_PENDING_HASH).unwrap_or(0);
     let o = read::<u64>(station_obj + STATION_PENDING_OBJ).unwrap_or(0);
-    crate::log!("radio: pending request track={track:08x} +630={h:08x} +388={o:x} ok={ok}");
-    ok
+    crate::log!("radio: pending request track={track:08x} +630={h:08x} +388={o:x}");
+    true
 }
 
 /// Dump the live queue head so we can compare a natural entry to our attempts.
@@ -2026,7 +2003,7 @@ fn advance_past_current(station: u32, station_obj: u64, tag: &str) {
             .map(|r| r[0] as u32)
             .unwrap_or(0),
     );
-    // Past the current track end (+ε). Cap absurd rem reads; floor tiny ones.
+    // Past the current track end (+Îµ). Cap absurd rem reads; floor tiny ones.
     let jump = if rem.is_finite() && rem > 0.0 {
         (rem + 0.35).clamp(1.0, 600.0)
     } else {
@@ -2045,12 +2022,13 @@ fn advance_past_current(station: u32, station_obj: u64, tag: &str) {
 
 /// Arm pending, then skip past the *end* of the current track so `0x245E880`
 /// runs and consumes `+0x630`. Live: a short in-track jump (~1.25 s) never
-/// clears pending — only crossing the real track boundary does. One rem+ε
+/// clears pending â€” only crossing the real track boundary does. One rem+Îµ
 /// skip per attempt; extra full skips mid-wait dump the schedule. Must be on
 /// the script thread (natives, no nested `call`).
 fn request_pending_and_advance(station: u32, station_obj: u64, track: u32, settings: u64) {
-    request_pending(station_obj, track, settings);
-    advance_past_current(station, station_obj, "arm");
+    if request_pending(station_obj, track, settings) {
+        advance_past_current(station, station_obj, "arm");
+    }
 }
 
 fn playing_any(station: u32, hashes: &[u32]) -> bool {
@@ -2064,13 +2042,13 @@ fn matches_any(n: u32, hashes: &[u32]) -> bool {
 /// Outcome of one short poll window after a boundary jump.
 enum PendingPoll {
     Landed,
-    /// Wrong track is current while ours is queued / still pending — drain it.
+    /// Wrong track is current while ours is queued / still pending â€” drain it.
     DrainFiller,
     TimedOut,
 }
 
 /// Fast poll: 50 ms steps. Drain as soon as a wrong `now` is stable for ~150 ms
-/// with our request still alive — do not sit for seconds before the next rem+ε.
+/// with our request still alive â€” do not sit for seconds before the next rem+Îµ.
 /// Clears `+0x630` as soon as a *newly* queued entry for our track appears so
 /// subsequent boundaries (e.g. draining a filler) do not enqueue a second copy.
 fn poll_pending(
@@ -2109,7 +2087,7 @@ fn poll_pending(
         }
         if wrong && (newly_queued || pending_ours || pending == 0) {
             // pending==0 + wrong + newly_queued: selector consumed pending into queue
-            // behind the filler — drain without re-arming.
+            // behind the filler â€” drain without re-arming.
             wrong_streak = wrong_streak.saturating_add(1);
             if wrong_streak >= 3 {
                 return PendingPoll::DrainFiller;
@@ -2178,7 +2156,7 @@ fn finish_pending_land(station: u32, station_obj: Option<u64>, track: u32) {
             }
         }
     }
-    // We already know this is our track — short settle, not the full skip-song wait.
+    // We already know this is our track â€” short settle, not the full skip-song wait.
     for i in 0..6 {
         let _ = with_station(move |st| {
             use crate::scriptthread::native;
@@ -2208,8 +2186,8 @@ fn finish_pending_land(station: u32, station_obj: Option<u64>, track: u32) {
 }
 
 /// Play attempt for one track (`hashes` from `play_hashes`: catalog + heard + label aliases).
-/// - Type 0x12 present: freeze → native FORCE → unfreeze.
-/// - Type 0x0F (Saved / heard Find Song): arm pending, rem+ε, then **drain**
+/// - Type 0x12 present: freeze â†’ native FORCE â†’ unfreeze.
+/// - Type 0x0F (Saved / heard Find Song): arm pending, rem+Îµ, then **drain**
 ///   intervening schedule tracks until current matches; clear pending + seek 0.
 /// - Neither: do nothing to the radio.
 /// Returns the live hash that landed when known (pending arm / readback).
@@ -2304,7 +2282,7 @@ fn force_track(station: u32, track: u32, hashes: &[u32]) -> Option<u32> {
         }
         match poll_pending(station, &match_hashes, o, &initial_entries, 900) {
             PendingPoll::Landed => {
-                // A superseded job must not seek-0 again — that restarts the
+                // A superseded job must not seek-0 again â€” that restarts the
                 // track the takeover already started ("same song twice").
                 if play_job_superseded() {
                     clear_our_pending(o, &match_hashes, arm, "superseded after land");
@@ -2365,7 +2343,7 @@ fn force_track(station: u32, track: u32, hashes: &[u32]) -> Option<u32> {
     // Nothing landed (or we ran out of play budget mid-drain). Our pending
     // slot must NOT survive this call: the selector does not zero `+0x630`
     // itself, so a stale value re-triggers the same song at every later
-    // track boundary — the live "same song, from the start, again and
+    // track boundary â€” the live "same song, from the start, again and
     // again" report (fact 23). A value that is neither ours nor queued is
     // not ours to touch.
     clear_our_pending(
@@ -2377,7 +2355,7 @@ fn force_track(station: u32, track: u32, hashes: &[u32]) -> Option<u32> {
     None
 }
 
-/// Re-arm pending for Repeat (no rem+ε — wait for the natural track end).
+/// Re-arm pending for Repeat (no rem+Îµ â€” wait for the natural track end).
 fn arm_repeat_pending(station: u32, station_obj: u64, track: u32) {
     let settings = crate::scriptthread::call(move || {
         resolve_type0f_on_thread(&[track]).map(|(_, s)| s)
@@ -2445,9 +2423,9 @@ const STATION_BY_HASH_RVA: u64 = 0x009C_9040;
 /// Walks the station's track-list hash map (`[station+0x3b8]` buckets,
 /// `[station+0x3c0]` count; nodes are `{hash: u32, ..., next: *node @ +0x10}`,
 /// as `0x14d89b0` reads them), then the settings record's list table
-/// (`[station+0x360] → +0x3c` count / `+0x40` entries of 12 bytes, hash at +0).
+/// (`[station+0x360] â†’ +0x3c` count / `+0x40` entries of 12 bytes, hash at +0).
 /// The map alone only had category ids on VCRR; the settings table holds the
-/// concrete music lists force needs unlocked (`283a75c4` / `2a4b046e` …).
+/// concrete music lists force needs unlocked (`283a75c4` / `2a4b046e` â€¦).
 fn track_list_hashes(station_obj: u64) -> Vec<u32> {
     use crate::mem::read;
     let mut out = Vec::new();
@@ -2479,7 +2457,7 @@ fn track_list_hashes(station_obj: u64) -> Vec<u32> {
         }
     }
     // Settings-table walk produced garbage ids (0x002028xx) on live VCRR /
-    // Dirty South objects — layout guess was wrong. Stick to the map lists.
+    // Dirty South objects â€” layout guess was wrong. Stick to the map lists.
     let _ = station_obj;
     out
 }
@@ -2564,10 +2542,10 @@ fn queue_has_track(station_obj: u64, track: u32) -> bool {
 // table (count `+0xBC`, array `+0xC0`) that `0x2462C30` walks at the current
 // play position; the index is formatted `%dA`/`%dS` and joaat'd into the text
 // label (0/1 = "no song label": DJ, ads, interstitials). Every entry in the
-// station queue — played-out window plus lookahead — therefore pairs its live
+// station queue â€” played-out window plus lookahead â€” therefore pairs its live
 // track id (`[entry+0x2F8]+8`) with the label index the game will show for it,
 // long before the song is ever heard. Scanning the queue hands Find Song and
-// Saved Tracks real titles (and catalog↔live aliases) for free.
+// Saved Tracks real titles (and catalogâ†”live aliases) for free.
 
 /// Settings-record pointer on a queue entry (name +8 / soundHash +0xC).
 const ENTRY_META: u64 = 0x2F8;
@@ -2583,7 +2561,7 @@ const SCAN_LABEL_BUDGET: usize = 6;
 const INDEX_RETRY: Duration = Duration::from_secs(20);
 
 /// Distinct song-label indices in one entry's segment table. Values 0/1 are
-/// "nothing labeled here"; ≥2 is the index the engines hash into `%dA`/`%dS`.
+/// "nothing labeled here"; â‰¥2 is the index the engines hash into `%dA`/`%dS`.
 fn segment_indices(rows: &[(u32, u32)]) -> Vec<u32> {
     let mut v: Vec<u32> = Vec::new();
     for &(_, val) in rows {
@@ -2612,7 +2590,7 @@ fn collect_schedule_pairs(station: u32) -> Vec<(u32, u32)> {
                 .filter(|&p| p != 0 && ptr_ok(p))
                 .map(|table| {
                     let n = read::<u32>(entry + ENTRY_SEGMENT_COUNT).unwrap_or(0).min(32) as usize;
-                    (0..n).filter_map(|j| read::<(u32, u32)>(table + j as u64 * 8)).collect()
+                    (0..n).filter_map(|j| read::<[u32; 2]>(table + j as u64 * 8).map(|[a, b]| (a, b))).collect()
                 })
                 .unwrap_or_default();
             for idx in segment_indices(&rows) {
@@ -2627,7 +2605,7 @@ fn collect_schedule_pairs(station: u32) -> Vec<(u32, u32)> {
 }
 
 /// Resolve one schedule label index into `Artist - Song` through the game's
-/// own `%dA`/`%dS` text labels — same resolve path as the vehicle emitter,
+/// own `%dA`/`%dS` text labels â€” same resolve path as the vehicle emitter,
 /// but it works for any track the station has scheduled, played or not, and
 /// with no entity at all. Successes cache forever; failures retry after
 /// `INDEX_RETRY` (a queued song's text often only appears once it plays, so
@@ -2668,7 +2646,7 @@ fn index_title(index: u32) -> Option<String> {
 /// entry pairs its live track id with the label index the game itself shows
 /// while it plays. New titles land in the live-title cache (`radiolivetitleN`
 /// on save), backfill Saved slots, and link catalog rows through title
-/// overlap — so Find Song can start a song the player has not heard yet.
+/// overlap â€” so Find Song can start a song the player has not heard yet.
 fn scan_station_schedule(station: u32) -> usize {
     scan_station_schedule_budgeted(station, SCAN_LABEL_BUDGET)
 }
@@ -2730,7 +2708,7 @@ fn scan_station_schedule_budgeted(station: u32, budget: usize) -> usize {
 }
 
 /// Background harvest, called from the worker loop every pass (self-throttled
-/// to ~10 s): while any station is playing — menu open or closed — keep
+/// to ~10 s): while any station is playing â€” menu open or closed â€” keep
 /// learning the schedule window, so driving and skipping with the game's own
 /// radio grows Find Song's playable library the same way Saved Tracks grow.
 pub fn harvest_tick() {
@@ -2751,7 +2729,7 @@ pub fn harvest_tick() {
 /// Dump one station's own track lists and probe members as type-0x0F, so a
 /// live log answers whether never-heard catalog rows have pool settings.
 /// Layout (from `0x2460D90` / `0x2461E20`): category map `[station+0x3b8]`
-/// buckets → nodes `{key u32 @+0, count u32 @+4, entries @+8 (16-byte:
+/// buckets â†’ nodes `{key u32 @+0, count u32 @+4, entries @+8 (16-byte:
 /// list settings obj), next @+0x10}`; each list's `+0x44` hash resolves a
 /// member table (count `+8`, inline u32 live track ids `+0xC+i*4`).
 const SETTINGS_HASH_TO_ID_RVA: u64 = 0x4DD_3330;
@@ -2766,7 +2744,7 @@ fn log_station_lists(station: u32) {
             return;
         }
         let Some(obj) = station_object(station) else {
-            crate::log!("radio: lists {station:08x} — no station object");
+            crate::log!("radio: lists {station:08x} â€” no station object");
             return;
         };
         let get_store: unsafe extern "system" fn(i32) -> u64 = unsafe { std::mem::transmute(base + POOL_STORE_RVA) };
@@ -2833,7 +2811,7 @@ fn log_station_lists(station: u32) {
             }
         }
         if lists == 0 {
-            crate::log!("radio: lists {station:08x} — map walk found no list objects");
+            crate::log!("radio: lists {station:08x} â€” map walk found no list objects");
         }
     });
 }
@@ -2856,7 +2834,7 @@ fn log_pool_probe(track: u32) {
             return;
         }
         let mut hashes = vec![track, aud_hash(track)];
-        // soundHash from settings +0xC, if any — probe it as type 0x12 too.
+        // soundHash from settings +0xC, if any â€” probe it as type 0x12 too.
         for &h in &[track, aud_hash(track)] {
             let obj = unsafe { lookup(store, h, 0x0f) };
             if obj != 0
@@ -2881,9 +2859,9 @@ fn log_pool_probe(track: u32) {
     });
 }
 
-/// After a successful land: catalog↔live aliases, Saved titles, and adopt a
+/// After a successful land: catalogâ†”live aliases, Saved titles, and adopt a
 /// recent Find Song miss on this station when the landed play's own title
-/// evidence matches the missed name — **or**, for the deliberate
+/// evidence matches the missed name â€” **or**, for the deliberate
 /// Find-then-Saved flow, when the very next press is a Saved slot with no
 /// title evidence at all (the user knows the mapping; live case: "Don Da Da
 /// - Young Nudy" refused in Find Song but played fine from its untitled
@@ -2997,7 +2975,7 @@ pub fn play(station: u32, track: u32, label: &str, from_saved_slot: bool) -> Str
         .filter(|&n| matches_any(n, &hashes) || landed.is_some());
     if let Some(now) = now.or(landed) {
         adopt_play_land(game_station, track, label, &hashes, now, from_saved_slot);
-        // Snapshot only — a schedule scan here queued enough label resolves to
+        // Snapshot only â€” a schedule scan here queued enough label resolves to
         // starve the script thread and pin the busy flag after a successful land.
         refresh_ex(false);
         let shown = if is_sane_title(label) {
@@ -3022,27 +3000,27 @@ pub fn play(station: u32, track: u32, label: &str, from_saved_slot: bool) -> Str
 //
 // `play` takes seconds (tune, pending arm, drain polls, label resolves). It
 // used to run inside `menu::tick`'s synchronous job execution, freezing every
-// menu input for that long — swapping Saved Tracks in a row looked like a
+// menu input for that long â€” swapping Saved Tracks in a row looked like a
 // dead menu. The work now runs on its own thread and the menu publishes the
 // result line when it lands (same shape as the clothes job). The busy flag
 // also stops a second play or a skip from arming the station's pending slot
-// while one is already in flight — two overlapping drains were another way
+// while one is already in flight â€” two overlapping drains were another way
 // to leave a stale pending behind.
 //
 // Live (0.0.16): a landed play once hung in its post-land label work with
 // every call queue-bound, so the busy flag stuck and every later press said
 // "still starting the previous song" forever. The job is now zombie-proof:
 // plays have a hard wall-clock budget every long loop respects, and a busy
-// flag older than `PLAY_STALE_AFTER` is treated as dead — a new play may
+// flag older than `PLAY_STALE_AFTER` is treated as dead â€” a new play may
 // start, and the zombie's late result is dropped by job id.
 
-/// Wall-clock budget for one play (tune → land → cleanup). Kept in lockstep
+/// Wall-clock budget for one play (tune â†’ land â†’ cleanup). Kept in lockstep
 /// with `PLAY_STALE_AFTER` so a play tries to abandon and clear `+0x630`
 /// itself before the menu offers a takeover.
 const PLAY_TIME_LIMIT: Duration = Duration::from_secs(5);
 /// Max time the menu may refuse with "still starting the previous song".
 /// After this, a new press takes over; the zombie must clear its own pending
-/// and must not seek-0 again (fact 23 / same-song replay). Safe at ≤ limit
+/// and must not seek-0 again (fact 23 / same-song replay). Safe at â‰¤ limit
 /// only because `play_job_superseded` aborts the old drain cleanly.
 const PLAY_STALE_AFTER: Duration = Duration::from_secs(5);
 
@@ -3090,7 +3068,7 @@ impl Drop for PlayDeadlineGuard {
 }
 
 /// True when this play thread was taken over (job id no longer current).
-/// Sync `play()` bindings are not registered in `PLAY_JOB` — only a *busy*
+/// Sync `play()` bindings are not registered in `PLAY_JOB` â€” only a *busy*
 /// job with a different id counts as a takeover.
 fn play_job_superseded() -> bool {
     let id = PLAY_THREAD_JOB.get();
@@ -3104,7 +3082,7 @@ fn play_job_superseded() -> bool {
 static PLAY_THREADS: Mutex<Vec<std::thread::JoinHandle<()>>> = Mutex::new(Vec::new());
 
 /// True when the in-flight play is past its budget, or this worker was
-/// superseded by a takeover. No deadline / not on a play thread → never up
+/// superseded by a takeover. No deadline / not on a play thread â†’ never up
 /// (menu refresh / harvest keep running).
 fn play_time_up() -> bool {
     if crate::stopping() || play_job_superseded() {
@@ -3371,6 +3349,11 @@ fn is_outside_at(pos: [f32; 3]) -> Option<bool> {
 /// Inspects a vehicle's `audRadioEmitter` (ONLY call on known vehicle script handles).
 /// Returns `Some((is_wktt, is_active))`.
 fn vehicle_emitter_state(veh_handle: [u64; 2]) -> Option<(bool, bool)> {
+    let (station, active) = vehicle_station(veh_handle)?;
+    Some((crate::custom_radio::station_hook::station_is_custom(station), active))
+}
+
+fn vehicle_station(veh_handle: [u64; 2]) -> Option<(u64, bool)> {
     let base = crate::scriptthread::game_base();
     if base == 0 {
         return None;
@@ -3394,9 +3377,7 @@ fn vehicle_emitter_state(veh_handle: [u64; 2]) -> Option<(bool, bool)> {
     let st = crate::mem::read::<u64>(emitter + 0x1c0).unwrap_or(0);
     let on = crate::mem::read::<u8>(emitter + 0x3d7).unwrap_or(0) == 1;
     let state = crate::mem::read::<u32>(emitter + 0x38c).unwrap_or(0);
-    let is_custom = crate::custom_radio::station_hook::station_is_custom(st);
-    let is_active = on || (1..=4).contains(&state);
-    Some((is_custom, is_active))
+    Some((st, on || (1..=4).contains(&state)))
 }
 
 fn query_player_station() -> Option<u32> {
@@ -3447,10 +3428,8 @@ fn nearby_wktt_vehicles(base: u64, listener_pos: [f32; 3], radius: f32) -> Vec<(
     }
     let r2 = radius * radius;
     let mut out = Vec::new();
-    for i in 0..u64::from(n.min(65536)) {
-        if read::<u32>(flags + i * 4).unwrap_or(0) & occ != occ {
-            continue;
-        }
+    // Unlocked pool: recheck candidates immediately before using each vehicle.
+    for i in crate::custom_radio::station_hook::radio_pool_candidates::<true>(flags, n, occ) {
         let v = storage + i * elem;
         let Some(pos) = crate::game::world_position(v) else {
             continue;
@@ -3473,6 +3452,61 @@ fn nearby_wktt_vehicles(base: u64, listener_pos: [f32; 3], radius: f32) -> Vec<(
     out
 }
 
+#[derive(Clone, Copy)]
+struct CarRadio {
+    handle: [u64; 2],
+    station: u64,
+    active: bool,
+    running: bool,
+    keep: bool,
+    seated_at: std::time::Instant,
+}
+
+impl CarRadio {
+    fn command(self, previous: Option<Self>) -> Option<u64> {
+        if self.running || self.station == 0 {
+            return None;
+        }
+        let prior = previous.filter(|p| p.handle == self.handle && p.station == self.station);
+        if !self.keep && self.active && prior.is_none_or(|p| p.running || p.keep || !p.active) {
+            return Some(_TURN_ENTITY_RADIO_OFF);
+        }
+        // Only bridge shutdown once. Never retune or revive a manually silenced car.
+        if self.keep && prior.is_some_and(|p| p.running && p.active) {
+            return Some(_TURN_ENTITY_RADIO_ON);
+        }
+        None
+    }
+}
+
+fn update_car_radio(seated: Option<[u64; 2]>, keep: bool) -> Option<CarRadio> {
+    use crate::scriptthread::native;
+    static LAST_CAR: Mutex<Option<CarRadio>> = Mutex::new(None);
+    let mut last = LAST_CAR.lock().unwrap_or_else(|p| p.into_inner());
+    let previous = *last;
+    // After the exit animation, only revisit the parked car on a settings change.
+    let dormant = seated.is_none() && previous.is_some_and(|p| p.seated_at.elapsed() >= Duration::from_secs(8));
+    let (handle, seated_at) = match (seated, previous) {
+        (Some(h), _) => (h, std::time::Instant::now()),
+        (None, Some(p)) if !dormant || p.keep != keep => (p.handle, p.seated_at),
+        _ => return None,
+    };
+    *last = None;
+    let (station, active) = vehicle_station(handle)?;
+    if dormant && previous.is_some_and(|p| p.station != station || p.running) {
+        return None;
+    }
+    let result = native(IS_VEHICLE_ENGINE_ON, &handle)?;
+    let car = CarRadio { handle, station, active, running: result[0] & 0xff != 0, keep, seated_at };
+    if let Some(id) = car.command(previous)
+        && (id == _TURN_ENTITY_RADIO_OFF || POWER.load(Ordering::Relaxed))
+    {
+        native(id, &[handle[0], handle[1], 1]);
+    }
+    *last = Some(car);
+    Some(car)
+}
+
 /// Runs on the game script thread: keeps a held song pinned.
 pub fn tick() {
     use crate::custom_radio::spatial::{
@@ -3485,33 +3519,37 @@ pub fn tick() {
 
     crate::custom_radio::headbang::check_exit_fast();
 
-    if crate::custom_radio::mode() != crate::custom_radio::SourceMode::Off {
-        let mut last_cr = LAST_CR.lock().unwrap_or_else(|p| p.into_inner());
-        if last_cr.is_none_or(|t| t.elapsed() >= Duration::from_millis(25)) {
-            *last_cr = Some(std::time::Instant::now());
-            let ped = native(PLAYER_PED_ID, &[]).filter(|r| r[0] != 0);
-            let veh = ped
-                .and_then(|p| native(GET_VEHICLE_PED_IS_USING, &[p[0], p[1], 0]))
-                .filter(|r| r[0] != 0);
-            // Wait until seated before switching to the interior cabin branch so
-            // door-opening / boarding animations keep Clef earbuds or exterior
-            // vehicle audio alive without a drop.
-            let seated = veh.is_some()
-                && ped.is_some_and(|p| {
-                    native(IS_PED_SITTING_IN_ANY_VEHICLE, &[p[0], p[1]])
-                        .is_some_and(|r| r[0] & 0xff != 0)
-                });
+    let custom = crate::custom_radio::mode() != crate::custom_radio::SourceMode::Off;
+    let mut last_cr = LAST_CR.lock().unwrap_or_else(|p| p.into_inner());
+    if last_cr.is_none_or(|t| t.elapsed() >= Duration::from_millis(if custom { 25 } else { 100 })) {
+        *last_cr = Some(std::time::Instant::now());
+        let ped = native(PLAYER_PED_ID, &[]).filter(|r| r[0] != 0);
+        let veh = ped
+            .and_then(|p| native(GET_VEHICLE_PED_IS_USING, &[p[0], p[1], 0]))
+            .filter(|r| r[0] != 0);
+        // Wait until seated before switching to the interior cabin branch so
+        // door-opening / boarding animations keep Clef earbuds or exterior
+        // vehicle audio alive without a drop.
+        let seated = veh.is_some()
+            && ped.is_some_and(|p| {
+                native(IS_PED_SITTING_IN_ANY_VEHICLE, &[p[0], p[1]])
+                    .is_some_and(|r| r[0] & 0xff != 0)
+            });
+        let keep = PARKED.load(Ordering::Relaxed);
+        let car = update_car_radio(veh.filter(|_| seated).map(|v| [v[0], v[1]]), keep);
+        if custom {
             let player_wktt = POWER.load(Ordering::Relaxed)
                 && query_player_station() == Some(CUSTOM_STATION_KEY);
 
             let (want_play, in_veh, direct_stereo, spatial_params) = if let Some(v) = veh.filter(|_| seated) {
                 let vh = [v[0], v[1]];
-                let engine_on = native(IS_VEHICLE_ENGINE_ON, &vh)
-                    .is_some_and(|r| r[0] & 0xff != 0);
-                let veh_st = vehicle_emitter_state(vh);
+                let engine_on = car.map(|c| c.running).unwrap_or_else(|| {
+                    native(IS_VEHICLE_ENGINE_ON, &vh).is_some_and(|r| r[0] & 0xff != 0)
+                });
+                let veh_st = car.map(|c| (crate::custom_radio::station_hook::station_is_custom(c.station), c.active));
                 let seated_wktt = player_wktt
                     || (POWER.load(Ordering::Relaxed) && veh_st == Some((true, true)));
-                let (audible, via_car) = if !seated_wktt {
+                let (audible, via_car) = if !seated_wktt || (!keep && !engine_on && !native(GET_VEHICLE_CLASS, &vh).is_some_and(|r| r[0] as u32 == 13)) {
                     let mut recent = RECENT_VEHS.lock().unwrap_or_else(|p| p.into_inner());
                     recent.retain(|r| r[0] != vh[0]);
                     (false, false)
@@ -3582,17 +3620,20 @@ pub fn tick() {
                                 right,
                                 e.pos,
                                 e.max_distance,
-                                EmitterProfile::OpenAir,
+                                if e.is_static { EmitterProfile::StaticRadio } else { EmitterProfile::OpenAir },
                                 occluded,
                             ));
                         }
                     }
 
-                    let mut seen_veh_ptrs: Vec<u64> = Vec::new();
-                    if base != 0 {
-                        for (vptr, veh_pos) in nearby_wktt_vehicles(base, lp, 40.0) {
-                            seen_veh_ptrs.push(vptr);
+                    let nearby = if base == 0 { Vec::new() } else { nearby_wktt_vehicles(base, lp, 40.0) };
+                    {
+                        for &(vptr, veh_pos) in &nearby {
                             let vh = crate::scriptthread::handle_of(base, vptr);
+                            if !POWER.load(Ordering::Relaxed) || (!keep && (vh[0] == 0
+                                || !native(IS_VEHICLE_ENGINE_ON, &vh).is_some_and(|r| r[0] & 0xff != 0))) {
+                                continue;
+                            }
                             let profile = if vh[0] != 0 && vehicle_is_open_air(vh) {
                                 EmitterProfile::VehicleOpen
                             } else {
@@ -3627,7 +3668,7 @@ pub fn tick() {
                                 let resolve: unsafe extern "system" fn(*mut [u64; 2]) -> u64 =
                                     unsafe { std::mem::transmute(base + 0x0035_0170) };
                                 let vptr = unsafe { resolve(&mut h) };
-                                if vptr != 0 && seen_veh_ptrs.contains(&vptr) {
+                                if vptr != 0 && nearby.iter().any(|&(ptr, _)| ptr == vptr) {
                                     return true;
                                 }
                             }
@@ -3637,7 +3678,7 @@ pub fn tick() {
                             }
                             let active = native(IS_VEHICLE_ENGINE_ON, &[lv[0], lv[1]])
                                 .is_some_and(|r| r[0] & 0xff != 0)
-                                || veh_st == Some((true, true));
+                                || (keep && veh_st == Some((true, true)));
                             if active && POWER.load(Ordering::Relaxed) {
                                 let profile = if vehicle_is_open_air(lv) {
                                     EmitterProfile::VehicleOpen
@@ -3680,6 +3721,7 @@ pub fn tick() {
             );
         }
     }
+    drop(last_cr);
     static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
     let Some((h, pin)) = *HOLD.lock().unwrap_or_else(|p| p.into_inner()) else { return };
     let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
@@ -3697,11 +3739,8 @@ pub fn shutdown() {
     for t in handles {
         let _ = t.join();
     }
-    if let Some((h, _)) = HOLD.lock().unwrap_or_else(|p| p.into_inner()).take() {
-        let _ = crate::scriptthread::cmd(_TURN_PLAYER_RADIO_ON, &[1]);
-        let _ = crate::scriptthread::cmd(UNFREEZE_RADIO_STATION, &[u64::from(h)]);
-        POWER.store(true, Ordering::Relaxed);
-    }
+    // The script tick also takes HOLD. Drop the lock before waiting for it.
+    release_hold();
     // A leaked pending slot would keep re-triggering its song after unload;
     // sweep every station object this session touched.
     for (_, obj, _) in STATION_CACHE.lock().unwrap_or_else(|p| p.into_inner()).iter() {
@@ -3713,7 +3752,7 @@ pub const SAVED_COUNT: usize = 50;
 /// Slots shown per Saved Tracks page (5 pages of 10).
 pub const SAVED_PAGE_SIZE: usize = 10;
 pub const SAVED_PAGES: usize = SAVED_COUNT / SAVED_PAGE_SIZE;
-/// Station hash, track hash, and a display title (may be empty → resolve later).
+/// Station hash, track hash, and a display title (may be empty â†’ resolve later).
 static SAVED: Mutex<[Option<(u32, u32, String)>; SAVED_COUNT]> = Mutex::new([const { None }; SAVED_COUNT]);
 
 fn songs_titles() -> &'static HashMap<u32, String> {
@@ -3749,7 +3788,7 @@ fn track_name_files(t: u32) -> String {
     if let Some(n) = lookup(t) {
         return n;
     }
-    // Live capture id → catalog title via learned alias.
+    // Live capture id â†’ catalog title via learned alias.
     if let Some(a) = alias_of(t)
         && let Some(n) = lookup(a).or_else(|| live_title_of(a))
     {
@@ -3787,7 +3826,7 @@ fn capture_title(track: u32) -> String {
 }
 
 pub fn saved_to_settings() -> String {
-    let mut out = String::new();
+    let mut out = format!("radio_parked={}\n", PARKED.load(Ordering::Relaxed) as u8);
     {
         let saved = SAVED.lock().unwrap_or_else(|p| p.into_inner());
         for (k, s) in saved.iter().enumerate() {
@@ -3819,7 +3858,7 @@ pub fn saved_to_settings() -> String {
         for (i, (h, st, title)) in rows.into_iter().take(LIVE_TITLE_ROWS).enumerate() {
             let clean = title.replace(['\n', '\r'], " ");
             match st {
-                // The station is the play path's other half — keep it with the
+                // The station is the play path's other half â€” keep it with the
                 // title so Find Song can list this row as playable.
                 Some(st) => out.push_str(&format!("radiolivetitle{}={h:x},{st:x},{clean}\n", i + 1)),
                 None => out.push_str(&format!("radiolivetitle{}={h:x},{clean}\n", i + 1)),
@@ -3926,7 +3965,7 @@ const LIVE_TITLE_ROWS: usize = 512;
 
 /// One `radiolivetitleN` row. New format `liveHex,stationHex,title` (written
 /// since the Find Song harvest), legacy `liveHex,title`. A legacy title that
-/// happens to parse as hex with a comma after it would misread as new-format —
+/// happens to parse as hex with a comma after it would misread as new-format â€”
 /// real song titles never do; the ambiguity is accepted for back-compat.
 fn parse_live_title_row(v: &str) -> Option<(u32, Option<u32>, String)> {
     let mut parts = v.splitn(3, ',');
@@ -3939,10 +3978,10 @@ fn parse_live_title_row(v: &str) -> Option<(u32, Option<u32>, String)> {
     // iterator when the station field turns out not to be hex.
     let third = parts.next();
     if let (Some(t), Ok(station)) = (&third, u32::from_str_radix(second.trim(), 16)) {
-        // live,station,title — title may itself contain commas (third+ holds them).
+        // live,station,title â€” title may itself contain commas (third+ holds them).
         return Some((live, (station != 0).then_some(station), t.to_string()));
     }
-    // Legacy live,title — a comma inside the title kept the tail together.
+    // Legacy live,title â€” a comma inside the title kept the tail together.
     Some((live, None, match third {
         Some(rest) => format!("{second},{rest}"),
         None => second.to_string(),
@@ -3950,6 +3989,7 @@ fn parse_live_title_row(v: &str) -> Option<(u32, Option<u32>, String)> {
 }
 
 pub fn saved_from_settings(get: &dyn Fn(&str) -> Option<String>) {
+    PARKED.store(get("radio_parked").as_deref() != Some("0"), Ordering::Relaxed);
     // Shipped / harvested playable paths first; settings rows below override.
     load_songs_cache();
     for i in 1..=64 {
@@ -3989,7 +4029,7 @@ pub fn saved_from_settings(get: &dyn Fn(&str) -> Option<String>) {
             }
         }
     }
-    // Outside SAVED lock — remember_live_title may backfill slots.
+    // Outside SAVED lock â€” remember_live_title may backfill slots.
     for (st, t, title) in loaded {
         if is_sane_title(&title) {
             remember_live_title(Some(st), t, &title);
@@ -4007,7 +4047,7 @@ pub fn saved_from_settings(get: &dyn Fn(&str) -> Option<String>) {
     };
     let alias_pairs = aliases().lock().unwrap_or_else(|p| p.into_inner()).len() / 2;
     crate::log!(
-        "radio: caches — {saved} saved track(s), {titled} live title(s), {alias_pairs} alias pair(s); names file {} entries, songs file {} rows",
+        "radio: caches â€” {saved} saved track(s), {titled} live title(s), {alias_pairs} alias pair(s); names file {} entries, songs file {} rows",
         names_map().len(),
         songs_rows().len()
     );
@@ -4056,7 +4096,7 @@ pub fn track_activate(k: usize, over: bool) -> String {
 }
 
 pub fn track_label(k: usize) -> String {
-    // Clone out before any further work — a `match` on `SAVED.lock()…` keeps the
+    // Clone out before any further work â€” a `match` on `SAVED.lock()â€¦` keeps the
     // guard alive through the arms, and `track_name` would deadlock the menu.
     let slot = SAVED.lock().unwrap_or_else(|p| p.into_inner()).get(k).cloned().flatten();
     match slot {
@@ -4083,7 +4123,7 @@ pub fn capture_free() -> String {
 }
 
 /// One data line of `radio_songs.txt` / `songs.cache.txt`:
-/// `<trackhash-hex> <stationhash-hex> <display name>`. Comment lines (`#…`) skip.
+/// `<trackhash-hex> <stationhash-hex> <display name>`. Comment lines (`#â€¦`) skip.
 fn parse_songs(text: &str) -> Vec<(u32, u32, String)> {
     text.lines()
         .filter_map(|l| {
@@ -4108,13 +4148,13 @@ fn songs_rows() -> &'static Vec<(u32, u32, String)> {
     ROWS.get_or_init(|| parse_songs(&crate::props::data_text("radio_songs.txt").unwrap_or_default()))
 }
 
-/// The Find Song catalog: the **learned library** first — every live id the
+/// The Find Song catalog: the **learned library** first â€” every live id the
 /// harvest titled, with the station it plays on, so Enter starts it exactly
-/// like a Saved replay — then `radio_songs.txt` rows (shipped + beside-log)
+/// like a Saved replay â€” then `radio_songs.txt` rows (shipped + beside-log)
 /// that are not already covered by a learned row, then the Saved slots.
 /// Playable cold paths also load from shipped / beside-log `songs.cache.txt`.
 pub fn songs() -> Vec<(u64, String, String)> {
-    // Clone out of the lock first — `track_name_files` must not nest `SAVED`
+    // Clone out of the lock first â€” `track_name_files` must not nest `SAVED`
     // (that deadlocked menu open / Find Song catalog load).
     let saved: Vec<(u32, u32, String)> = SAVED
         .lock()
@@ -4123,7 +4163,7 @@ pub fn songs() -> Vec<(u64, String, String)> {
         .flatten()
         .map(|(s, t, title)| (*s, *t, title.clone()))
         .collect();
-    // Learned rows: (station, live id, title) with the station known — the
+    // Learned rows: (station, live id, title) with the station known â€” the
     // pair is the "correct path"; packed it is playable from cold, like Saved.
     let learned: Vec<(u32, u32, String)> = {
         let titles = live_titles().lock().unwrap_or_else(|p| p.into_inner());
@@ -4186,6 +4226,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn parked_radio_only_bridges_the_same_playing_station_once() {
+        let driving = CarRadio {
+            handle: [1, 2], station: 7, active: true, running: true,
+            keep: true, seated_at: std::time::Instant::now(),
+        };
+        let stopped = CarRadio { running: false, active: false, ..driving };
+        assert_eq!(stopped.command(Some(driving)), Some(_TURN_ENTITY_RADIO_ON));
+        assert_eq!(stopped.command(Some(stopped)), None);
+        assert_eq!(stopped.command(Some(CarRadio { active: false, ..driving })), None);
+        assert_eq!(stopped.command(Some(CarRadio { station: 8, ..driving })), None);
+        assert_eq!(stopped.command(Some(CarRadio { handle: [3, 4], ..driving })), None);
+        let muted = CarRadio { keep: false, active: true, ..stopped };
+        assert_eq!(muted.command(Some(driving)), Some(_TURN_ENTITY_RADIO_OFF));
+        assert_eq!(muted.command(Some(muted)), None);
+        assert_eq!(driving.command(Some(muted)), None);
+    }
+
+    #[test]
+    fn pending_hash_pair_is_written_and_cleared_together() {
+        let mut station = [0u64; 208];
+        let obj = station.as_mut_ptr() as u64;
+        assert!(!request_pending(0, 7, 0));
+        assert!(request_pending(obj, 7, 42));
+        for offset in [STATION_PENDING_HASH, STATION_PENDING_HASH_ALT] {
+            assert_eq!(crate::mem::read::<u32>(obj + offset), Some(7));
+        }
+        assert_eq!(crate::mem::read::<u64>(obj + STATION_PENDING_OBJ), Some(42));
+        clear_pending(obj);
+        assert!(station.iter().all(|&value| value == 0));
+    }
+
+    #[test]
     fn names_and_songs_parse() {
         let n = parse_names("1234abcd V-Rock\n0xdeadbeef Emotion 98.3\nxyz nope\n12 ok");
         assert_eq!(n.len(), 3);
@@ -4237,8 +4309,8 @@ mod tests {
         assert!(sanitize_title("#1 Stunna - Big Tymers").is_some());
         assert!(sanitize_title("YOUNG NUDY").is_some());
         assert!(sanitize_title("Don Da Da").is_some());
-        assert!(sanitize_title("`Ա - `Ա").is_none());
-        assert!(sanitize_title("`Ա").is_none());
+        assert!(sanitize_title("`Ô± - `Ô±").is_none());
+        assert!(sanitize_title("`Ô±").is_none());
         assert!(sanitize_title("Track 052da8ea").is_none());
         // Live 0.0.16 placeholders that poisoned Saved Tracks.
         assert!(sanitize_title("@YMn").is_none());
@@ -4303,7 +4375,7 @@ mod tests {
             parse_live_title_row("052da8ea,a7e557a1,RHYNO - Travis Scott"),
             Some((0x052da8ea, Some(0xa7e557a1), "RHYNO - Travis Scott".into()))
         );
-        // Legacy row: title only, no station — still good for name lookup.
+        // Legacy row: title only, no station â€” still good for name lookup.
         assert_eq!(
             parse_live_title_row("31721604,Xanny Family - Future"),
             Some((0x31721604, None, "Xanny Family - Future".into()))

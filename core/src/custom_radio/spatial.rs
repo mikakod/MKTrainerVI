@@ -29,8 +29,9 @@ impl StereoGain {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EmitterProfile {
-    /// World stereos, boomboxes, static speakers.
+    /// World stereos and boomboxes outside the static registry.
     OpenAir,
+    StaticRadio,
     /// Exterior vehicles with open doors, motorcycles, cycles, boats.
     VehicleOpen,
     /// Exterior vehicles with doors closed.
@@ -41,7 +42,10 @@ impl EmitterProfile {
     fn params(self) -> (f32, f32, f32, f32, f32) {
         // (ref_dist, base_cutoff, far_cutoff, volume_scale, near_stereo_width)
         match self {
-            Self::OpenAir => (1.6, 11_000.0, 1_800.0, 0.72, 0.35),
+            // Small fixed speaker: soften the top end and trim ~1.3 dB up close.
+            // Keep the original gain at range (1.85 * 0.36 ~= 1.6 * 0.42).
+            Self::StaticRadio => (1.85, 5_200.0, 1_600.0, 0.36, 0.08),
+            Self::OpenAir => (1.6, 7_500.0, 1_600.0, 0.42, 0.08),
             Self::VehicleOpen => (2.0, 6_500.0, 1_200.0, 0.74, 0.25),
             Self::VehicleClosed => (2.2, 1_350.0, 650.0, 0.48, 0.0),
         }
@@ -54,6 +58,8 @@ pub struct SpatialParams {
     pub mode: u32,
     pub cutoff_hz: f32,
     pub stereo_width: f32,
+    /// Fraction of each channel's low end removed for small world speakers.
+    pub bass_cut: StereoGain,
 }
 
 impl SpatialParams {
@@ -62,12 +68,14 @@ impl SpatialParams {
         mode: 0,
         cutoff_hz: 1800.0,
         stereo_width: 0.0,
+        bass_cut: StereoGain::ZERO,
     };
     pub const DIRECT: Self = Self {
         gain: StereoGain::UNITY,
         mode: MODE_INTERIOR,
         cutoff_hz: 18000.0,
         stereo_width: 1.0,
+        bass_cut: StereoGain::ZERO,
     };
 }
 
@@ -186,6 +194,7 @@ pub fn compute_emitter_spatial(
         mode: 0,
         cutoff_hz: cutoff.clamp(250.0, 18000.0),
         stereo_width,
+        bass_cut: if matches!(profile, EmitterProfile::OpenAir | EmitterProfile::StaticRadio) { StereoGain::UNITY } else { StereoGain::ZERO },
     }
 }
 
@@ -223,11 +232,15 @@ pub fn combine_spatial(items: &[SpatialParams]) -> SpatialParams {
     let mut sum_r2 = 0.0f32;
     let mut weight_sum = 0.0f32;
     let mut cutoff_acc = 0.0f32;
+    let mut bass_power = StereoGain::ZERO;
     let mut width_acc = 0.0f32;
     for p in items {
         let l2 = p.gain.left * p.gain.left;
         let r2 = p.gain.right * p.gain.right;
         let w = l2 + r2;
+        // Preserve the unfiltered vehicle contribution in the shared stream.
+        bass_power.left += l2 * (1.0 - p.bass_cut.left).powi(2);
+        bass_power.right += r2 * (1.0 - p.bass_cut.right).powi(2);
         sum_l2 += l2;
         sum_r2 += r2;
         weight_sum += w;
@@ -237,7 +250,15 @@ pub fn combine_spatial(items: &[SpatialParams]) -> SpatialParams {
     if weight_sum <= 1e-8 {
         return SpatialParams::SILENT;
     }
+    let cut = |power: f32, full: f32| {
+        if full <= 0.0 { return 0.0; }
+        1.0 - power.sqrt().min(1.0) / full.sqrt().min(1.0)
+    };
     SpatialParams {
+        bass_cut: StereoGain {
+            left: cut(bass_power.left, sum_l2),
+            right: cut(bass_power.right, sum_r2),
+        },
         gain: StereoGain {
             left: sum_l2.sqrt().min(1.0),
             right: sum_r2.sqrt().min(1.0),
@@ -258,6 +279,8 @@ pub struct SpatialProcessor {
     current_width: f32,
     power: f32,
     cabin: f32,
+    bass: StereoGain,
+    bass_cut: StereoGain,
     previous: StereoGain,
 }
 
@@ -274,6 +297,8 @@ impl SpatialProcessor {
             current_width: 0.0,
             power: 0.0,
             cabin: 0.0,
+            bass: StereoGain::ZERO,
+            bass_cut: StereoGain::ZERO,
             previous: StereoGain::ZERO,
         }
     }
@@ -289,6 +314,8 @@ impl SpatialProcessor {
     /// Resets smoothed gain, filter state, and cabin blend to zero so resuming
     /// after pause/underrun ramps cleanly from silence without clicks.
     pub fn reset_ramp(&mut self) {
+        self.bass = StereoGain::ZERO;
+        self.bass_cut = StereoGain::ZERO;
         self.previous = StereoGain::ZERO;
         self.lp1_l = 0.0;
         self.lp2_l = 0.0;
@@ -330,6 +357,8 @@ impl SpatialProcessor {
         };
 
         if gain.is_quiet() && self.previous.is_quiet() {
+            self.bass = StereoGain::ZERO;
+            self.bass_cut = StereoGain::ZERO;
             self.lp1_l = 0.0;
             self.lp2_l = 0.0;
             self.lp1_r = 0.0;
@@ -378,6 +407,11 @@ impl SpatialProcessor {
         self.current_width += (target_width - self.current_width) * blend;
         let lp_coeff = 1.0 - (-std::f32::consts::TAU * self.current_cutoff_hz / 44100.0).exp();
         let w = self.current_width;
+        // One-pole 160 Hz high-pass by subtracting the low band at 44.1 kHz.
+        // Ramp only on source changes. Pure car/Clef blocks skip the filter.
+        let cut = params.bass_cut;
+        let filter = cut != StereoGain::ZERO || self.bass_cut != StereoGain::ZERO;
+        const BASS_COEFF: f32 = 0.022_538_5; // 1 - exp(-2? * 160 / 44100)
 
         let gain_peak = self
             .previous
@@ -417,10 +451,19 @@ impl SpatialProcessor {
             let dry = self.cabin + (next_cabin - self.cabin) * t;
             let gl = self.previous.left + (next.left - self.previous.left) * t;
             let gr = self.previous.right + (next.right - self.previous.right) * t;
-            output[i * 2] = pcm((self.lp2_l + (left - self.lp2_l) * dry) * gl * scale);
-            output[i * 2 + 1] = pcm((self.lp2_r + (right - self.lp2_r) * dry) * gr * scale);
+            let (mut l, mut r) = (self.lp2_l, self.lp2_r);
+            if filter {
+                self.bass.left += (l - self.bass.left) * BASS_COEFF;
+                self.bass.right += (r - self.bass.right) * BASS_COEFF;
+                l -= self.bass.left * (self.bass_cut.left + (cut.left - self.bass_cut.left) * t);
+                r -= self.bass.right * (self.bass_cut.right + (cut.right - self.bass_cut.right) * t);
+            }
+            output[i * 2] = pcm((l + (left - l) * dry) * gl * scale);
+            output[i * 2 + 1] = pcm((r + (right - r) * dry) * gr * scale);
         }
 
+        self.bass_cut = cut;
+        if !filter { self.bass = StereoGain::ZERO; }
         self.previous = next;
         self.cabin = next_cabin;
         true
@@ -445,6 +488,7 @@ impl SpatialProcessor {
                 mode,
                 cutoff_hz: self.settings.exterior_cutoff_hz,
                 stereo_width: 0.0,
+                bass_cut: StereoGain::ZERO,
             },
         )
     }
@@ -543,7 +587,9 @@ mod tests {
         let open = compute_emitter_spatial([0.0, 0.0, 0.0], fwd, right, [0.0, 4.0, 0.0], 30.0, EmitterProfile::OpenAir, false);
         let closed = compute_emitter_spatial([0.0, 0.0, 0.0], fwd, right, [0.0, 4.0, 0.0], 30.0, EmitterProfile::VehicleClosed, false);
         assert!(open.cutoff_hz > closed.cutoff_hz * 2.0);
-        assert!(open.gain.left > closed.gain.left);
+        // At 4 m both sources are in inverse-distance rolloff, with identical panning.
+        let expected_ratio = (0.42 * 1.6) / (0.48 * 2.2);
+        assert!((open.gain.left / closed.gain.left - expected_ratio).abs() < 1e-5);
     }
 
     #[test]
@@ -562,18 +608,63 @@ mod tests {
     }
 
     #[test]
+    fn world_bass_cut_preserves_vehicle_and_direct_audio() {
+        let source = |profile| compute_emitter_spatial(
+            [0.0; 3], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], 30.0, profile, false,
+        );
+        let fixed = source(EmitterProfile::StaticRadio);
+        let world = source(EmitterProfile::OpenAir);
+        assert_eq!(fixed.bass_cut, StereoGain::UNITY);
+        assert!(fixed.cutoff_hz < world.cutoff_hz);
+        assert!((fixed.gain.left - 0.36).abs() < 1e-5);
+        assert!((world.gain.left - 0.42).abs() < 1e-5);
+        assert_eq!(combine_spatial(&[world]).bass_cut, StereoGain::UNITY);
+        assert_eq!(combine_spatial(&[world, SpatialParams::DIRECT]).bass_cut, StereoGain::ZERO);
+        for vehicle in [source(EmitterProfile::VehicleOpen), source(EmitterProfile::VehicleClosed)] {
+            assert_eq!(combine_spatial(&[vehicle]).bass_cut, StereoGain::ZERO);
+            let mix = combine_spatial(&[world, vehicle]);
+            assert!((mix.gain.left * (1.0 - mix.bass_cut.left) - vehicle.gain.left).abs() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn small_speaker_rolls_off_bass_and_preserves_midrange() {
+        let tone = |hz: f32, cut: StereoGain| {
+            let mut dsp = SpatialProcessor::new(SpatialSettings::default());
+            let params = SpatialParams {
+                gain: StereoGain::UNITY, bass_cut: cut, cutoff_hz: 7500.0, ..SpatialParams::SILENT
+            };
+            let input: Vec<i16> = (0..8820).map(|i| {
+                let phase = std::f32::consts::TAU * hz * (i / 2) as f32 / 44100.0;
+                (phase.sin() * 8000.0) as i16
+            }).collect();
+            let mut out = vec![0; input.len()];
+            for _ in 0..5 {
+                assert!(dsp.render_params(Some(&input), &mut out, 4410, params));
+            }
+            out.iter().map(|&v| (v as f32).powi(2)).sum::<f32>().sqrt()
+        };
+        let ratio = |hz| tone(hz, StereoGain::UNITY) / tone(hz, StereoGain::ZERO);
+        assert!(ratio(40.0) < 0.27);
+        assert!((0.68..0.73).contains(&ratio(160.0)));
+        assert!(ratio(1000.0) > 0.96);
+    }
+
+    #[test]
     fn combine_spatial_power_sums_multiple_emitters() {
         let a = SpatialParams {
             gain: StereoGain { left: 0.4, right: 0.2 },
             mode: 0,
             cutoff_hz: 6000.0,
             stereo_width: 0.3,
+            bass_cut: StereoGain::ZERO,
         };
         let b = SpatialParams {
             gain: StereoGain { left: 0.3, right: 0.4 },
             mode: 0,
             cutoff_hz: 2000.0,
             stereo_width: 0.1,
+            bass_cut: StereoGain::ZERO,
         };
         let c = combine_spatial(&[a, b]);
         assert!((c.gain.left - 0.5).abs() < 1e-4);
@@ -603,12 +694,14 @@ mod tests {
             mode: 0,
             cutoff_hz: 15000.0,
             stereo_width: 0.2,
+            bass_cut: StereoGain::ZERO,
         };
         let dark_params = SpatialParams {
             gain: StereoGain::UNITY,
             mode: 0,
             cutoff_hz: 500.0,
             stereo_width: 0.0,
+            bass_cut: StereoGain::ZERO,
         };
 
         let mut dsp_dark = SpatialProcessor::new(SpatialSettings::default());
