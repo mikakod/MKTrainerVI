@@ -4,6 +4,21 @@ MKTrainerVI reads controller input across three cooperating input layers and mer
 
 ---
 
+## Menu prompts
+
+Opening the menu with R1/RB + D-pad Left or choosing **Settings > Input & Controls > Use Controller Now** activates **Settings > Appearance > Button Icons**. The default **Auto** follows the last pad used. Recognized PlayStation pads show shapes, Nintendo pads show their physical button letters, and Xbox or unidentified inputs use Xbox letters.
+
+Choose **PC** to keep keyboard hints, **PlayStation** for shapes or **Xbox** for letters. For example, choose **PlayStation** if a remapper exposes only a virtual Xbox controller. The saved choice affects the footer and search badge without changing button assignments. Reset Everything restores **Auto**.
+
+| Action | PlayStation | Xbox | Nintendo |
+|---|---|---|---|
+| Select | Cross | A | B |
+| Back or cancel | Circle | B | A |
+| Favourite or unpin | Square | X | Y |
+| Search or rename a saved slot | Triangle | Y | X |
+
+Unavailable shortcuts disappear. Use the keyboard to enter search or rename text. Mouse mode and keyboard binding show keyboard hints.
+
 ## Input Layers
 
 `hotkey::pad_mask()` ORs together the masks from all three sources while the game window is focused:
@@ -11,11 +26,11 @@ MKTrainerVI reads controller input across three cooperating input layers and mer
 1. **Microsoft GameInput (`core/src/gameinput.rs`)**
    - Dynamically loads `GameInput.dll` (the launcher's own DLL if present, or `C:\Windows\System32\GameInput.dll`) and calls `GameInputCreate` using the GDK v0 COM layout (`IGameInput::GetCurrentReading` slot 4, `IGameInputReading::GetGamepadState` slot 22).
    - Latches the last good reading for 250 ms to ride out transient service hiccups and applies trigger hysteresis (`60/255` on, `30/255` off).
-   - **Menu-navigation input filter:** While the controller drives the menu (`padmenu::driving()`, activated via `R1`/`RB` + D-pad Left or **Settings > Engage Controller**), a self-contained x86-64 stub on `IGameInputReading::GetGamepadState` masks menu navigation buttons (`D-pad`, `A`, `B`, `Y`) from the game (with a 180 ms release tail on close) so D-pad Up never opens the in-game phone and menu inputs never leak into gameplay. The stub holds no pointers into `mktrainervi_core.dll` and resets immediately on unload or hot-reload.
+   - **Menu-navigation input filter:** While the controller drives the menu (`padmenu::driving()`, activated via `R1`/`RB` + D-pad Left or **Settings > Input & Controls > Use Controller Now**), a self-contained x86-64 stub on `IGameInputReading::GetGamepadState` masks menu navigation buttons (`D-pad`, `A`, `B`, `X`, `Y`) from the game (with a 180 ms release tail on close) so D-pad Up never opens the in-game phone and menu inputs never leak into gameplay. The stub holds no pointers into `mktrainervi_core.dll` and resets immediately on unload or hot-reload.
    - Gracefully disables itself if `GameInput.dll` or `GameInputSvc` is absent (such as on older Windows 10 builds or under Wine/Proton without a launcher GameInput DLL).
 
 2. **Direct HID Reader (`core/src/padmenu.rs`)**
-   - Background thread polling every 15 ms and rescanning HID interfaces every 2 seconds via `SetupDiGetClassDevsW` + `HidD_GetHidGuid`.
+   - The background thread polls every 5 ms while the controller drives the menu and every 15 ms otherwise. It rescans HID interfaces every 2 seconds via `SetupDiGetClassDevsW` + `HidD_GetHidGuid`.
    - Handles native PlayStation, Nintendo, licensed, and generic DirectInput controllers without requiring DS4Windows, Steam Input, or XInput wrappers.
    - **Coexistence with launchers (Darner, Larp, Vodka, VIctory):** Interfaces are probed with `dwDesiredAccess = 0` first to inspect `HidD_GetAttributes` and `HidP_GetCaps` without touching keyboards, mice, or audio endpoints. Confirmed Gamepad (`0x01:0x05`) and Joystick (`0x01:0x04`) collections are opened **`GENERIC_READ` + `FILE_SHARE_READ | FILE_SHARE_WRITE` only** — never `GENERIC_WRITE` — so the launcher's own reads, rumble, light bar, and DualSense adaptive triggers are never disturbed.
 
@@ -40,7 +55,7 @@ To handle all of these reliably, `padmenu.rs` classifies known VID/PIDs via `Hid
 | **DualSense / DualSense Edge** | `054c:0ce6`, `054c:0df2` | `Protocol::DualSense` | `0x01` USB (64B full), `0x01` BT (78B short/DS4 layout), `0x31` BT (78B enhanced full) |
 | **DualShock 4 (v1, v2, Wireless Adapter)** | `054c:05c4`, `054c:09cc`, `054c:0ba0` | `Protocol::Ds4` | `0x01` USB / BT short, `0x11` BT enhanced full |
 | **Nintendo Switch Pro / 8BitDo Switch Mode** | `057e:2009` | `Protocol::SwitchPro` | `0x30` / `0x21` / `0x31` full mode, `0x3F` simple BT HID |
-| **Licensed PS4/PS5 Pads** | `0e6f:0257` (Victrix Pro BFG), `0c12:*` (Brook/Zeroplus), `146b:*` (Nacon), `9886:*` (Astro C40) | `Protocol::Generic` (`Family::Ps`) | Decoded via `HidP_*` with PlayStation face order |
+| **Licensed PS4/PS5 Pads** | Victrix Pro BFG Reloaded (`0e6f:0256` PS5, `0e6f:0257` PS4), `0c12:*` (Brook/Zeroplus), `146b:*` (Nacon), `9886:*` (Astro C40) | `Protocol::Generic` (`Family::Ps`) | Decoded via `HidP_*` with PlayStation face order |
 | **Other Nintendo HID Pads** | `057e:*` | `Protocol::Generic` (`Family::Nintendo`) | Decoded via `HidP_*` with Nintendo face order |
 | **Generic DirectInput / Xbox / Wine HID Pads** | Any other Gamepad/Joystick collection | `Protocol::Generic` (`Family::XInput`) | Decoded via `HidP_*` with Xbox face order and `LogicalMin`-normalized hat switches (supports both `0..7` and `1..8` hats) |
 
@@ -53,7 +68,7 @@ If a known protocol receives an unrecognized Report ID (for example, a virtualiz
 - **Ring-buffer draining (`MAX_DRAIN = 32`):** High-rate controllers (such as DualSense at 250–1000 Hz) outpace a 15 ms poll loop. `read_pads()` drains all immediately-available queued reports each tick until `ReadFile` returns `ERROR_IO_PENDING`, keeping input latency minimal and ensuring quick combos like `R1 + D-pad Left` are never lost behind stale packets.
 - **Pinned `OVERLAPPED` storage:** Each open device lives in a `Box<Pad>` so pending async `ReadFile` buffers and `OVERLAPPED` structs never move in memory when `rescan()` grows the `Vec`.
 - **Clean disconnect & cancellation:** On device error, the pad is marked `disconnected` and dropped on the next rescan rather than decoding a zeroed buffer. `close_pad()` calls `CancelIoEx` and waits for `GetOverlappedResult(..., TRUE)` before freeing the buffer.
-- **State latching & debounce:** The last decoded mask is held for up to `500 ms` (`STALE`) between reports so held buttons never flicker. D-pad navigation uses a `90 ms` release debounce (`RELEASE`), `450 ms` repeat delay, and `160 ms` repeat interval, and swallows buttons held during the open/close combo until released (`stale`).
+- **State latching and debounce** — The last decoded mask is held for up to `500 ms` (`STALE`) between reports. A D-pad press triggers one action immediately. Holding or rolling across directions cannot repeat it. The entire D-pad must return to neutral for `25 ms` before the next press counts. The open/close combo consumes its own press.
 
 ---
 
@@ -64,12 +79,3 @@ If a known protocol receives an unrecognized Report ID (for example, a virtualiz
 - **GameInput:** If `GameInput.dll` is not present in the Wine prefix, `gameinput.rs` logs that it is unavailable and steps aside cleanly.
 
 ---
-
-## Troubleshooting (`mktrainervi.log`)
-
-When diagnosing controller issues, check `mods\mktrainervi\mktrainervi.log` for these lines:
-
-- `pad: GameInput ready, some/no pads visible ...` — shows whether GameInput initialized and saw devices.
-- `pad: opened DualSense (054c:0ce6, report 78B)` — confirms the HID reader opened the pad, which protocol it selected, and its input report length (`64B` = USB, `78B` = Bluetooth).
-- `pad: N gamepad interface(s) open (any pad Windows knows)` — logged whenever the count of open HID gamepad interfaces changes (plug/unplug). If this is `0` while a controller is connected, another tool (such as HidHide or an exclusive-mode remapper) is hiding the HID device; in that case, XInput should pick up the virtual Xbox controller instead.
-- `pad: R1 / RB + D-pad left, the controller drives the menu` — confirms the open combo was received and menu control is active.
