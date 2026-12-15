@@ -1,0 +1,249 @@
+use crate::{lang::tr, locate::Game};
+use std::sync::{Mutex, MutexGuard};
+
+pub const COUNT: usize = 10;
+pub const CARS: usize = 229;
+pub const OUTFITS: usize = 230;
+
+#[derive(Clone, Debug, PartialEq)]
+struct Build {
+    name: String,
+    model: u64,
+    parts: Vec<(u32, u32)>,
+}
+#[derive(Default)]
+struct Library {
+    slots: [[Option<Build>; COUNT]; 2],
+    pins: Vec<usize>,
+    cached: Option<String>,
+}
+static DATA: std::sync::LazyLock<Mutex<Library>> = std::sync::LazyLock::new(Default::default);
+fn data() -> MutexGuard<'static, Library> {
+    DATA.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+fn parse(s: &str, car: bool) -> Option<Build> {
+    let (model, rest) = s.split_once('|')?;
+    let (parts, name) = rest.split_once('|')?;
+    let model = u64::from_str_radix(model, 16).ok().filter(|&v| v != 0)?;
+    let limit = if car { 512 } else { 256 };
+    let mut items = Vec::new();
+    for pair in parts.split(',') {
+        let (kit, var) = pair.split_once(':')?;
+        let k = u32::from_str_radix(kit, 16).ok()?;
+        let v = u32::from_str_radix(var, 16).ok()?;
+        if k == 0 || (car && v != 0) || items.len() >= limit {
+            return None;
+        }
+        items.push((k, v));
+    }
+    Some(Build {
+        name: name.chars().filter(|c| !c.is_control()).take(48).collect(),
+        model,
+        parts: items,
+    })
+}
+impl Library {
+    fn encode(&self) -> String {
+        use std::fmt::Write;
+        let mut s = String::new();
+        if !self.pins.is_empty() {
+            let _ = writeln!(
+                s,
+                "quick_v2={}",
+                self.pins
+                    .iter()
+                    .map(usize::to_string)
+                    .collect::<Vec<_>>()
+                    .join(",")
+            );
+        }
+        for (i, b) in self.slots.iter().flatten().enumerate() {
+            if let Some(b) = b {
+                let parts = b
+                    .parts
+                    .iter()
+                    .map(|(k, v)| format!("{k:x}:{v:x}"))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                let _ = writeln!(s, "build_v1_{i}={:x}|{parts}|{}", b.model, b.name);
+            }
+        }
+        s
+    }
+}
+pub fn serialize() -> String {
+    let mut d = data();
+    if d.cached.is_none() {
+        d.cached = Some(d.encode());
+    }
+    d.cached.clone().unwrap_or_default()
+}
+fn decode<'a>(get: &dyn Fn(&str) -> Option<&'a str>) -> Library {
+    let mut d = Library::default();
+    for (i, b) in d.slots.iter_mut().flatten().enumerate() {
+        *b = get(&format!("build_v1_{i}")).and_then(|s| parse(s, i < COUNT));
+    }
+    let current = get("quick_v2");
+    for id in current.or_else(|| get("quick_v1"))
+        .unwrap_or("")
+        .split(',')
+        .take(32)
+        .filter_map(|s| s.parse().ok())
+    {
+        // Before the editor, section 44 was the last, optional section.
+        let id = if current.is_none() && id == 944 { 947 } else { id };
+        if crate::menu::valid_pin(id) && !d.pins.contains(&id) {
+            d.pins.push(id);
+        }
+    }
+    d
+}
+pub fn load<'a>(get: &dyn Fn(&str) -> Option<&'a str>) {
+    *data() = decode(get);
+}
+pub fn pins() -> Vec<usize> {
+    data().pins.clone()
+}
+pub fn toggle(id: usize) -> &'static str {
+    let mut d = data();
+    d.cached = None;
+    if let Some(i) = d.pins.iter().position(|&x| x == id) {
+        d.pins.remove(i);
+        tr("Removed from Favourites")
+    } else if d.pins.len() >= 32 {
+        tr("Favourites full")
+    } else {
+        d.pins.push(id);
+        tr("Added to Favourites")
+    }
+}
+pub fn reorder(id: usize, delta: i32) {
+    let mut d = data();
+    if let Some(i) = d.pins.iter().position(|&x| x == id) {
+        let j = i
+            .saturating_add_signed(delta as isize)
+            .min(d.pins.len() - 1);
+        d.pins.swap(i, j);
+        d.cached = None;
+    }
+}
+pub fn has(page: usize, k: usize) -> bool {
+    data().slots[page - CARS][k].is_some()
+}
+pub fn label(page: usize, k: usize) -> String {
+    let d = data();
+    let name = d.slots[page - CARS][k]
+        .as_ref()
+        .map_or(tr("empty"), |b| b.name.as_str());
+    format!("{} {}: {name}", tr("Slot"), k + 1)
+}
+pub fn rename(page: usize, k: usize, text: &str) -> String {
+    let mut d = data();
+    if !text.trim().is_empty()
+        && let Some(b) = &mut d.slots[page - CARS][k]
+    {
+        b.name = text
+            .trim()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(24)
+            .collect();
+        d.cached = None;
+        return tr("Slot renamed").into();
+    }
+    tr("Name unchanged").into()
+}
+pub fn delete(page: usize, k: usize) -> String {
+    let mut d = data();
+    d.slots[page - CARS][k] = None;
+    d.cached = None;
+    tr("Saved slot deleted").into()
+}
+fn snapshot(g: &Game, car: bool) -> Option<Build> {
+    if car {
+        let pos = crate::game::world_position(crate::game::player_ped(g).ok()?)?;
+        let nearby = crate::spawn::vehicles_near(g, [pos[0], pos[1]], 25.);
+        let v = crate::toggles::current_vehicle(g, nearby)?;
+        let model = crate::spawn::vehicle_model_hash(v)?;
+        let parts: Vec<_> = crate::garage::look_of(g, v)
+            .into_iter()
+            .filter(|&h| h != 0)
+            .map(|h| (h, 0))
+            .collect();
+        if parts.is_empty() || model == 0 || crate::toggles::current_vehicle(g, vec![v]) != Some(v) {
+            return None;
+        }
+        let name = crate::vehicles::name_by_hash(model)
+            .unwrap_or_else(|| format!("{model:016x}"))
+            .replace(['\r', '\n'], " ");
+        Some(Build { name, model, parts })
+    } else {
+        let (model, parts) = crate::outfit::snapshot_clothes(g)?;
+        Some(Build {
+            name: format!("{} ({})", tr("Outfit"), parts.len()),
+            model,
+            parts,
+        })
+    }
+}
+pub fn activate(g: &Game, page: usize, k: usize, replace: bool) -> String {
+    let car = page == CARS;
+    let old = data().slots[page - CARS][k].clone();
+    if !replace && let Some(b) = old {
+        return if car {
+            crate::menu::spawn_saved(g, b.model, &b.parts.iter().map(|p| p.0).collect::<Vec<_>>())
+        } else {
+            crate::outfit::apply_clothes(g, b.model, &b.parts)
+        };
+    }
+    let Some(mut b) = snapshot(g, car) else {
+        return if car {
+            tr("Enter a vehicle with readable parts first")
+        } else {
+            tr("Outfit unavailable")
+        }
+        .into();
+    };
+    if let Some(old) = old {
+        b.name = old.name;
+    }
+    let mut d = data();
+    d.slots[page - CARS][k] = Some(b);
+    d.cached = None;
+    tr("Slot saved").into()
+}
+
+#[test]
+fn build_round_trip_and_limits() {
+    let mut d = Library::default();
+    for (i, s) in [(0, "fe|a:0,ff:0|Custom"), (1, "bb|ab:2|Look | 1")] {
+        let b = parse(s, i == 0).unwrap();
+        d.slots[i][0] = Some(b.clone());
+        let text = d.encode();
+        assert_eq!(
+            parse(
+                text.lines().last().unwrap().split_once('=').unwrap().1,
+                i == 0
+            ),
+            Some(b)
+        );
+    }
+    for s in ["0|a:0|x", "f||x", "a|d:1|x", "a|0:0|x", "f|a:0,invalid|x"] {
+        assert!(parse(s, true).is_none());
+    }
+    assert!(parse(&format!("a|{}a:0|x", "a:0,".repeat(256)), false).is_none());
+}
+
+#[test]
+fn settings_restore_only_known_pins_and_preserve_slot_types() {
+    let source = "quick_v1=26,26,invalid,999,1010,1020,233\nbuild_v1_0=fe|a:0,ff:0|Custom\nbuild_v1_10=bb|ab:2|Look";
+    let read = |s: &str| decode(&|key| s.lines().find_map(|line| line.strip_prefix(key)?.strip_prefix('=')));
+    let library = read(source);
+    assert_eq!(library.pins, [26,1010,1020]);
+    let restored = read(&library.encode());
+    assert_eq!(restored.pins, library.pins);
+    assert_eq!(restored.slots, library.slots);
+    assert_eq!(restored.slots[0][0].as_ref().unwrap().model, 0xfe);
+    assert_eq!(restored.slots[1][0].as_ref().unwrap().parts, [(0xab,2)]);
+}
