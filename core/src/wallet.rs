@@ -113,9 +113,219 @@ fn character_of(all: &[crate::garage::Item], mut p: u64) -> Option<usize> {
     None
 }
 
+fn accounts(all: &[crate::garage::Item]) -> Vec<u64> {
+    all.iter().filter(|i| i.hash == ACCOUNT && all.iter().any(|p| p.ptr == i.parent && p.hash == BANKS))
+        .map(|i| i.ptr).collect()
+}
+
+// Bank currency path and synchronous visitor ABI documented in Kerosene's wallet.cpp.
+// Keep only the first cash stack (checking). Later matches may be savings.
+#[repr(C, align(16))]
+struct BankVisitor {
+    payload: [u64; 10],
+    invoke: extern "system" fn(*const u64, u64, u32) -> u32,
+    copy: u64,
+    destroy: u64,
+}
+
+extern "system" fn visit_bank(payload: *const u64, element: u64, variant: u32) -> u32 {
+    if !ptr_ok(element) { return 0; }
+    let Some(list) = read::<u64>(element + 8).filter(|&p| ptr_ok(p)) else { return 1 };
+    let Some(count) = read::<u16>(element + 16).filter(|&n| n != 0) else { return 1 };
+    unsafe {
+        let result = *payload as *mut u64;
+        if *result != 0 { return 0; }
+        let lookup: extern "system" fn(u64, u16, u32, u32) -> u64 = std::mem::transmute(*payload.add(1));
+        *result = lookup(list, count, CASH, variant);
+        u32::from(*result == 0)
+    }
+}
+
+fn checking_stack(base: u64, inv: u64) -> Option<u64> {
+    for (offset, prefix) in [
+        (0x0012_9270, [0x48,0x89,0xd0,0x48,0x85,0xd2,0x74,0x0a]),
+        (0x0333_8d40, [0x56,0x48,0x8b,0x05,0x58,0xe8,0x87,0x07]),
+        (0x02eb_7360, [0x41,0x56,0x56,0x57,0x53,0x48,0x81,0xec]),
+        (0x02eb_6ca0, [0x56,0x57,0x66,0x85,0xd2,0x74,0x6d,0x0f]),
+        (0x008d_04c0, [0x48,0x85,0xc9,0x74,0x08,0xc5,0xf8,0x10]),
+        (0x4380, [0xc3,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc]),
+    ] {
+        if read::<[u8; 8]>(base + offset)? != prefix { return None; }
+    }
+    let mut stack = 0u64;
+    let mut visitor = BankVisitor {
+        payload: [0; 10], invoke: visit_bank, copy: base + 0x008d_04c0, destroy: base + 0x4380,
+    };
+    visitor.payload[0] = &raw mut stack as u64;
+    visitor.payload[1] = base + 0x02eb_6ca0;
+    unsafe {
+        let ready: extern "system" fn(u32, u64) -> u32 = std::mem::transmute(base + 0x0012_9270);
+        let currency: extern "system" fn(u32) -> u64 = std::mem::transmute(base + 0x0333_8d40);
+        let walk: extern "system" fn(u64, u64, *mut BankVisitor) = std::mem::transmute(base + 0x02eb_7360);
+        if ready(read(inv + 12)?, read(inv + 16)?) == 0 { return None; }
+        let def = currency(BANK_PATHSET);
+        if !ptr_ok(def) { return None; }
+        walk(inv, def, &mut visitor);
+    }
+    ptr_ok(stack).then_some(stack)
+}
+
+const MAX_BANK: i64 = 999_999_999;
+const FILL_TARGET: i64 = 400_000;
+
+// VISE's PATHSET_PLAYER_CURRENCY_BANK: the bucket hash the game's own
+// resolver walks for BuckMe (Kerosene's kBucketHash[1]).
+const BANK_PATHSET: u32 = 0x545A_A73A;
+
+#[derive(Clone, Copy)]
+pub(crate) enum Deposit { Fill, Add(i64) }
+
+impl Deposit {
+    fn target(self, before: i64) -> Result<i64, &'static str> {
+        if !(0..=MAX_BANK).contains(&before) { return Err("Bank balance outside supported range"); }
+        match self {
+            Self::Fill if before >= FILL_TARGET => Err("Bank already at or above $400,000"),
+            Self::Fill => Ok(FILL_TARGET),
+            Self::Add(n) if n <= 0 => Err("Enter a positive dollar amount"),
+            Self::Add(n) if n > MAX_BANK - before => Err("Deposit would exceed $999,999,999"),
+            Self::Add(n) => Ok(before + n),
+        }
+    }
+}
+
+// All bank changes must go through inventory. A direct quantity edit
+// changes the getter immediately without submitting anything to the game.
+fn submit_deposit(
+    request: Deposit, before: i64, submit: impl FnOnce(i64) -> Result<(), String>,
+) -> Result<i64, String> {
+    let target = request.target(before)?;
+    submit(target - before)?;
+    Ok(target)
+}
+
+// Kerosene's BuckMe lookup identifies checking by the first cash result
+// on the bank currency path. Only the flat inventory needs the creation
+// slot as proof of membership, in addition to the account ancestry.
+enum CheckingCash {
+    BankPath(u64),
+    Inventory(u64),
+}
+
+impl CheckingCash {
+    fn destination(&self) -> Result<(u64, u32), &'static str> {
+        let ptr = match *self {
+            Self::BankPath(p) | Self::Inventory(p) => p,
+        };
+        if !ptr_ok(ptr) { return Err("Invalid bank item"); }
+        let def = read::<u64>(ptr + 0x38).filter(|&p| ptr_ok(p)).ok_or("Bank item definition unavailable")?;
+        if read::<u32>(def + 8) != Some(CASH) { return Err("Bank item is not cash"); }
+        let slot = read::<u32>(ptr + 0x40).ok_or("Bank slot unreadable")?;
+        if slot == SLOT { return Err("Bank lookup returned wallet cash"); }
+        if matches!(self, Self::Inventory(_)) && slot != BANK_SLOT {
+            return Err("Checking slot changed");
+        }
+        let parent = read::<u64>(ptr + 0x30).filter(|&p| ptr_ok(p)).ok_or("Bank parent unavailable")?;
+        if parent == ptr || slot == 0 { return Err("Invalid checking destination"); }
+        Ok((parent, slot))
+    }
+}
+
+fn deposit(g: &Game, ped: u64, request: Deposit) -> Result<(i64, i64), String> {
+    if crate::game::player_ped(g).ok() != Some(ped) { return Err("Player changed".into()); }
+    let inv = crate::garage::inventory(g, ped);
+    if !ptr_ok(inv) { return Err("Inventory unavailable".into()); }
+    let before = live_bank_balance(g).ok_or("Bank balance unavailable")?;
+    let target = submit_deposit(request, before, |delta| {
+        // The game's own credit sequence, resolved under the bank pathset, so
+        // the destination is the checking container the resolver would pick.
+        match crate::garage::credit_pathset(g, ped, BANK_PATHSET, CASH, delta) {
+            Ok(Some(id)) => {
+                crate::log!("bank: transaction {id:#x}, delta {delta}, before {before}");
+                Ok(())
+            }
+            Ok(None) => {
+                // Nothing was submitted: fall back to the explicit container
+                // and slot, which the game accepts for a first stack.
+                let (parent, slot) = explicit_destination(g, ped, before)?;
+                let id = crate::garage::create_stack(g, ped, parent, slot, CASH, delta)?;
+                crate::log!("bank: transaction {id:#x} fallback, slot {slot:#x}, delta {delta}, before {before}");
+                Ok(())
+            }
+            Err(e) => {
+                crate::log!("bank: error {e}");
+                Err(e)
+            }
+        }
+    })?;
+    Ok((before, target))
+}
+
+// The explicit container and slot of checking cash, used only when the
+// resolver reports no destination. Only the flat inventory needs the creation
+// slot as proof of membership, in addition to the account ancestry.
+fn explicit_destination(g: &Game, ped: u64, before: i64) -> Result<(u64, u32), String> {
+    let inv = crate::garage::inventory(g, ped);
+    if !ptr_ok(inv) { return Err("Inventory unavailable".into()); }
+    if let Some(ptr) = checking_stack(g.base, inv) {
+        return CheckingCash::BankPath(ptr).destination().map_err(Into::into);
+    }
+    let all = crate::garage::items(g, ped);
+    let accts = accounts(&all);
+    let [account] = accts.as_slice() else { return Err("Checking account unavailable".into()) };
+    let mut matches = all.iter().filter(|i| i.parent == *account && i.hash == CASH && i.slot == BANK_SLOT);
+    match (matches.next(), matches.next()) {
+        (Some(item), None) => CheckingCash::Inventory(item.ptr).destination().map_err(Into::into),
+        (None, None) if before == 0 => Ok((*account, BANK_SLOT)),
+        (None, None) => Err("Could not locate checking cash".into()),
+        _ => Err("Multiple checking stacks found".into()),
+    }
+}
+
+pub(crate) fn change_bank(g: &Game, request: Deposit) -> String {
+    let Ok(ped) = crate::game::player_ped(g) else { return "No player".into() };
+    let game = *g;
+    let (before, target) = match crate::gamethread::call_if_pending(move || deposit(&game, ped, request)) {
+        Some(Ok(change)) => change,
+        Some(Err(e)) => {
+            crate::log!("bank: error {e}");
+            return e;
+        }
+        None => {
+            crate::log!("bank: error request timed out");
+            return "Bank request timed out, check balance".into();
+        }
+    };
+    // Allow inventory processing on subsequent frames. Never resubmit on
+    // a slow acknowledgement or treat the partial inventory sum as confirmation.
+    let result = confirm_deposit(before, target, |ms| {
+        if !crate::nap(std::time::Duration::from_millis(ms)) ||
+            crate::game::player_ped(g).ok() != Some(ped) {
+            return Err("Bank check interrupted");
+        }
+        live_bank_balance(g).ok_or("Bank balance unavailable")
+    });
+    crate::log!("bank: expected {target}, result {result:?}");
+    refresh(g);
+    match result {
+        Err(reason) => format!("{reason}, check bank"),
+        Ok(after) if after == target => format!("Live bank {} -> {}", dollars(before), dollars(after)),
+        Ok(after) if after == before => format!("Bank unchanged at {}", dollars(before)),
+        Ok(after) => format!("Bank {}, expected {}", dollars(after), dollars(target)),
+    }
+}
+
+// Read only. A second submission could duplicate a late deposit.
+fn confirm_deposit(before: i64, target: i64, mut sample: impl FnMut(u64) -> Result<i64, &'static str>) -> Result<i64, &'static str> {
+    let mut after = before;
+    for ms in [500, 250, 500, 750, 1000] {
+        after = sample(ms)?;
+        if after == target { break; }
+    }
+    Ok(after)
+}
+
 fn bank_stacks(all: &[crate::garage::Item]) -> Vec<(u64, i64)> {
-    let hash_of = |p: u64| all.iter().find(|i| i.ptr == p).map_or(0, |i| i.hash);
-    let accts: Vec<u64> = all.iter().filter(|i| i.hash == ACCOUNT && hash_of(i.parent) == BANKS).map(|i| i.ptr).collect();
+    let accts = accounts(all);
     all.iter()
         .filter(|i| i.hash == CASH && i.slot == BANK_SLOT && accts.contains(&i.parent))
         .map(|i| (i.ptr, read::<i64>(i.ptr + 0x18).unwrap_or(0)))
@@ -127,14 +337,16 @@ pub(crate) fn bank_total(all: &[crate::garage::Item]) -> i64 {
     bank_stacks(all).iter().map(|x| x.1).sum()
 }
 
-/// Bank total as the game counts it (matches ATMs / bank screens).
-pub(crate) fn bank_balance(g: &Game) -> i64 {
+fn live_bank_balance(g: &Game) -> Option<i64> {
     let f = g.base + BANK_GET;
     crate::gamethread::call(move || unsafe {
         let get: unsafe extern "system" fn() -> i64 = std::mem::transmute(f);
         get()
     })
-    .unwrap_or_else(|| {
+}
+
+pub(crate) fn bank_balance(g: &Game) -> i64 {
+    live_bank_balance(g).unwrap_or_else(|| {
         crate::game::player_ped(g).ok().map(|ped| bank_total(&crate::garage::items(g, ped))).unwrap_or(0)
     })
 }
@@ -155,7 +367,7 @@ pub fn refresh(g: &Game) {
     *BALANCES.lock().unwrap_or_else(|p| p.into_inner()) = balances_text(cash, bank);
 }
 
-fn dollars(n: i64) -> String {
+pub(crate) fn dollars(n: i64) -> String {
     let neg = if n < 0 { "-" } else { "" };
     let digits = n.unsigned_abs().to_string();
     let mut body = String::new();
@@ -252,6 +464,66 @@ mod tests {
         assert_eq!(find_entry(&t, 1), None);
         assert_eq!(find_entry(&t[..40], SLOT), Some(1));
         assert_eq!(find_entry(&[], SLOT), None);
+    }
+    #[test]
+    fn bank_path_accepts_alternate_slot_but_inventory_stays_strict() {
+        // Exercise the real memory checks with a local item and definition.
+        let mut def = [0u32; 3];
+        def[2] = CASH;
+        let mut item = [0u64; 9];
+        let parent = def.as_ptr() as u64;
+        item[6] = parent;
+        item[7] = def.as_ptr() as u64;
+        item[8] = 0x1234_5678;
+        let ptr = item.as_mut_ptr() as u64;
+        let native = CheckingCash::BankPath(ptr);
+        let fallback = CheckingCash::Inventory(ptr);
+        assert_eq!(native.destination(), Ok((parent, 0x1234_5678)));
+        assert!(fallback.destination().is_err());
+        item[8] = BANK_SLOT.into();
+        assert_eq!(fallback.destination(), Ok((parent, BANK_SLOT)));
+        item[8] = SLOT.into();
+        assert!(native.destination().is_err());
+        item[8] = BANK_SLOT.into();
+        def[2] = 0;
+        assert!(native.destination().is_err());
+        std::hint::black_box((item, def));
+    }
+
+    #[test]
+    fn bank_confirmation_handles_delays_and_timeouts() {
+        let mut samples = [100, 100, 200].into_iter();
+        assert_eq!(confirm_deposit(100, 200, |_| Ok(samples.next().unwrap())), Ok(200));
+        let mut elapsed = 0;
+        assert_eq!(confirm_deposit(100, 200, |ms| { elapsed += ms; Ok(100) }), Ok(100));
+        assert_eq!(elapsed, 3000);
+        assert_eq!(confirm_deposit(100, 200, |_| Err("interrupted")), Err("interrupted"));
+    }
+
+    #[test]
+    fn deposits_submit_only_the_increment_each_time() {
+        let mut total = 150;
+        let mut sent = Vec::new();
+        for amount in [10_000, 50_000, 10_000, 10_000, 10_000] {
+            total = submit_deposit(Deposit::Add(amount), total, |delta| {
+                sent.push(delta);
+                Ok(())
+            }).unwrap();
+        }
+        assert_eq!(total, 90_150);
+        assert_eq!(sent, [10_000, 50_000, 10_000, 10_000, 10_000]);
+        assert_eq!(submit_deposit(Deposit::Fill, total, |delta| {
+            assert_eq!(delta, 309_850);
+            Ok(())
+        }), Ok(FILL_TARGET));
+        assert!(submit_deposit(Deposit::Add(1), total, |_| Err("refused".into())).is_err());
+        assert!(submit_deposit(Deposit::Fill, FILL_TARGET, |_| panic!()).is_err());
+        assert_eq!(Deposit::Fill.target(0), Ok(400_000));
+        assert!(Deposit::Fill.target(500_000).is_err());
+        assert!(Deposit::Add(0).target(0).is_err());
+        assert!(Deposit::Add(i64::MAX).target(1).is_err());
+        assert_eq!(Deposit::Add(1).target(MAX_BANK-1), Ok(MAX_BANK));
+        assert_eq!(std::mem::offset_of!(BankVisitor, invoke), 0x50);
     }
     #[test]
     fn walks_items() {

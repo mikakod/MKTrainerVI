@@ -43,13 +43,13 @@ pub static VOLUME: AtomicU8 = AtomicU8::new(100); // 0..=100
 pub static SHUFFLE: AtomicBool = AtomicBool::new(true);
 pub static SUBFOLDERS: AtomicBool = AtomicBool::new(false);
 pub static SPATIAL_ON: AtomicBool = AtomicBool::new(true);
-pub static TOASTS: AtomicBool = AtomicBool::new(false);
+/// In-car jam animation style (`headbang::JamStyle`), default Generic.
+pub static JAM_STYLE: AtomicU8 = AtomicU8::new(headbang::JamStyle::Generic as u8);
 
 static TUNED: AtomicBool = AtomicBool::new(false);
 static REPEAT: AtomicBool = AtomicBool::new(false);
 static FOLDER: Mutex<String> = Mutex::new(String::new());
 static LOCAL: Mutex<Option<LocalPlayer>> = Mutex::new(None);
-static LAST_NOTIFIED: Mutex<String> = Mutex::new(String::new());
 static EPOCH: OnceLock<Instant> = OnceLock::new();
 static LAST_TICK_MS: AtomicU64 = AtomicU64::new(0);
 static WAS_PAUSED: AtomicBool = AtomicBool::new(false);
@@ -89,10 +89,26 @@ pub fn default_folder() -> PathBuf {
 
 pub fn folder_path() -> PathBuf {
     let s = FOLDER.lock().map(|g| g.clone()).unwrap_or_default();
-    if s.trim().is_empty() {
-        default_folder()
-    } else {
-        PathBuf::from(s.trim())
+    normalize_folder(&s)
+}
+
+fn normalize_folder(value: &str) -> PathBuf {
+    let path = value.trim();
+    let path = path.strip_prefix('"').and_then(|v| v.strip_suffix('"')).unwrap_or(path).trim();
+    if path.is_empty() { default_folder() } else { PathBuf::from(path) }
+}
+
+#[cfg(test)]
+#[test]
+fn folder_accepts_windows_copy_as_path() {
+    assert_eq!(normalize_folder(r#"  "D:\My Music"  "#), PathBuf::from(r"D:\My Music"));
+    assert_eq!(normalize_folder("  DJ's  "), PathBuf::from("DJ's"));
+    assert_eq!(normalize_folder("\"\""), default_folder());
+}
+
+fn ensure_folder(dir: &std::path::Path) {
+    if let Err(e) = std::fs::create_dir_all(dir) {
+        log!("custom_radio: cannot create music folder {}: {e}", dir.display());
     }
 }
 
@@ -110,7 +126,7 @@ fn ensure_local_player() {
     let mut guard = LOCAL.lock().unwrap_or_else(|p| p.into_inner());
     if guard.is_none() {
         let dir = folder_path();
-        let _ = std::fs::create_dir_all(&dir);
+        ensure_folder(&dir);
         let p = LocalPlayer::start(
             dir,
             SHUFFLE.load(Ordering::Relaxed),
@@ -196,16 +212,10 @@ pub fn toggle_spatial() -> String {
     spatial_line()
 }
 
-pub fn toggle_toasts() -> String {
-    let v = !TOASTS.load(Ordering::Relaxed);
-    TOASTS.store(v, Ordering::Relaxed);
-    crate::settings::save();
-    toasts_line()
-}
 
 pub fn rescan_folder() -> String {
     let dir = folder_path();
-    let _ = std::fs::create_dir_all(&dir);
+    ensure_folder(&dir);
     if let Some(p) = LOCAL.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
         p.rescan(
             dir.clone(),
@@ -406,15 +416,6 @@ pub fn tick(
         SourceMode::Off => {}
     }
 
-    if want_play && TOASTS.load(Ordering::Relaxed) {
-        if let Some(title) = now_playing() {
-            let mut last = LAST_NOTIFIED.lock().unwrap_or_else(|p| p.into_inner());
-            if *last != title {
-                *last = title.clone();
-                log!("custom_radio: now playing {}", title);
-            }
-        }
-    }
 
     headbang::tick(in_vehicle && is_audio_playing(want_play), ped, veh);
 }
@@ -432,12 +433,25 @@ pub fn shutdown() {
 // ---------------------------------------------------------------------------
 
 pub fn mode_line() -> String {
-    let val = match mode() {
+    let source = mode();
+    let val = match source {
         SourceMode::Off => tr("Off"),
         SourceMode::Local => tr("Local Folder"),
         SourceMode::Spotify => "Spotify",
     };
-    format!("{}: {val}", tr("Source"))
+    let mut line = format!("{}: {val}", tr("Source"));
+    if source == SourceMode::Local {
+        if let Ok(guard) = LOCAL.try_lock() {
+            if let Some(player) = guard.as_ref() {
+                line.push_str(&format!(" ({})", player.scan_status()));
+            }
+        }
+    }
+    if source != SourceMode::Off && !TUNED.load(Ordering::Relaxed) {
+        line.push_str(" - ");
+        line.push_str(tr("WKTT inactive"));
+    }
+    line
 }
 
 pub fn volume_line() -> String {
@@ -459,20 +473,35 @@ pub fn spatial_line() -> String {
     format!("{}: {val}", tr("Spatial Audio"))
 }
 
-pub fn toasts_line() -> String {
-    let val = if TOASTS.load(Ordering::Relaxed) { tr("On") } else { tr("Off") };
-    format!("{}: {val}", tr("Track Notifications"))
+
+pub fn jam_style() -> headbang::JamStyle {
+    headbang::JamStyle::from_u8(JAM_STYLE.load(Ordering::Relaxed))
+}
+
+/// Cycles Jam Style: None -> Generic -> Rap -> Techno.
+pub fn step_jam(fwd: bool) -> String {
+    let n = headbang::JamStyle::COUNT as u8;
+    let cur = JAM_STYLE.load(Ordering::Relaxed) % n;
+    let next = if fwd { (cur + 1) % n } else { (cur + n - 1) % n };
+    JAM_STYLE.store(next, Ordering::Relaxed);
+    headbang::stop();
+    crate::settings::save();
+    jam_line()
+}
+
+pub fn jam_line() -> String {
+    format!("{}: {}", tr("Jam Style"), tr(jam_style().label()))
 }
 
 pub fn to_settings() -> String {
     format!(
-        "custom_radio_mode={}\ncustom_radio_volume={}\ncustom_radio_shuffle={}\ncustom_radio_subfolders={}\ncustom_radio_spatial={}\ncustom_radio_toasts={}\ncustom_radio_folder={}\n",
+        "custom_radio_mode={}\ncustom_radio_volume={}\ncustom_radio_shuffle={}\ncustom_radio_subfolders={}\ncustom_radio_spatial={}\ncustom_radio_jam={}\ncustom_radio_folder={}\n",
         MODE.load(Ordering::Relaxed),
         VOLUME.load(Ordering::Relaxed),
         u8::from(SHUFFLE.load(Ordering::Relaxed)),
         u8::from(SUBFOLDERS.load(Ordering::Relaxed)),
         u8::from(SPATIAL_ON.load(Ordering::Relaxed)),
-        u8::from(TOASTS.load(Ordering::Relaxed)),
+        JAM_STYLE.load(Ordering::Relaxed),
         folder_setting(),
     )
 }
@@ -493,8 +522,8 @@ pub fn from_settings(get: &dyn Fn(&str) -> Option<String>) {
     if let Some(v) = get("custom_radio_spatial").and_then(|s| s.parse::<u8>().ok()) {
         SPATIAL_ON.store(v != 0, Ordering::Relaxed);
     }
-    if let Some(v) = get("custom_radio_toasts").and_then(|s| s.parse::<u8>().ok()) {
-        TOASTS.store(v != 0, Ordering::Relaxed);
+    if let Some(v) = get("custom_radio_jam").and_then(|s| s.parse::<u8>().ok()) {
+        JAM_STYLE.store(headbang::JamStyle::from_u8(v) as u8, Ordering::Relaxed);
     }
     if let Some(v) = get("custom_radio_folder") {
         set_folder(v);

@@ -186,7 +186,7 @@ const SET_EVERYONE_IGNORE_PLAYER: u64 = 0x76DA_47AD_CB9C_F589;
 const GET_ENTITY_ROTATION: u64 = 0x3CD3_4B70_1F63_5079;
 const SET_ENTITY_ROTATION: u64 = 0x0121_BBE1_6337_CEB2;
 const SET_VEHICLE_ON_GROUND_PROPERLY: u64 = 0xFE1F_80AD_8D9C_CCDA;
-const SET_VEHICLE_FORWARD_SPEED: u64 = 0x60ED_0918_0606_D50B;
+pub(crate) const SET_VEHICLE_FORWARD_SPEED: u64 = 0x60ED_0918_0606_D50B;
 const SET_PETROL_LEVEL_FRACTION: u64 = 0x27AF_2B2C_B362_AC7B;
 const GET_PETROL_CAPACITY_AND_LEVEL: u64 = 0x9D38_25FF_88C2_ACF0;
 const SET_WEATHER_TYPE: u64 = 0x01F6_A4A5_A6E8_B0E5;
@@ -418,11 +418,11 @@ fn tank(v: [u64; 2]) -> Option<(f32, f32)> {
     Some((lvl, cap))
 }
 
-pub fn fuel() -> Option<String> {
+pub fn fuel() -> Option<([u64; 2], String)> {
     crate::scriptthread::call(|| {
         let p = native(PLAYER_PED_ID, &[])?;
         let v = native(GET_VEHICLE_PED_IS_USING, &[p[0], p[1], 0]).filter(|r| r[0] != 0)?;
-        tank([v[0], v[1]]).map(|(l, c)| format!("{l:.1} / {c:.1}"))
+        tank([v[0], v[1]]).map(|(l, c)| ([v[0], v[1]], format!("{l:.1} / {c:.1}")))
     })
     .flatten()
 }
@@ -431,10 +431,15 @@ pub fn bits() -> u64 {
     ON.load(Ordering::Relaxed)
 }
 
-/// Toggle bits safe to persist: transient camera/flight modes stay off, and
+// Apply on both save and load so older settings cannot hide the HUD at startup.
+fn without_session_modes(b: u64) -> u64 {
+    b & !(1 << NOCLIP | 1 << FREECAM | 1 << JETPACK | 1 << HIDE_HUD)
+}
+
+/// Toggle bits safe to persist: session modes stay off, and
 /// First Person is not saved while the vehicle auto-toggle owns it.
 pub fn saved_bits() -> u64 {
-    let mut b = bits() & !(1 << NOCLIP | 1 << FREECAM | 1 << JETPACK);
+    let mut b = without_session_modes(bits());
     if AUTO_FPP_HELD.load(Ordering::Relaxed) {
         b &= !(1 << FIRST_PERSON);
     }
@@ -450,7 +455,7 @@ pub fn set_bits(b: u64) {
         return;
     }
     ON.store(
-        b & ((1 << NAMES.len()) - 1) & !(1 << NOCLIP) & !(1 << FREECAM) & !(1 << POWER) & !(1 << JETPACK) & !(1 << RIOT) & !(1 << ANYONE_DIES),
+        without_session_modes(b) & ((1 << NAMES.len()) - 1) & !(1 << POWER) & !(1 << RIOT) & !(1 << ANYONE_DIES),
         Ordering::Relaxed,
     );
 }
@@ -1123,7 +1128,7 @@ fn splatter(v: [u64; 2]) {
 }
 
 const GET_GAMEPLAY_CAM_ROT: u64 = 0xA7D6_A859_FDAD_2D4A;
-const FREEZE_ENTITY_POSITION: u64 = 0x294E_68AB_8261_0485;
+pub(crate) const FREEZE_ENTITY_POSITION: u64 = 0x294E_68AB_8261_0485;
 const SET_ENTITY_COLLISION: u64 = 0xF6BA_C473_0990_7DF6;
 const SET_ENTITY_COORDS_NO_OFFSET: u64 = 0x53E2_5C7A_DC65_CCAE;
 const SET_ENTITY_HEADING: u64 = 0xBA3B_9AE4_30D4_63F9;
@@ -1409,7 +1414,7 @@ pub fn shutdown() {
 const GET_MELEE_TARGET_FOR_PED: u64 = 0xED68_02C6_E75C_1611;
 const HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY: u64 = 0xEEBC_5379_8491_8413;
 const GET_ENTITY_HEALTH: u64 = 0x158C_3F08_7DC9_7878;
-const SET_ENTITY_VELOCITY: u64 = 0x9169_2E90_E366_4484;
+pub(crate) const SET_ENTITY_VELOCITY: u64 = 0x9169_2E90_E366_4484;
 const APPLY_FORCE_TO_ENTITY_CENTER_OF_MASS: u64 = 0xACCB_24C8_CE25_8313;
 const PUSH: f32 = 18.0;
 const LIFT: f32 = 7.0;
@@ -1644,6 +1649,12 @@ mod tests {
     }
 
     #[test]
+    fn hide_hud_is_session_only() {
+        let camera = 1 << super::FIRST_PERSON;
+        assert_eq!(super::without_session_modes(camera | (1 << super::HIDE_HUD)), camera);
+    }
+
+    #[test]
     fn hide_hud_stub_layout() {
         use super::{HUD_FLAG_OFF, SCALEFORM_DRAW_CODE, USER_PAUSE_FLAG};
         let (b, t, back) = (0x7ff0_0000_0000u64, 0x7fef_0000_0000u64, 0x7ff0_0538_a137u64);
@@ -1697,4 +1708,15 @@ mod tests {
         // If camera mode is unreadable at timeout, stop without falsely flagging a lock.
         assert_eq!(fp_tick_step(FP_RESTORING, 0, None), (None, FP_OFF, 0, false));
     }
+}
+
+pub(crate) fn current_vehicle(g: &Game, nearby: Vec<u64>) -> Option<u64> {
+    let g = *g;
+    crate::scriptthread::call(move || {
+        let ped = native(PLAYER_PED_ID, &[])?;
+        let veh = native(GET_VEHICLE_PED_IS_USING, &[ped[0], ped[1], 0])?;
+        if veh[0] == 0 { return None; }
+        nearby.into_iter().find(|&v| crate::spawn::is_live_vehicle(&g, v)
+            && crate::scriptthread::handle_of(g.base, v) == [veh[0], veh[1]])
+    }).flatten()
 }

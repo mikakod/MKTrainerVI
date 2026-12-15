@@ -278,8 +278,7 @@ pub fn put_back(g: &Game) -> String {
     format!("{}: {n}/{} pieces back on", label(g, e, false), mine.len())
 }
 
-fn my_file() -> Option<std::path::PathBuf> {
-    let m = PLAYER_MODEL.load(std::sync::atomic::Ordering::Relaxed);
+fn recovery_file(m: u64) -> Option<std::path::PathBuf> {
     crate::log::beside(&format!("clothes-off-{m:016x}.txt"))
 }
 
@@ -294,18 +293,64 @@ pub fn note_player(g: &Game) {
 }
 
 pub fn active() -> bool {
-    my_file().is_some_and(|p| p.exists())
+    recovery_file(PLAYER_MODEL.load(std::sync::atomic::Ordering::Relaxed)).is_some_and(|p| p.exists())
 }
 
-fn my_off() -> Vec<(u32, u32)> {
-    let t = my_file().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
-    t.lines().filter_map(|l| {
-        if l.starts_with("outfit ") {
+fn parse_recovery(text: &str) -> Option<Vec<(u32, u32)>> {
+    let mut pieces = Vec::new();
+    for line in text.lines() {
+        if line.trim().is_empty() || line.starts_with("outfit ") {
+            continue;
+        }
+        let (a, b) = line.split_once(' ')?;
+        if a.len() != 8 || b.len() != 8 {
             return None;
         }
-        let (a, b) = l.split_once(' ')?;
-        Some((u32::from_str_radix(a, 16).ok()?, u32::from_str_radix(b, 16).ok()?))
-    }).collect()
+        pieces.push((u32::from_str_radix(a, 16).ok()?, u32::from_str_radix(b, 16).ok()?));
+    }
+    (!pieces.is_empty()).then_some(pieces)
+}
+
+fn checkpoint(path: &std::path::Path, pieces: &[(u32, u32)]) -> std::io::Result<()> {
+    if pieces.is_empty() {
+        return std::fs::remove_file(path);
+    }
+    let text = pieces.iter().map(|(k, v)| format!("{k:08x} {v:08x}\n")).collect::<String>();
+    crate::settings::replace_text(path, &text)
+}
+
+fn finish_recovery(path: &std::path::Path, applied: usize, total: usize) -> std::io::Result<bool> {
+    if total == 0 || applied != total {
+        return Ok(false);
+    }
+    std::fs::remove_file(path)?;
+    Ok(true)
+}
+
+#[cfg(test)]
+#[test]
+fn partial_restore_keeps_the_entire_checkpoint() {
+    let dir = std::env::temp_dir().join(format!("mkt-outfit-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("recovery.txt");
+    let pieces = vec![(1, 10), (2, 20)];
+    checkpoint(&path, &pieces[..1]).unwrap();
+    checkpoint(&path, &pieces).unwrap();
+    assert!(!finish_recovery(&path, 0, 0).unwrap());
+    assert!(!finish_recovery(&path, 1, 2).unwrap());
+    assert_eq!(parse_recovery(&std::fs::read_to_string(&path).unwrap()), Some(pieces));
+    assert!(finish_recovery(&path, 2, 2).unwrap());
+    std::fs::remove_dir(dir).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn recovery_requires_a_complete_nonempty_list() {
+    assert_eq!(parse_recovery("outfit old\r\n0000000a 00000001\r\n"), Some(vec![(10, 1)]));
+    assert_eq!(parse_recovery("outfit old\n"), None);
+    assert_eq!(parse_recovery("0000000a 00000001\ninvalid"), None);
+    assert_eq!(parse_recovery("0000000a 0000"), None);
+    assert_eq!(parse_recovery(""), None);
 }
 
 pub fn undress(g: &Game, e: u64, ped: [u64; 2]) -> usize {
@@ -377,27 +422,44 @@ fn entity_of(g: &Game, h: [u64; 2]) -> Option<u64> {
 
 pub fn toggle(g: &Game) -> String {
     let Some((e, ped, _)) = target(g, true) else { return "no player".into() };
-    if active() {
-        remove_detail(ped);
-        let off = my_off();
-        let n = dress(g, ped, &off);
-        let applied = n > 0 || off.is_empty();
-        if applied && let Some(p) = my_file() {
-            let _ = std::fs::remove_file(p);
+    static BUSY: Mutex<()> = Mutex::new(());
+    let Ok(_busy) = BUSY.try_lock() else { return "outfit change in progress".into() };
+    let model = model_of(e);
+    if model == 0 { return "no player model".into() }
+    PLAYER_MODEL.store(model, std::sync::atomic::Ordering::Relaxed);
+    let Some(path) = recovery_file(model) else {
+        return "outfit recovery unavailable".into();
+    };
+    match std::fs::read_to_string(&path) {
+        Ok(text) => {
+            let Some(off) = parse_recovery(&text) else {
+                return "invalid outfit recovery file; kept for recovery".into();
+            };
+            remove_detail(ped);
+            let n = dress(g, ped, &off);
+            crate::log!("outfit: restore pieces {n}/{}", off.len());
+            return match finish_recovery(&path, n, off.len()) {
+                Ok(true) => format!("your clothes: {n}/{} pieces back on", off.len()),
+                Ok(false) => format!("your clothes: {n}/{} pieces back on; recovery kept", off.len()),
+                Err(e) => {
+                    crate::log!("outfit: cannot remove {}: {e}", path.display());
+                    "clothes restored; could not clear recovery file".into()
+                }
+            };
         }
-        crate::log!("outfit: restore pieces {n}/{}", off.len());
-        if !applied {
-            return "could not put your clothes back".into();
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => {
+            crate::log!("outfit: cannot read {}: {e}", path.display());
+            return "could not read outfit recovery file".into();
         }
-        return format!("your clothes: {n}/{} pieces back on", off.len());
     }
-    let worn = strip_me(g, e, ped);
-    if !worn.is_empty()
-        && let Some(p) = my_file()
-    {
-        let _ = std::fs::write(p, worn.iter().map(|(k, v)| format!("{k:08x} {v:08x}\n")).collect::<String>());
-        crate::log!("outfit: saved {} pieces before taking them off", worn.len());
-    }
+    let worn = match strip_me(g, e, ped, Some(&path)) {
+        Ok(worn) => worn,
+        Err(e) => {
+            crate::log!("outfit: cannot save {}: {e}", path.display());
+            return "stopped changing clothes; could not save recovery".into();
+        }
+    };
     // Lucia and Jason already wear the detail under the clothes. A borrowed body (Mandy, and the same kind of character) does not: the clothes come off and the detail has to be added.
     if crate::swap::is_borrowed() {
         add_detail(g, e, ped, true);
@@ -417,7 +479,7 @@ fn removed(ped: [u64; 2], kit: u32) -> bool {
     .unwrap_or(false)
 }
 
-fn strip_me(g: &Game, e: u64, ped: [u64; 2]) -> Vec<(u32, u32)> {
+fn strip_me(g: &Game, e: u64, ped: [u64; 2], recovery: Option<&std::path::Path>) -> std::io::Result<Vec<(u32, u32)>> {
     // One kit per script tick. Taking the whole outfit off in one burst wedges the script thread, and the menu then sits on "working...".
     let mut off: Vec<(u32, u32)> = Vec::new();
     for pass in 0..2 {
@@ -435,15 +497,26 @@ fn strip_me(g: &Game, e: u64, ped: [u64; 2]) -> Vec<(u32, u32)> {
             }
             let Some(&(kit, var)) = worn.iter().rev().find(|w| !tried.contains(w)) else { break };
             tried.push((kit, var));
-            if !removed(ped, kit) {
-                crate::log!("outfit: could not remove {kit:08x}, stopped");
-                return off;
-            }
-            if !off.contains(&(kit, var)) {
+            // Later passes can expose new pieces. Persist each before removal.
+            let new = !off.contains(&(kit, var));
+            if new {
                 off.push((kit, var));
+                if let Some(path) = recovery {
+                    checkpoint(path, &off)?;
+                }
+            }
+            if !removed(ped, kit) {
+                if new {
+                    off.pop();
+                    if let Some(path) = recovery {
+                        checkpoint(path, &off)?;
+                    }
+                }
+                crate::log!("outfit: could not remove {kit:08x}, stopped");
+                return Ok(off);
             }
             if !crate::nap(std::time::Duration::from_millis(40)) {
-                return off;
+                return Ok(off);
             }
         }
     }
@@ -453,12 +526,12 @@ fn strip_me(g: &Game, e: u64, ped: [u64; 2]) -> Vec<(u32, u32)> {
         crate::log!("outfit: garments still on you after two passes: {left_g:08x?}");
     }
     crate::log!("outfit: kits with an item left on you (body parts): {left:08x?}");
-    off
+    Ok(off)
 }
 
 pub fn undress_again(g: &Game) {
     let Some((e, ped, _)) = target(g, true) else { return };
-    let worn = strip_me(g, e, ped);
+    let Ok(worn) = strip_me(g, e, ped, None) else { return };
     if crate::swap::is_borrowed() {
         add_detail(g, e, ped, true);
     }
@@ -825,7 +898,9 @@ fn set_tags(g: &Game, e: u64, t: &(u32, u64, Vec<u8>)) -> bool {
         if !crate::mem::ptr_ok(comp) || read::<u32>(comp + 0x2d0)? != n || read::<u64>(comp + 0x2d8)? != at {
             return Some(false);
         }
-        crate::mem::read_bytes(at, bytes.len())?;
+        if !(1..=64).contains(&n) || bytes.len() != n as usize * 0x90 || !crate::mem::is_writable(at, bytes.len()) {
+            return Some(false);
+        }
         unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), at as *mut u8, bytes.len()) };
         Some(true)
     })
@@ -999,5 +1074,56 @@ fn remove_detail(ped: [u64; 2]) {
     }
     if lock(&ADDED).is_empty() {
         release_kits();
+    }
+}
+
+// Player only. Never include body parts or modify the inspector target.
+pub(crate) fn snapshot_clothes(g: &Game) -> Option<(u64, Vec<(u32, u32)>)> {
+    let (e, _, _) = target(g, true)?;
+    let model = model_of(e);
+    if active() || model == 0 || !crate::people::adult(g, model) { return None; }
+    let parts = garments(g, e);
+    (!parts.is_empty() && parts.len() <= 256 && model_of(e) == model).then_some((model, parts))
+}
+
+type SavedClothes = (u64, Vec<(u32, u32)>);
+static ORIGINAL: Mutex<Option<SavedClothes>> = Mutex::new(None);
+
+pub(crate) fn restore_original(g: &Game) -> String {
+    let Some((model, parts)) = lock(&ORIGINAL).clone() else { return tr("No original outfit saved").into() };
+    apply_clothes(g, model, &parts)
+}
+
+pub(crate) fn apply_clothes(g: &Game, model: u64, parts: &[(u32,u32)]) -> String {
+    let Some((e, ped, _)) = target(g, true) else { return tr("no player").into() };
+    if active() || model_of(e) != model || !crate::people::adult(g, model) {
+        return tr("Restore clothes and switch to the saved character first").into();
+    }
+    let before = garments(g, e);
+    if before.is_empty() || target(g, true) != Some((e, ped, true)) { return tr("Outfit unavailable").into(); }
+    {
+        let mut original = lock(&ORIGINAL);
+        if original.as_ref().is_none_or(|(m, _)| *m != model) {
+            *original = Some((model, before.clone()));
+        }
+    }
+    // Equip first. Only remove extra layers after verifying the replacement.
+    dress(g, ped, parts);
+    if target(g, true) != Some((e, ped, true)) || model_of(e) != model { return tr("Outfit unavailable").into(); }
+    let now = garments(g, e);
+    if !parts.iter().all(|p| now.contains(p)) {
+        dress(g, ped, &before);
+        return tr("Outfit incomplete, attempted to restore previous clothes").into();
+    }
+    for (kit, _) in before {
+        if now.iter().any(|p| p.0 == kit) && !parts.iter().any(|p| p.0 == kit) {
+            take_off(ped, kit);
+        }
+    }
+    let after = garments(g, e);
+    if after.len() == parts.len() && parts.iter().all(|p| after.contains(p)) {
+        tr("Outfit applied").into()
+    } else {
+        tr("Some clothing layers could not be matched").into()
     }
 }

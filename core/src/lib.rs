@@ -16,6 +16,7 @@ pub(crate) fn guard<R: Default>(what: &'static str, f: impl FnOnce() -> R) -> R 
 mod body;
 mod build;
 mod car;
+mod workshop;
 mod character;
 mod clothes;
 mod condition;
@@ -49,8 +50,9 @@ mod people;
 mod places;
 mod player;
 mod positions;
+mod scene;
+mod collection;
 mod props;
-mod music;
 mod radio;
 mod runspeed;
 mod scenarios;
@@ -70,7 +72,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::Duration;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_F5, VK_F11, VK_F12, VK_SHIFT};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 
 static STOP: AtomicBool = AtomicBool::new(false);
 static WORKER: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
@@ -203,11 +205,9 @@ fn run() {
     menu::preload_world_models(&g);
     menu::on_session_ready();
 
-    let mut prev: Option<Vec<u8>> = None;
-    let (mut f5, mut f11, mut f12) = (false, false, false);
     let mut fp = false;
     // Edge state for optional gameplay / radio hotkeys (menu closed only).
-    let mut extra_held = [false; 37];
+    let mut extra_held = [false; 38];
     // While the menu is open the worker wakes every 15 ms so keys and the
     // mouse feel instant; the heavier state ticks still run about every
     // 45-50 ms, as they always did when the menu was closed.
@@ -236,8 +236,9 @@ fn run() {
         pass = pass.wrapping_add(1);
         menu_open = menu::is_open();
         let open = was_open || menu_open;
+        let paused = menu::PAUSED_KEYS.load(std::sync::atomic::Ordering::Relaxed);
         let now_fp = guard("first person hotkey", || !open && hotkey::down());
-        if now_fp && !fp {
+        if now_fp && !fp && !paused {
             toggles::toggle(toggles::FIRST_PERSON);
         }
         fp = now_fp;
@@ -246,7 +247,7 @@ fn run() {
                 extra_held.fill(false);
                 return;
             }
-            let keys: [(&std::sync::atomic::AtomicU32, usize); 37] = [
+            let keys: [(&std::sync::atomic::AtomicU32, usize); 38] = [
                 (&hotkey::KEY_NOCLIP, 0),
                 (&hotkey::KEY_HEAL, 1),
                 (&hotkey::KEY_REPAIR, 2),
@@ -284,10 +285,13 @@ fn run() {
                 (&hotkey::KEY_GHOST_OBS, 34),
                 (&hotkey::KEY_SWITCH_LEAD, 35),
                 (&hotkey::KEY_SKIP_CP, 36),
+                (&hotkey::KEY_IGNITE, 37),
             ];
             for (key, i) in keys {
                 let now = hotkey::pressed_opt_focused(key);
-                if now && !extra_held[i] {
+                if now && !extra_held[i] && !paused {
+                    // Evaluate actions even when the public logger is compiled out.
+                    let finish = |result: String| log!("{result}");
                     match i {
                         0 => {
                             toggles::toggle(toggles::NOCLIP);
@@ -297,7 +301,7 @@ fn run() {
                                 player::heal(&g, ped);
                             }
                         }
-                        2 => log!("{}", menu::run_action(&g, 30)),
+                        2 => finish(menu::run_action(&g, 30)),
                         3 => {
                             if let Ok(ped) = game::player_ped(&g) {
                                 let _ = menu::teleport_waypoint(&g, ped);
@@ -306,62 +310,48 @@ fn run() {
                         4 => {
                             let _ = wanted::clear_all();
                         }
-                        5 => log!("{}", car::autopilot(&g)),
-                        6 => log!("{}", menu::run_action(&g, 26)),
-                        7 => log!("{}", menu::run_action(&g, 25)),
-                        8 => log!("{}", menu::run_action(&g, 133)),
-                        9 => log!("{}", menu::run_action(&g, 49)),
-                        10 => log!("{}", menu::run_action(&g, 71)),
-                        11 => log!("{}", menu::run_action(&g, 55)),
-                        12 => log!("{}", menu::run_action(&g, 124)),
-                        13 => log!("{}", menu::run_action(&g, 150)),
-                        14 => log!("{}", menu::run_action(&g, 37)),
-                        15 => log!("{}", menu::run_action(&g, menu::TOGGLE + 35)),
-                        16 => log!("{}", menu::run_action(&g, menu::TOGGLE + 36)),
-                        17 => log!("{}", menu::run_action(&g, menu::TOGGLE + 14)),
-                        18 => log!("{}", menu::run_action(&g, 53)),
-                        19 => log!("{}", menu::run_action(&g, 5)),
-                        20 => log!("{}", menu::run_action(&g, 36)),
-                        21 => log!("{}", menu::run_action(&g, 3)),
-                        22 => log!("{}", menu::run_action(&g, 10)),
-                        23 => log!("{}", menu::run_action(&g, 118)),
-                        24 => log!("{}", menu::run_action(&g, 119)),
-                        25 => log!("{}", menu::run_action(&g, 128)),
-                        26 => log!("{}", menu::run_action(&g, 126)),
-                        27 => log!("{}", menu::run_action(&g, 51)),
-                        28 => log!("{}", menu::run_action(&g, 27)),
-                        29 => log!("{}", menu::run_action(&g, menu::TOGGLE)),
-                        30 => log!("{}", menu::run_action(&g, 73)),
-                        31 => log!("{}", menu::run_action(&g, 75)),
-                        32 => log!("{}", menu::run_action(&g, 74)),
-                        33 => log!("{}", menu::run_action(&g, menu::TOGGLE + 39)),
-                        34 => log!("{}", menu::run_action(&g, 162)),
-                        35 => log!("{}", menu::run_action(&g, 76)),
-                        36 => log!("{}", menu::run_action(&g, 62)),
+                        5 => finish(car::autopilot(&g)),
+                        6 => finish(menu::run_action(&g, 26)),
+                        7 => finish(menu::run_action(&g, 25)),
+                        8 => finish(menu::run_action(&g, 133)),
+                        9 => finish(menu::run_action(&g, 49)),
+                        10 => finish(menu::run_action(&g, 71)),
+                        11 => finish(menu::run_action(&g, 55)),
+                        12 => finish(menu::run_action(&g, 124)),
+                        13 => finish(menu::run_action(&g, 150)),
+                        14 => finish(menu::run_action(&g, 37)),
+                        15 => finish(menu::run_action(&g, menu::TOGGLE + 35)),
+                        16 => finish(menu::run_action(&g, menu::TOGGLE + 36)),
+                        17 => finish(menu::run_action(&g, menu::TOGGLE + 14)),
+                        18 => finish(menu::run_action(&g, 53)),
+                        19 => finish(menu::run_action(&g, 5)),
+                        20 => finish(menu::run_action(&g, 36)),
+                        21 => finish(menu::run_action(&g, 3)),
+                        22 => finish(menu::run_action(&g, 10)),
+                        23 => finish(menu::run_action(&g, 118)),
+                        24 => finish(menu::run_action(&g, 119)),
+                        25 => finish(menu::run_action(&g, 128)),
+                        26 => finish(menu::run_action(&g, 126)),
+                        27 => finish(menu::run_action(&g, 51)),
+                        28 => finish(menu::run_action(&g, 27)),
+                        29 => finish(menu::run_action(&g, menu::TOGGLE)),
+                        30 => finish(menu::run_action(&g, 73)),
+                        31 => finish(menu::run_action(&g, 75)),
+                        32 => finish(menu::run_action(&g, 74)),
+                        33 => finish(menu::run_action(&g, menu::TOGGLE + 39)),
+                        34 => finish(menu::run_action(&g, 162)),
+                        35 => finish(menu::run_action(&g, 76)),
+                        36 => finish(menu::run_action(&g, 62)),
+                        37 => finish(menu::run_action(&g, 283)),
                         _ => {}
                     }
                 }
                 extra_held[i] = now;
             }
         });
-        let dev = log::dev();
-        let bound = |vk: u16| menu::is_bound(u32::from(vk));
-        let (n5, n11) = (dev && !bound(VK_F5) && pressed(VK_F5), dev && !bound(VK_F11) && pressed(VK_F11));
-        if n11 && !f11 {
-            if pressed(VK_CONTROL) { props::remove_last() } else { props::spawn(&g) }
-        }
-        f11 = n11;
-        let n12 = dev && !bound(VK_F12) && pressed(VK_F12);
-        if n12 && !f12 {
-            props::step(if pressed(VK_SHIFT) { -1 } else { 1 });
-        }
-        f12 = n12;
-        if n5 && !f5 {
-            prev = game::snapshot(&g, prev.as_deref());
-        }
-        f5 = n5;
     }
     guard("unload restore", || {
+        scene::shutdown(&g);
         custom_radio::shutdown();
         toggles::clear_transient();
         settings::save();

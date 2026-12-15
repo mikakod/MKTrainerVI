@@ -40,6 +40,7 @@ pub(crate) static KEY_CAPTURE_TRACK: AtomicU32 = AtomicU32::new(0);
 pub(crate) static KEY_ARMOR: AtomicU32 = AtomicU32::new(0);
 pub(crate) static KEY_INF_AMMO: AtomicU32 = AtomicU32::new(0);
 pub(crate) static KEY_NO_RELOAD: AtomicU32 = AtomicU32::new(0);
+pub(crate) static KEY_IGNITE: AtomicU32 = AtomicU32::new(0);
 pub(crate) static KEY_KILL_NEAR: AtomicU32 = AtomicU32::new(0);
 pub(crate) static KEY_CLEAR_AREA: AtomicU32 = AtomicU32::new(0);
 pub(crate) static KEY_NUKE_WP: AtomicU32 = AtomicU32::new(0);

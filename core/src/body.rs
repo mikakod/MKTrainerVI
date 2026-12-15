@@ -323,9 +323,11 @@ pub fn reset() {
     for (ch, sh) in orig {
         let Some(&(pid, _, tag)) = LEADS.iter().find(|l| l.1 == ch) else { continue };
         if Some(ch) == id {
-            log!("body: reset: {}", set(ch, tag, pid, sh));
+            let result = set(ch, tag, pid, sh);
+            log!("body: reset: {result}");
         } else {
-            log!("body: reset {ch:08x}: {:?}", write(ch, tag, sh));
+            let result = write(ch, tag, sh);
+            log!("body: reset {ch:08x}: {result:?}");
         }
     }
 }

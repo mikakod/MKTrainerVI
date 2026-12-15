@@ -83,7 +83,7 @@ fn in_cat(c: usize) -> Vec<usize> {
 
 pub fn gender_label() -> String {
     let g = GENDER.load(Ordering::Relaxed) % GENDERS.len();
-    format!("{}: {}", tr("Clothes Gender"), tr(GENDERS[g]))
+    format!("{}: {}", tr("Gender Filter"), tr(GENDERS[g]))
 }
 
 pub fn step_gender(fwd: bool) -> String {
@@ -98,11 +98,11 @@ pub fn step_gender(fwd: bool) -> String {
 pub fn cat_label() -> String {
     let c = cats();
     if c.is_empty() {
-        return format!("{}: {}", tr("Clothes Category"), tr("none"));
+        return format!("{}: {}", tr("Category"), tr("none"));
     }
     let i = CAT.load(Ordering::Relaxed) % c.len();
     let n = in_cat(i).len();
-    format!("{}: {} ({n})", tr("Clothes Category"), c[i])
+    format!("{}: {} ({n})", tr("Category"), c[i])
 }
 
 pub fn cat_slider() -> (Option<usize>, usize) {
@@ -148,12 +148,12 @@ pub fn item_index() -> usize {
 pub fn item_label() -> String {
     let c = cats();
     if c.is_empty() {
-        return format!("{}: {}", tr("Clothes Piece"), tr("none"));
+        return format!("{}: {}", tr("Clothing Item"), tr("none"));
     }
     let ci = CAT.load(Ordering::Relaxed) % c.len();
     let idx = in_cat(ci);
     if idx.is_empty() {
-        return format!("{}: {}", tr("Clothes Piece"), tr("none"));
+        return format!("{}: {}", tr("Clothing Item"), tr("none"));
     }
     let i = ITEM.load(Ordering::Relaxed) % idx.len();
     let it = &catalog().1[idx[i]];
@@ -162,7 +162,7 @@ pub fn item_label() -> String {
     } else {
         format!("{} ({})", it.name, it.variant)
     };
-    format!("{}: {} ({}/{})", tr("Clothes Piece"), label, i + 1, idx.len())
+    format!("{}: {} ({}/{})", tr("Clothing Item"), label, i + 1, idx.len())
 }
 
 pub fn step_item(fwd: bool) -> String {

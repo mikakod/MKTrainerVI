@@ -332,32 +332,3 @@ pub fn remove() {
     }
     log!("vmhook: removed");
 }
-
-pub fn report(g: &Game, out: &std::path::Path) -> (usize, usize) {
-    let m = SEEN.lock().unwrap_or_else(|e| e.into_inner());
-    let empty = HashMap::new();
-    let m = m.as_ref().unwrap_or(&empty);
-    let mut v: Vec<_> = m.iter().collect();
-    v.sort_by(|a, b| b.1.2.cmp(&a.1.2));
-    let rva = |x: u64| {
-        let r = x.wrapping_sub(g.base);
-        if r < u64::from(g.build.size_of_image) { format!("+{r:#x}") } else { format!("{x:#x}") }
-    };
-    let mut s = String::new();
-    for (obj, (vt, f, n)) in &v {
-        s += &format!("{n:>8} {obj:#x} vt {} | {} {} {} {}\n", rva(*vt), rva(f[0]), rva(f[1]), rva(f[2]), rva(f[3]));
-    }
-    if let Some(e) = ENTRIES.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-        let mut e: Vec<_> = e.iter().collect();
-        e.sort_by(|a, b| b.1.cmp(a.1));
-        s += "interpreter entries by caller:
-";
-        for (ret, n) in e {
-            s += &format!("{n:>8} from {}
-", rva(*ret));
-        }
-    }
-    let _ = std::fs::write(out, s);
-    let vts: std::collections::HashSet<u64> = m.values().map(|e| e.0).collect();
-    (m.len(), vts.len())
-}

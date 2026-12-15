@@ -51,7 +51,28 @@ const USAGE_HAT: u16 = 0x39;
 
 static ENABLED: AtomicBool = AtomicBool::new(true);
 static DRIVING: AtomicBool = AtomicBool::new(false);
+static PROMPTS: AtomicU32 = AtomicU32::new(Family::XInput as u32);
 static GAMEPADS: AtomicU32 = AtomicU32::new(0);
+static ACTION_PENDING: AtomicBool = AtomicBool::new(false);
+static WATCH_ACTIONS: AtomicBool = AtomicBool::new(false);
+
+// Latch short taps between radio ticks without polling XInput on the script thread.
+pub(crate) fn take_vehicle_action(seated: bool) -> bool {
+    WATCH_ACTIONS.store(seated, Ordering::Relaxed);
+    ACTION_PENDING.swap(false, Ordering::Relaxed) && seated
+}
+
+fn vehicle_action(mask: u32) -> bool {
+    mask & (PAD_DPAD_UP | PAD_DPAD_DOWN | PAD_DPAD_LEFT | PAD_DPAD_RIGHT
+        | PAD_A | PAD_B | PAD_X | PAD_Y | PAD_LB | PAD_RB | PAD_L3 | PAD_R3) != 0
+}
+
+#[test]
+fn driving_triggers_do_not_interrupt_jam() {
+    assert!(!vehicle_action(PAD_LT | PAD_RT));
+    assert!(vehicle_action(PAD_RT | PAD_DPAD_LEFT));
+    assert!(vehicle_action(PAD_LB | PAD_A));
+}
 static THREAD: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
 
 pub(crate) fn enabled() -> bool {
@@ -68,6 +89,14 @@ pub(crate) fn set_enabled(on: bool) {
 
 pub(crate) fn driving() -> bool {
     DRIVING.load(Ordering::Relaxed)
+}
+
+pub(crate) fn prompt_family() -> Option<Family> {
+    driving().then(|| match PROMPTS.load(Ordering::Relaxed) {
+        v if v == Family::Ps as u32 => Family::Ps,
+        v if v == Family::Nintendo as u32 => Family::Nintendo,
+        _ => Family::XInput,
+    })
 }
 
 /// Hands control of the already-open menu to the gamepad immediately,
@@ -105,21 +134,30 @@ pub fn stop() {
     crate::gameinput::unblock_game_pad();
 }
 
-const DELAY: Duration = Duration::from_millis(450);
-const REPEAT: Duration = Duration::from_millis(160);
-/// A direction has to stay released this long before the next press counts.
-/// The hat can bounce (or wobble through a diagonal) for a report or two,
-/// which used to read as several presses from one press.
-const RELEASE: Duration = Duration::from_millis(90);
+/// Treat the whole hat as one switch. Fire immediately, then require a
+/// stable neutral interval so bounce and diagonal rolls cannot fire again.
+#[derive(Default)]
+struct Dpad {
+    pressed: bool,
+    neutral_since: Option<Instant>,
+}
 
-/// The one direction in charge. A held direction stays in charge, so a
-/// diagonal wobble on the hat does not also fire the other axis.
-fn dpad_dir(bits: u32, current: u32) -> Option<u32> {
-    const ORDER: [u32; 4] = [PAD_DPAD_UP, PAD_DPAD_DOWN, PAD_DPAD_LEFT, PAD_DPAD_RIGHT];
-    if bits & current != 0 {
-        return Some(current);
+impl Dpad {
+    fn press(&mut self, held: u32, now: Instant) -> Option<u32> {
+        const RELEASE: Duration = Duration::from_millis(25);
+        let dir = [PAD_DPAD_UP, PAD_DPAD_DOWN, PAD_DPAD_LEFT, PAD_DPAD_RIGHT]
+            .into_iter().find(|&d| held & d != 0);
+        if dir.is_none() {
+            self.neutral_since.get_or_insert(now);
+            return None;
+        }
+        let released = self.neutral_since.take().is_some_and(|t| now.duration_since(t) >= RELEASE);
+        if self.pressed && !released {
+            return None;
+        }
+        self.pressed = true;
+        dir
     }
-    ORDER.into_iter().find(|&d| (bits & d) != 0)
 }
 
 fn dpad_key(dir: u32) -> &'static str {
@@ -134,16 +172,22 @@ fn dpad_key(dir: u32) -> &'static str {
 fn run() {
     let (mut prev, mut pads, mut scanned) = (0u32, Vec::new(), None::<Instant>);
     let mut rejected = std::collections::HashSet::<String>::new();
-    // D-pad state: the direction in charge, when it was last held, when the
-    // next auto-repeat is due, and the last ten-row jump.
-    let (mut dpad, mut dpad_at, mut repeat_at, mut page_at) = (0u32, None::<Instant>, Instant::now(), None::<Instant>);
+    let mut dpad = Dpad::default();
     // Buttons held when the open/close combo fired stay swallowed until they
     // are released, so the combo's own D-pad left does not also navigate.
     let mut stale = 0u32;
     let mut pad_count = usize::MAX;
-    while wait(Duration::from_millis(15)) {
+    while wait(Duration::from_millis(if driving() { 5 } else { 15 })) {
         if scanned.is_none_or(|t| t.elapsed() > Duration::from_secs(2)) {
             rescan(&mut pads, &mut rejected);
+            // Engage Controller can happen before the first button press.
+            if pads.len() != pad_count {
+                let family = match pads.as_slice() {
+                    [only] => only.family,
+                    _ => Family::XInput,
+                };
+                PROMPTS.store(family as u32, Ordering::Relaxed);
+            }
             scanned = Some(Instant::now());
             if pads.len() != pad_count {
                 // One line per plug / unplug, so "the trainer never saw the
@@ -155,22 +199,33 @@ fn run() {
                 crate::gameinput::ensure_game_filter();
             }
         }
-        GAMEPADS.store(if crate::game_focused() { read_pads(&mut pads) } else { 0 }, Ordering::Relaxed);
+        let (hid, pressed) = if crate::game_focused() { read_pads(&mut pads) } else { (0, None) };
+        GAMEPADS.store(hid, Ordering::Relaxed);
+        let watch = WATCH_ACTIONS.load(Ordering::Relaxed);
+        let held = if enabled() || watch { crate::hotkey::pad_mask() } else { 0 };
+        if watch && vehicle_action(held) {
+            ACTION_PENDING.store(true, Ordering::Relaxed);
+        }
         if !enabled() {
             DRIVING.store(false, Ordering::Relaxed);
             crate::gameinput::unblock_game_pad();
             prev = 0;
-            dpad = 0;
+            dpad = Dpad::default();
             stale = 0;
             continue;
         }
-        let held = crate::hotkey::pad_mask();
         stale &= held;
         let down = held & !prev & !stale;
+        // Prefer physical HID edges over a duplicate virtual Xbox report.
+        // A held button on an idle pad must not steal another pad's prompts.
+        if let Some(family) = pressed.or_else(|| (down & !hid != 0).then_some(Family::XInput)) {
+            PROMPTS.store(family as u32, Ordering::Relaxed);
+        }
         prev = held;
         let now = Instant::now();
         let open = crate::menu::is_open();
-        if held & PAD_RB != 0 && down & PAD_DPAD_LEFT != 0 {
+        let direction = dpad.press(held, now);
+        if held & PAD_RB != 0 && direction == Some(PAD_DPAD_LEFT) {
             stale = held;
             if open && driving() {
                 crate::menu::remote("close");
@@ -193,49 +248,17 @@ fn run() {
             crate::gameinput::block_game_pad(180);
         }
         if !driving() {
-            dpad = 0;
             continue;
         }
         crate::gameinput::block_game_pad(300);
-        // L1 (LB) + D-pad up / down jumps ten rows, like PgUp / PgDn.
-        if held & PAD_LB != 0 {
-            if down & PAD_DPAD_UP != 0 && page_at.is_none_or(|t| now.saturating_duration_since(t) >= RELEASE) {
-                crate::menu::remote("pgup");
-                page_at = Some(now);
-            } else if down & PAD_DPAD_DOWN != 0 && page_at.is_none_or(|t| now.saturating_duration_since(t) >= RELEASE) {
-                crate::menu::remote("pgdn");
-                page_at = Some(now);
-            }
-            dpad = 0;
-        } else {
-            let bits = held & !stale & (PAD_DPAD_UP | PAD_DPAD_DOWN | PAD_DPAD_LEFT | PAD_DPAD_RIGHT);
-            match dpad_dir(bits, dpad) {
-                Some(d) if d == dpad => {
-                    dpad_at = Some(now);
-                    if now >= repeat_at {
-                        crate::menu::remote(dpad_key(d));
-                        repeat_at = now + REPEAT;
-                    }
-                }
-                Some(d) => {
-                    // A new direction counts only after the old one has been
-                    // released long enough to rule out a bouncing hat.
-                    if dpad == 0 || dpad_at.is_none_or(|t| now.saturating_duration_since(t) >= RELEASE) {
-                        crate::menu::remote(dpad_key(d));
-                        dpad = d;
-                        dpad_at = Some(now);
-                        repeat_at = now + DELAY;
-                    }
-                }
-                None => {
-                    if dpad != 0 && dpad_at.is_none_or(|t| now.saturating_duration_since(t) >= RELEASE) {
-                        dpad = 0;
-                    }
-                }
-            }
+        if let Some(dir) = direction {
+            crate::menu::remote(dpad_key(dir));
         }
         if down & PAD_A != 0 {
             crate::menu::remote("run");
+        }
+        if down & PAD_X != 0 {
+            crate::menu::pad_pin();
         }
         if down & PAD_Y != 0 {
             crate::menu::remote("tab");
@@ -294,8 +317,8 @@ pub(crate) fn block_game_controls() {
 
 /// Which de-facto button order a family wires into its descriptor. Buttons
 /// 5-12 land the same everywhere; only the face buttons move.
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum Family {
+#[derive(Clone, Copy, PartialEq, Debug, Hash)]
+pub(crate) enum Family {
     XInput,
     Ps,
     Nintendo,
@@ -338,11 +361,11 @@ fn family_of(vid: u16, pid: u16) -> Family {
         // Sony: DualShock 4 and DualSense, wired or Bluetooth.
         0x054c => Family::Ps,
         // Licensed PS pads under their own vendor id:
-        // - Victrix Pro BFG Reloaded (PDP) in PS4 mode (captured live)
+        // - Victrix Pro BFG Reloaded (PDP) in PS5 (0256) or PS4 (0257) mode
         // - Zeroplus / Brook PS4 adapters (0x0c12)
         // - Nacon / BigBen PS4 controllers (0x146b)
         // - Astro C40 TR (0x9886)
-        0x0e6f if pid == 0x0257 => Family::Ps,
+        0x0e6f if matches!(pid, 0x0256 | 0x0257) => Family::Ps,
         0x0c12 | 0x146b | 0x9886 => Family::Ps,
         // Nintendo pads: B A Y X around the face.
         0x057e => Family::Nintendo,
@@ -578,13 +601,15 @@ fn close_pads(pads: &mut Vec<Box<Pad>>) {
     }
 }
 
-fn read_pads(pads: &mut [Box<Pad>]) -> u32 {
+fn read_pads(pads: &mut [Box<Pad>]) -> (u32, Option<Family>) {
     let mut mask = 0u32;
+    let mut pressed = None;
     let now = Instant::now();
     for pad in pads {
         if pad.disconnected {
             continue;
         }
+        let previous = pad.last;
         // Drain up to MAX_DRAIN queued reports so high-polling pads (250-1000 Hz)
         // always reflect the latest input rather than lagging in the HID queue.
         for _ in 0..MAX_DRAIN {
@@ -636,9 +661,12 @@ fn read_pads(pads: &mut [Box<Pad>]) -> u32 {
         // for half a second stops counting.
         if !pad.disconnected && pad.last_at.is_some_and(|t| now.saturating_duration_since(t) < STALE) {
             mask |= pad.last;
+            if pad.last & !previous != 0 {
+                pressed = Some(pad.family);
+            }
         }
     }
-    mask
+    (mask, pressed)
 }
 
 /// Decodes one input report. Known protocols with vendor-defined Bluetooth
@@ -905,6 +933,17 @@ mod tests {
     }
 
     #[test]
+    fn victrix_face_buttons_follow_the_selected_mode() {
+        for pid in [0x0256, 0x0257] {
+            assert_eq!(protocol_of(0x0e6f, pid), Protocol::Generic);
+            let family = family_of(0x0e6f, pid);
+            // Square, Cross, Circle, Triangle in HID usage order.
+            assert_eq!([1, 2, 3, 4].map(|u| button_bits(family, u)), [PAD_X, PAD_A, PAD_B, PAD_Y]);
+        }
+        assert_eq!(family_of(0x0e6f, 0x0258), Family::XInput);
+    }
+
+    #[test]
     fn interface_paths_carry_the_ids() {
         let path = "\\\\?\\hid#vid_0e6f&pid_0257&mi_03&col01#8&b1788e2&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}";
         assert_eq!(id_of(path, "vid_"), 0x0e6f);
@@ -924,13 +963,32 @@ mod tests {
     }
 
     #[test]
-    fn the_dpad_keeps_one_direction() {
-        assert_eq!(dpad_dir(PAD_DPAD_UP, 0), Some(PAD_DPAD_UP));
-        // A diagonal wobble keeps whatever direction is already in charge.
-        assert_eq!(dpad_dir(PAD_DPAD_UP | PAD_DPAD_RIGHT, PAD_DPAD_UP), Some(PAD_DPAD_UP));
-        assert_eq!(dpad_dir(PAD_DPAD_RIGHT, PAD_DPAD_UP), Some(PAD_DPAD_RIGHT));
-        assert_eq!(dpad_dir(0, PAD_DPAD_UP), None);
-        assert_eq!(dpad_key(PAD_DPAD_DOWN), "down");
+    fn dpad_fires_once_per_press_even_with_lb() {
+        let start = Instant::now();
+        for dir in [PAD_DPAD_UP, PAD_DPAD_DOWN, PAD_DPAD_LEFT, PAD_DPAD_RIGHT] {
+            let mut pad = Dpad::default();
+            let mut press = |bits, ms| pad.press(bits, start + Duration::from_millis(ms));
+            assert_eq!(press(dir | PAD_LB, 0), Some(dir));
+            assert_eq!(press(dir, 500), None);
+            assert_eq!(press(dir | PAD_LB, 2000), None);
+            assert_eq!(press(PAD_LB, 2005), None);
+            assert_eq!(press(dir, 2040), Some(dir));
+        }
+    }
+
+    #[test]
+    fn dpad_ignores_diagonal_rolls_and_brief_neutral_reports() {
+        let start = Instant::now();
+        let mut pad = Dpad::default();
+        let mut press = |bits, ms| pad.press(bits, start + Duration::from_millis(ms));
+        assert_eq!(press(PAD_DPAD_UP | PAD_DPAD_RIGHT, 0), Some(PAD_DPAD_UP));
+        assert_eq!(press(PAD_DPAD_RIGHT, 100), None);
+        assert_eq!(press(0, 110), None);
+        assert_eq!(press(PAD_DPAD_RIGHT, 125), None);
+        assert_eq!(press(PAD_DPAD_RIGHT, 200), None);
+        assert_eq!(press(0, 210), None);
+        assert_eq!(press(0, 230), None);
+        assert_eq!(press(PAD_DPAD_LEFT, 240), Some(PAD_DPAD_LEFT));
     }
 
     #[test]

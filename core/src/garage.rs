@@ -17,10 +17,10 @@ pub fn joaat(s: &str) -> u32 {
 const REASON_ADD: u32 = 0xBC94_03C8;
 
 pub fn create_item(g: &Game, ped: u64, parent: u64, slot: u32, hash: u32) -> Result<(), String> {
-    create_stack(g, ped, parent, slot, hash, 1)
+    create_stack(g, ped, parent, slot, hash, 1).map(|_| ())
 }
 
-pub fn create_stack(g: &Game, ped: u64, parent: u64, slot: u32, hash: u32, count: i64) -> Result<(), String> {
+pub fn create_stack(g: &Game, ped: u64, parent: u64, slot: u32, hash: u32, count: i64) -> Result<u32, String> {
     if !ptr_ok(ped) || !ptr_ok(parent) {
         return Err("invalid entity".into());
     }
@@ -53,7 +53,167 @@ pub fn create_stack(g: &Game, ped: u64, parent: u64, slot: u32, hash: u32, count
         let submit: unsafe extern "system" fn(u64, *mut u32, *mut u64) = std::mem::transmute(base + 0x00da_aba0);
         let mut out = 0u32;
         submit(inv, &mut out, &mut txn);
-        if ok == 0 { Err(format!("op refused (txn id {out:#x})")) } else { Ok(()) }
+        if ok == 0 { Err(format!("op refused (txn id {out:#x})")) } else { Ok(out) }
+    })
+    .unwrap_or_else(|| Err("game thread timeout".into()))
+}
+
+// The resolver's out list and one resolved destination, matching the layout
+// INV_ADD_ITEMS_CHECKED (0x011fc930) uses on its stack: capacity, count and a
+// data pointer, then inline entries of 0x38 bytes with the guid at +0, the
+// amount at +0x20 and the slot at +0x30.
+#[repr(C, align(16))]
+struct ResolveOut {
+    _cap: u32,
+    count: u32,
+    data: u64,
+    entries: [Entry; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<Entry>() == 0x38);
+const _: () = assert!(std::mem::size_of::<ResolveOut>() == 0xF0);
+
+#[repr(C)]
+struct Entry {
+    guid: [u64; 2],
+    _mid: [u64; 2],
+    amount: i64,
+    _pre_slot: u64,
+    slot: u32,
+    _tail: u32,
+}
+
+const EMPTY_ENTRY: Entry = Entry {
+    guid: [0; 2],
+    _mid: [0; 2],
+    amount: 0,
+    _pre_slot: 0,
+    slot: 0,
+    _tail: 0,
+};
+
+impl ResolveOut {
+    // Boxed so the inline-storage pointer stored below can never dangle.
+    fn new() -> Box<Self> {
+        let mut out = Box::new(Self { _cap: 4, count: 0, data: 0, entries: [EMPTY_ENTRY; 4] });
+        // The resolver frees this pointer unless it is the inline storage,
+        // so it must be correct before the call.
+        out.data = std::ptr::addr_of_mut!(out.entries) as u64;
+        out
+    }
+
+    fn inline_addr(&self) -> u64 {
+        std::ptr::addr_of!(self.entries) as u64
+    }
+}
+
+// The game releases a transaction it will not submit through the handle's own
+// vtable, exactly as INV_ADD_ITEMS_CHECKED does when no operation was accepted.
+fn release_txn(txn: u64) {
+    unsafe {
+        let Some(vtable) = read::<u64>(txn).filter(|&v| ptr_ok(v)) else { return };
+        let Some(func) = read::<u64>(vtable + 0x18).filter(|&f| ptr_ok(f)) else { return };
+        let release: unsafe extern "system" fn(u64, u32) = std::mem::transmute(func);
+        release(txn, 1);
+    }
+}
+
+/// Credit `count` of `hash` into the inventory bucket selected by `pathset`,
+/// running the game's own pay sequence: begin, resolve the destination under
+/// the pathset, one operation per resolved entry, submit. This mirrors
+/// INV_ADD_ITEMS_CHECKED at 0x011fc930, which passes no pathset and therefore
+/// resolves under the item's default (the wallet); passing the bank pathset
+/// here routes the identical machinery to BuckMe with the destination the
+/// game itself would pick instead of a hand-chosen parent and slot.
+///
+/// `Ok(Some(id))` submitted and the id is not the none sentinel, `Ok(None)`
+/// found no destination and submitted nothing (an explicit fallback is safe),
+/// `Err` failed and must not be retried blindly.
+pub fn credit_pathset(g: &Game, ped: u64, pathset: u32, hash: u32, count: i64) -> Result<Option<u32>, String> {
+    if !ptr_ok(ped) {
+        return Err("invalid entity".into());
+    }
+    if count <= 0 {
+        return Err("invalid amount".into());
+    }
+    let Some(id) = read::<u32>(ped + 0x9c) else { return Err("ped unreadable".into()) };
+    let g = *g;
+    crate::gamethread::call(move || unsafe {
+        let base = g.base;
+        let inv_of: unsafe extern "system" fn(u32) -> u64 = std::mem::transmute(base + 0x050a_b0d0);
+        let inv = inv_of(id);
+        if !ptr_ok(inv) {
+            return Err("no inventory".to_string());
+        }
+        let Some(query) = read::<u64>(inv + 0x198).filter(|&q| ptr_ok(q)) else {
+            return Err("no transaction query".to_string());
+        };
+        let pathset_of: unsafe extern "system" fn(u32) -> u64 = std::mem::transmute(base + 0x0333_8d40);
+        let def = pathset_of(pathset);
+        if !ptr_ok(def) {
+            return Err("pathset unavailable".to_string());
+        }
+        let begin: unsafe extern "system" fn(u64, u32, u8, u64) -> u64 = std::mem::transmute(base + 0x02ec_2410);
+        let mut txn = begin(query, REASON_ADD, 0, 0);
+        if !ptr_ok(txn) {
+            return Err("begin refused".to_string());
+        }
+        let mut out = ResolveOut::new();
+        let resolve: unsafe extern "system" fn(u64, u32, i64, *mut ResolveOut, u64, u64) -> u32 =
+            std::mem::transmute(base + 0x008f_8c70);
+        let found = resolve(query, hash, count, &mut *out, def, 0) != 0;
+        let entries = out.count;
+        let data = out.data;
+        let mut usable = 0u32;
+        let mut added = 0u32;
+        if found && entries != 0 && ptr_ok(data) {
+            for i in 0..entries.min(64) {
+                let entry = std::ptr::read((data + u64::from(i) * 0x38) as *const Entry);
+                if entry.slot == 0 || entry.guid == [0; 2] || entry.amount <= 0 {
+                    continue;
+                }
+                usable += 1;
+                #[repr(C, align(16))]
+                struct Op([u8; 0x240]);
+                let mut op = Op([0; 0x240]);
+                let zero = [0u64; 2];
+                let init: unsafe extern "system" fn(*mut Op, u32, i64, *const [u64; 2], u32, u8, u32, *const [u64; 2], u64, u8) =
+                    std::mem::transmute(base + 0x02eb_a520);
+                init(&mut op, hash, entry.amount, &entry.guid, entry.slot, 0, REASON_ADD, &zero, 0, 1);
+                let add: unsafe extern "system" fn(u64, *mut Op, u8) -> u8 = std::mem::transmute(base + 0x015a_4f20);
+                if add(txn, &mut op, 0) != 0 {
+                    added += 1;
+                }
+                let drop_op: unsafe extern "system" fn(*mut Op) = std::mem::transmute(base + 0x00bf_e920);
+                drop_op(&mut op);
+            }
+        }
+        // The game frees a resolver-grown entry buffer the same way.
+        if out.data != 0 && out.data != out.inline_addr() {
+            let free: unsafe extern "system" fn(u64) = std::mem::transmute(base + 0x044d_9c130);
+            free(out.data);
+        }
+        let state = read::<u32>(txn + 0x16c).unwrap_or(0);
+        if usable == 0 {
+            crate::log!("bank: resolve found no destination (ok {found}, entries {entries})");
+            release_txn(txn);
+            return Ok(None);
+        }
+        if state == 0 {
+            crate::log!("bank: resolve refused (usable {usable}, added {added}, state {state})");
+            release_txn(txn);
+            return Err(format!("operation refused (usable {usable}, added {added})"));
+        }
+        let submit: unsafe extern "system" fn(u64, *mut u32, *mut u64) = std::mem::transmute(base + 0x00da_aba0);
+        let none = read::<u32>(base + 0x0ab3_cd80).unwrap_or(0);
+        let mut out_id = none;
+        submit(query, &mut out_id, &mut txn);
+        if out_id == none {
+            crate::log!("bank: submission refused (usable {usable}, added {added}, state {state})");
+            return Err("submission refused".to_string());
+        }
+        crate::log!("bank: submitted {out_id:#x}, delta {count}, entries {entries}, added {added}");
+        Ok(Some(out_id))
     })
     .unwrap_or_else(|| Err("game thread timeout".into()))
 }
@@ -108,7 +268,7 @@ pub struct Item {
     pub slot: u32,
 }
 
-fn inventory(g: &Game, ped: u64) -> u64 {
+pub(crate) fn inventory(g: &Game, ped: u64) -> u64 {
     if !ptr_ok(ped) {
         return 0;
     }
@@ -195,13 +355,27 @@ fn wait_new(g: &Game, ped: u64, parent: u64, slot: u32, before: &[Item]) -> Opti
     None
 }
 
+// Capture the item's ID before waiting for parts. A readable slot may have
+// been recycled by the time the game thread processes the final update.
+fn write_car_copy(root: u64, id: [u64; 2], block: &[u8; 0x38]) -> bool {
+    if !ptr_ok(root) || !crate::mem::is_writable(root + 0x50, block.len())
+        || read::<[u64; 2]>(root + 0x20) != Some(id)
+    {
+        return false;
+    }
+    unsafe { std::ptr::copy_nonoverlapping(block.as_ptr(), (root + 0x50) as *mut u8, block.len()) };
+    true
+}
+
 pub fn copy_car(g: &Game, ped: u64, src: u64) -> Result<String, String> {
     let all = items(g, ped);
     let Some(car) = all.iter().find(|i| i.ptr == src).copied() else { return Err("car not found".into()) };
     let Some((garage, spot)) = free_spot(&all) else { return Err("no free garage spot".into()) };
     let slot = joaat(&format!("slotid_vehicle_{spot}"));
+    let mut block = read::<[u8; 0x38]>(src + 0x50).ok_or("source vehicle data unreadable")?;
     create_item(g, ped, garage.item, slot, car.hash)?;
     let root = wait_new(g, ped, garage.item, slot, &all).ok_or("the car item did not appear")?;
+    let id = read::<[u64; 2]>(root + 0x20).ok_or("car item unreadable")?;
     crate::nap(std::time::Duration::from_millis(500));
     let now = items(g, ped);
     let mut made = 0;
@@ -212,16 +386,15 @@ pub fn copy_car(g: &Game, ped: u64, src: u64) -> Result<String, String> {
         create_item(g, ped, root, part.slot, part.hash)?;
         made += 1;
     }
-    let Some(mut block) = crate::mem::read_bytes(src + 0x50, 0x38) else { return Err("source vehicle data unreadable".into()) };
     let serial = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.subsec_nanos()) | 1).to_le_bytes();
     block[0x0c..0x10].copy_from_slice(&serial);
     block[0x1c] = 0x30;
     block[0x20..0x24].copy_from_slice(&garage.property.to_le_bytes());
-    crate::gamethread::call(move || unsafe {
-        if crate::spawn::is_writable(root + 0x50, block.len()) && read::<[u64; 2]>(root + 0x20).is_some() {
-            std::ptr::copy_nonoverlapping(block.as_ptr(), (root + 0x50) as *mut u8, block.len());
-        }
-    });
+    match crate::gamethread::call_if_pending(move || write_car_copy(root, id, &block)) {
+        Some(true) => {}
+        Some(false) => return Err("car item changed or is no longer writable".into()),
+        None => return Err("game thread timeout while updating the car".into()),
+    }
     Ok(format!("copied with {made} parts to spot {spot} of garage {:08x}", garage.property))
 }
 
@@ -369,7 +542,7 @@ pub fn copy_look(g: &Game, from: u64, to: u64) -> usize {
     crate::spawn::install_items(g, to, &hashes)
 }
 
-fn look_of(g: &Game, veh: u64) -> Vec<u32> {
+pub(crate) fn look_of(g: &Game, veh: u64) -> Vec<u32> {
     if !crate::spawn::is_live_vehicle(g, veh) {
         return Vec::new();
     }
@@ -702,13 +875,11 @@ fn spawn_owned(g: &Game, ped: u64, item_hash: u32) -> Result<(String, u64), Stri
     let bottom = crate::spawn::model_info(g, model).and_then(|mi| read::<f32>(mi + 0x38)).unwrap_or(-0.5);
     let at = [p[0] + f[0] * 5.0, p[1] + f[1] * 5.0, p[2] - 1.0 - bottom + 0.05];
     let dir = [-f[1], f[0]];
-    let veh = crate::spawn::spawn_vehicle_real(g, model, at, dir).ok_or("the car could not be made")?;
+    let veh = crate::spawn::spawn_vehicle_real(g, model, at, dir, Default::default()).ok_or("the car could not be made")?;
     if !crate::nap(std::time::Duration::from_millis(1500)) {
         return Err("cancelled".into());
     }
-    if !crate::spawn::vehicle_to_world(g, veh, at, dir) {
-        return Err("the car could not enter the world".into());
-    }
+    let veh = crate::spawn::vehicle_to_world(g, veh, at, dir).ok_or("the car could not enter the world")?.ptr;
     Ok((name, veh))
 }
 
@@ -782,6 +953,19 @@ pub fn remove_car(g: &Game, ped: u64, root: u64) -> Result<usize, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn copied_vehicle_data_cannot_land_on_a_reused_item() {
+        let mut item = [0u64; 17];
+        item[4] = 123;
+        item[5] = 456;
+        let root = item.as_mut_ptr() as u64;
+        let block = [0xa5; 0x38];
+        assert!(!super::write_car_copy(root, [123, 457], &block));
+        assert_eq!(&item[10..], &[0; 7]);
+        assert!(super::write_car_copy(root, [123, 456], &block));
+        assert_eq!(&item[10..], &[0xa5a5_a5a5_a5a5_a5a5; 7]);
+    }
+
     #[test]
     fn joaat_matches_the_game() {
         assert_eq!(super::joaat("slotid_vehicle_0"), 0x2255_fa35);

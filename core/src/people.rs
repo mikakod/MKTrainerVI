@@ -307,7 +307,7 @@ pub fn choose(key: u64, name: &str) -> String {
 }
 
 pub fn count_label() -> String {
-    format!("{}: {}", tr("Count"), COUNTS[COUNT.load(Ordering::Relaxed) % COUNTS.len()])
+    format!("{}: {}", tr("Spawn Count"), COUNTS[COUNT.load(Ordering::Relaxed) % COUNTS.len()])
 }
 
 pub fn cycle_count() -> String {
@@ -762,7 +762,7 @@ pub fn guard_size() -> usize {
 }
 
 pub fn guard_count_label() -> String {
-    format!("{}: {}", tr("Guards"), guard_size())
+    format!("{}: {}", tr("Bodyguard Count"), guard_size())
 }
 
 pub fn cycle_guard_count() -> String {
@@ -1228,7 +1228,7 @@ const IS_PED_DEAD_OR_DYING: u64 = 0x7736_AFC7_CCE8_2124;
 const IS_PED_HUMAN: u64 = 0x566D_8862_467F_F9E2;
 
 pub fn near_label() -> String {
-    format!("{}: {}", tr("Nearby people"), tr(NEAR_ACTIONS[NEAR_ACT.load(Ordering::Relaxed) % NEAR_ACTIONS.len()]))
+    format!("{}: {}", tr("Nearby NPCs"), tr(NEAR_ACTIONS[NEAR_ACT.load(Ordering::Relaxed) % NEAR_ACTIONS.len()]))
 }
 
 pub fn cycle_near() -> String {
@@ -1685,8 +1685,8 @@ fn parse_saved(v: &str) -> Option<(u64, u32)> {
 
 pub fn saved_label(k: usize) -> String {
     match lock(&SAVED).get(k).copied().flatten() {
-        Some((m, _)) => format!("{} {}: {}", tr("Person"), k + 1, models().iter().find(|x| x.0 == m && x.1 != "?").map_or(format!("{m:016x}"), |x| x.1.clone())),
-        None => format!("{} {}: {}", tr("Person"), k + 1, tr("empty")),
+        Some((m, _)) => format!("{} {}: {}", tr("NPC"), k + 1, models().iter().find(|x| x.0 == m && x.1 != "?").map_or(format!("{m:016x}"), |x| x.1.clone())),
+        None => format!("{} {}: {}", tr("NPC"), k + 1, tr("empty")),
     }
 }
 

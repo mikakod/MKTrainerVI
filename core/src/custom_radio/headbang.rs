@@ -98,16 +98,21 @@ struct ActiveAnim {
     clip: ClipChoice,
     started_at: Instant,
     next_rotate_at: Instant,
+    confirmed: bool,
 }
 
 struct HeadbangState {
     active: Option<ActiveAnim>,
     pending: Option<(Seat, ClipChoice)>,
+    pending_since: Option<Instant>,
     requested_dicts: Vec<u32>,
+    bad_dicts: Vec<u32>,
+    bad_clips: Vec<ClipChoice>,
     seated_since: Option<Instant>,
     interrupted_until: Option<Instant>,
     rng: u32,
     logged_once: bool,
+    logged_fallback: bool,
 }
 
 impl HeadbangState {
@@ -115,11 +120,15 @@ impl HeadbangState {
         Self {
             active: None,
             pending: None,
+            pending_since: None,
             requested_dicts: Vec::new(),
+            bad_dicts: Vec::new(),
+            bad_clips: Vec::new(),
             seated_since: None,
             interrupted_until: None,
             rng: 0x9e37_79b9,
             logged_once: false,
+            logged_fallback: false,
         }
     }
 
@@ -157,6 +166,93 @@ const DRIVER_DICT_MED_MED: &str =
 const PASSENGER_DICT_HIGH: &str =
     "gameplay@vehicles@car@in_seat@common@default@front_right@normal@music@rap@downbeat@loop@high";
 
+/// In-car jam animation style chosen in Radio > Custom Radio > Jam Style.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JamStyle {
+    None = 0,
+    Generic = 1,
+    Rap = 2,
+    Techno = 3,
+}
+
+impl JamStyle {
+    pub const COUNT: usize = 4;
+
+    pub fn from_u8(v: u8) -> Self {
+        match v {
+            0 => Self::None,
+            2 => Self::Rap,
+            3 => Self::Techno,
+            _ => Self::Generic,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::None => "None",
+            Self::Generic => "Generic",
+            Self::Rap => "Rap",
+            Self::Techno => "Techno",
+        }
+    }
+
+    fn genre(self) -> &'static str {
+        match self {
+            Self::None | Self::Generic => "generic",
+            Self::Rap => "rap",
+            Self::Techno => "techno",
+        }
+    }
+}
+
+/// Beat / intensity tiers tried for non-rap genres (`clip_car.rpf` ladder,
+/// research/RADIO.md section 13). Weighted toward `downbeat@loop@high`.
+const GENRE_TIERS: &[(&str, &str, usize)] = &[
+    ("downbeat", "high", 2),
+    ("downbeat", "medium", 1),
+    ("mediumbeat", "medium", 1),
+    ("mediumbeat", "high", 1),
+];
+const GENRE_CLIPS: usize = 5;
+const DICT_LOAD_TIMEOUT: Duration = Duration::from_millis(2500);
+
+fn seat_tag(seat: Seat) -> &'static str {
+    match seat {
+        Seat::Driver => "front_left",
+        Seat::Passenger => "front_right",
+    }
+}
+
+/// Builds the weighted clip pool for a style/seat. Rap keeps the verified
+/// hand-tuned pool; generic/techno follow the same naming ladder and any
+/// missing dict/clip is blacklisted at runtime.
+fn build_pool(style: JamStyle, seat: Seat) -> Vec<ClipChoice> {
+    let mk = |d: &str, c: &str| ClipChoice { dict_hash: joaat(d), clip_hash: joaat(c) };
+    if style == JamStyle::Rap {
+        let pool = match seat {
+            Seat::Driver => DRIVER_POOL,
+            Seat::Passenger => PASSENGER_POOL,
+        };
+        return pool.iter().map(|(d, c)| mk(d, c)).collect();
+    }
+    let genre = style.genre();
+    let mut out = Vec::new();
+    for &(beat, intensity, weight) in GENRE_TIERS {
+        let dict = format!(
+            "gameplay@vehicles@car@in_seat@common@default@{}@normal@music@{genre}@{beat}@loop@{intensity}",
+            seat_tag(seat)
+        );
+        for n in 1..=GENRE_CLIPS {
+            let clip = format!("loop_{genre}_{n:02}");
+            for _ in 0..weight {
+                out.push(mk(&dict, &clip));
+            }
+        }
+    }
+    out
+}
+
 const DRIVER_POOL: &[(&str, &str)] = &[
     // Weight downbeat@loop@high heavier so headbanging stays energetic.
     (DRIVER_DICT_HIGH, "loop_rap_01"),
@@ -185,27 +281,36 @@ const PASSENGER_POOL: &[(&str, &str)] = &[
     (PASSENGER_DICT_HIGH, "loop_rap_03"),
 ];
 
-fn pick_clip(state: &mut HeadbangState, seat: Seat, avoid: Option<ClipChoice>) -> ClipChoice {
-    let pool = match seat {
-        Seat::Driver => DRIVER_POOL,
-        Seat::Passenger => PASSENGER_POOL,
+fn pick_clip(
+    state: &mut HeadbangState,
+    style: JamStyle,
+    seat: Seat,
+    avoid: Option<ClipChoice>,
+) -> ClipChoice {
+    let usable = |st: &HeadbangState, s: JamStyle| -> Vec<ClipChoice> {
+        build_pool(s, seat)
+            .into_iter()
+            .filter(|c| !st.bad_dicts.contains(&c.dict_hash) && !st.bad_clips.contains(c))
+            .collect()
     };
-    for _ in 0..8 {
-        let idx = (state.next_u32() as usize) % pool.len();
-        let (dict, clip) = pool[idx];
-        let choice = ClipChoice {
-            dict_hash: joaat(dict),
-            clip_hash: joaat(clip),
-        };
-        if Some(choice) != avoid {
-            return choice;
+    let mut pool = usable(state, style);
+    if pool.is_empty() {
+        if !state.logged_fallback {
+            state.logged_fallback = true;
+            log!("custom_radio: jam style {} has no playable clips, using rap", style.label());
+        }
+        pool = usable(state, JamStyle::Rap);
+        if pool.is_empty() {
+            pool = build_pool(JamStyle::Rap, seat);
         }
     }
-    let (dict, clip) = pool[0];
-    ClipChoice {
-        dict_hash: joaat(dict),
-        clip_hash: joaat(clip),
+    for _ in 0..8 {
+        let idx = (state.next_u32() as usize) % pool.len();
+        if Some(pool[idx]) != avoid {
+            return pool[idx];
+        }
     }
+    pool[0]
 }
 
 fn stop_anim_on_script_thread(ped: [u64; 2], clip: ClipChoice, blend_out: f32) {
@@ -292,6 +397,8 @@ pub fn check_exit_fast() {
 /// Runs on the game script thread from `custom_radio::tick()`.
 /// Must remain non-blocking.
 pub fn tick(active: bool, ped: Option<[u64; 2]>, veh: Option<[u64; 2]>) {
+    let style = crate::custom_radio::jam_style();
+    let active = active && style != JamStyle::None;
     let seat = if active && !crate::custom_radio::is_gameplay_paused() {
         ped.zip(veh)
             .filter(|&(_, v)| vehicle_eligible(v))
@@ -300,6 +407,7 @@ pub fn tick(active: bool, ped: Option<[u64; 2]>, veh: Option<[u64; 2]>) {
         None
     };
 
+    let pad_action = crate::padmenu::take_vehicle_action(seat.is_some());
     let Some(seat) = seat else {
         let to_stop = {
             let mut st = STATE.lock().unwrap_or_else(|p| p.into_inner());
@@ -316,6 +424,22 @@ pub fn tick(active: bool, ped: Option<[u64; 2]>, veh: Option<[u64; 2]>) {
 
     let ped = ped.unwrap();
     let now = Instant::now();
+
+    // A queued interaction may never interrupt the infinite secondary loop.
+    // Yield only our clip, including while its replacement is streaming.
+    if pad_action || keyboard_action() {
+        let old = {
+            let mut st = STATE.lock().unwrap_or_else(|p| p.into_inner());
+            st.pending = None;
+            st.pending_since = None;
+            st.interrupted_until = Some(now + INTERRUPT_COOLDOWN);
+            st.active.take()
+        };
+        if let Some(old) = old {
+            stop_anim_on_script_thread(old.ped, old.clip, FAST_BLEND_OUT);
+        }
+        return;
+    }
 
     let (need_pick, old_to_stop, pending_choice) = {
         let mut st = STATE.lock().unwrap_or_else(|p| p.into_inner());
@@ -342,15 +466,28 @@ pub fn tick(active: bool, ped: Option<[u64; 2]>, veh: Option<[u64; 2]>) {
                 } else {
                     (false, None, Some(pending.1))
                 }
-            } else if let Some(cur) = st.active.as_ref() {
+            } else if let Some(cur) = st.active.as_mut() {
                 let seat_changed = cur.seat != seat;
                 let rotate_due = now >= cur.next_rotate_at;
                 let grace_elapsed = now.saturating_duration_since(cur.started_at) >= Duration::from_millis(500);
-                let interrupted = grace_elapsed && !is_playing_anim(ped, cur.clip);
+                let playing = is_playing_anim(ped, cur.clip);
+                if playing {
+                    cur.confirmed = true;
+                }
+                let interrupted = grace_elapsed && !playing;
                 if interrupted && !seat_changed {
+                    let never_played = !cur.confirmed;
+                    let clip = cur.clip;
                     st.active = None;
                     st.pending = None;
-                    st.interrupted_until = Some(now + INTERRUPT_COOLDOWN);
+                    if never_played {
+                        // Clip missing from the dict: blacklist and repick now.
+                        if !st.bad_clips.contains(&clip) {
+                            st.bad_clips.push(clip);
+                        }
+                    } else {
+                        st.interrupted_until = Some(now + INTERRUPT_COOLDOWN);
+                    }
                     return;
                 }
                 (seat_changed || rotate_due, None, None)
@@ -374,8 +511,9 @@ pub fn tick(active: bool, ped: Option<[u64; 2]>, veh: Option<[u64; 2]>) {
     } else {
         let mut st = STATE.lock().unwrap_or_else(|p| p.into_inner());
         let avoid = st.active.as_ref().map(|a| a.clip);
-        let choice = pick_clip(&mut st, seat, avoid);
+        let choice = pick_clip(&mut st, style, seat, avoid);
         st.pending = Some((seat, choice));
+        st.pending_since = Some(now);
         st.record_dict(choice.dict_hash);
         choice
     };
@@ -384,12 +522,23 @@ pub fn tick(active: bool, ped: Option<[u64; 2]>, veh: Option<[u64; 2]>) {
     let loaded = native(HAS_ANIM_DICT_LOADED, &[u64::from(target.dict_hash)])
         .is_some_and(|r| r[0] & 0xff != 0);
     if !loaded {
+        let mut st = STATE.lock().unwrap_or_else(|p| p.into_inner());
+        let since = *st.pending_since.get_or_insert(now);
+        if now.saturating_duration_since(since) >= DICT_LOAD_TIMEOUT {
+            // Dict does not exist in this build: blacklist and repick next tick.
+            if !st.bad_dicts.contains(&target.dict_hash) {
+                st.bad_dicts.push(target.dict_hash);
+            }
+            st.pending = None;
+            st.pending_since = None;
+        }
         return;
     }
 
     let prev = {
         let mut st = STATE.lock().unwrap_or_else(|p| p.into_inner());
         st.pending = None;
+        st.pending_since = None;
         st.active.take().map(|a| (a.ped, a.clip))
     };
     if let Some((old_ped, old_clip)) = prev {
@@ -413,11 +562,13 @@ pub fn tick(active: bool, ped: Option<[u64; 2]>, veh: Option<[u64; 2]>) {
             clip: target,
             started_at: now,
             next_rotate_at: now + rot,
+            confirmed: false,
         });
         if !st.logged_once {
             st.logged_once = true;
             log!(
-                "custom_radio: headbang active (dict={:#010x}, clip={:#010x})",
+                "custom_radio: jam active (style={}, dict={:#010x}, clip={:#010x})",
+                style.label(),
                 target.dict_hash,
                 target.clip_hash
             );
@@ -425,13 +576,24 @@ pub fn tick(active: bool, ped: Option<[u64; 2]>, veh: Option<[u64; 2]>) {
     }
 }
 
+fn keyboard_action() -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+    // Common interaction binds, excluding steering, throttle and braking.
+    crate::game_focused() && b"EFGHRQXCTZ".iter().any(|&key| unsafe {
+        GetAsyncKeyState(i32::from(key)) < 0
+    })
+}
+
 /// Stops any active headbang animation and releases requested anim dicts.
 pub fn stop() {
+    crate::padmenu::take_vehicle_action(false);
     let (active, dicts) = {
         let mut st = STATE.lock().unwrap_or_else(|p| p.into_inner());
         st.pending = None;
+        st.pending_since = None;
         st.seated_since = None;
         st.interrupted_until = None;
+        st.logged_once = false;
         let active = st.active.take().map(|a| (a.ped, a.clip));
         let dicts = std::mem::take(&mut st.requested_dicts);
         (active, dicts)
@@ -465,4 +627,15 @@ mod tests {
         assert_eq!(offset_of!(ScriptedAnimArgs, secondary_flags), 0x40);
         assert_eq!(offset_of!(ScriptedAnimArgs, blend_out_2), 0x50);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn jam_style_settings_round_trip() {
+    for (index, label) in ["None", "Generic", "Rap", "Techno"].iter().enumerate() {
+        let style = JamStyle::from_u8(index as u8);
+        assert_eq!(style as usize, index);
+        assert_eq!(style.label(), *label);
+    }
+    assert_eq!(JamStyle::from_u8(u8::MAX), JamStyle::Generic);
 }

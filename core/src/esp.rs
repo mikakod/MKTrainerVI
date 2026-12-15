@@ -174,7 +174,7 @@ struct Cam {
 }
 
 fn camera(g: &Game) -> Option<Cam> {
-    let b = read_bytes(g.base + g.build.offsets.camera, 0x54)?;
+    let b: [u8; 0x54] = read(g.base + g.build.offsets.camera)?;
     let fov = f32::from_le_bytes(b[0x50..0x54].try_into().unwrap());
     let [w, h]: [i32; 2] = read(g.base + g.build.offsets.render_size)?;
     let aspect = if w > 0 && h > 0 { w as f32 / h as f32 } else { 16.0 / 9.0 };
@@ -245,19 +245,19 @@ fn walk(g: &Game, n: u64, skip: u64, from: [f32; 3], range: f32, out: &mut Vec<E
     }
 }
 
-fn entities(g: &Game) -> Option<(u64, Vec<Ent>)> {
+fn entities(g: &Game, out: &mut Vec<Ent>) -> Option<[f32; 3]> {
+    out.clear();
     let mode = mask();
     let me = crate::game::player_ped(g).ok()?;
     let at = crate::game::world_position(me)?;
     let range = RANGES[RANGE.load(Ordering::Relaxed) % 4];
-    let mut v = Vec::new();
     if mode & PEOPLE != 0 {
-        walk(g, 3, me, at, range, &mut v);
+        walk(g, 3, me, at, range, out);
     }
     if mode & VEHICLES != 0 {
-        walk(g, 2, me, at, range, &mut v);
+        walk(g, 2, me, at, range, out);
     }
-    Some((me, v))
+    Some(at)
 }
 
 pub fn tick(g: &Game) {
@@ -289,8 +289,8 @@ pub fn tick(g: &Game) {
     }
     let g = *g;
     let r = crate::scriptthread::call(move || {
-        let t = Instant::now();
-        let (_, ents) = entities(&g)?;
+        let mut ents = Vec::new();
+        entities(&g, &mut ents)?;
         let me = native(PLAYER_PED_ID, &[])?;
         let yes = |id: u64, a: &[u64]| native(id, a).is_some_and(|r| r[0] & 0xff != 0);
         let tags: HashMap<(u64, u32), u8> = ents
@@ -311,14 +311,10 @@ pub fn tick(g: &Game) {
                 Some(((e.ptr, e.generation), tag))
             })
             .collect();
-        Some((tags, t.elapsed()))
+        Some(tags)
     })
     .flatten();
-    if let Some((tags, took)) = r {
-        static N: AtomicUsize = AtomicUsize::new(0);
-        if N.fetch_add(1, Ordering::Relaxed) % 240 == 0 {
-            log!("esp: classified {} entities in {} us (script thread)", tags.len(), took.as_micros());
-        }
+    if let Some(tags) = r {
         *TAGS.lock().unwrap_or_else(|p| p.into_inner()) = Some(tags);
     }
 }
@@ -702,15 +698,18 @@ fn union(rs: impl IntoIterator<Item = RECT>) -> Option<RECT> {
     rs.into_iter().reduce(|a, b| RECT { left: a.left.min(b.left), top: a.top.min(b.top), right: a.right.max(b.right), bottom: a.bottom.max(b.bottom) })
 }
 
-unsafe fn render(g: &Game, h: HWND, s: &mut Surface, origin: POINT, full: bool) {
-    let old = std::mem::take(&mut s.drawn);
+unsafe fn render(g: &Game, h: HWND, s: &mut Surface, origin: POINT, full: bool, ents: &mut Vec<Ent>) {
+    let mut old = std::mem::take(&mut s.drawn);
     for r in &old {
         s.fill(r, 0);
     }
+    // Keep the previous bounds so disappearing markers are also presented.
+    let previous = if full { None } else { union(old.iter().copied()) };
+    old.clear();
+    s.drawn = old;
     let (w, hh) = (s.w as f32, s.h as f32);
     let k = (s.h / 540).max(1);
-    if let (Some(cam), Some((me, ents))) = (camera(g), entities(g)) {
-        let at = crate::game::world_position(me).unwrap_or(cam.pos);
+    if mask() != 0 && let Some(cam) = camera(g) && let Some(at) = entities(g, ents) {
         let loot_style = LOOT_STYLE.load(Ordering::Relaxed) % LOOT_STYLES.len();
         let box_style = BOX_STYLE.load(Ordering::Relaxed) % BOX_STYLES.len();
         let label_mode = LABELS.load(Ordering::Relaxed) % LABEL_MODES.len();
@@ -749,12 +748,18 @@ unsafe fn render(g: &Game, h: HWND, s: &mut Surface, origin: POINT, full: bool) 
                 }
             };
             if label_mode != 2 {
-                let lbl = if label_mode == 0 { format!("{}  {d:.0} m", l.label) } else { l.label.clone() };
-                s.text(x, y + 6 * k, &lbl, text_col);
+                let distance_label;
+                let lbl = if label_mode == 0 {
+                    distance_label = format!("{}  {d:.0} m", l.label);
+                    &distance_label
+                } else {
+                    &l.label
+                };
+                s.text(x, y + 6 * k, lbl, text_col);
             }
         }
         let tags = TAGS.lock().unwrap_or_else(|p| p.into_inner());
-        for e in &ents {
+        for e in ents.iter() {
             let mut tag = tags.as_ref().and_then(|t| t.get(&(e.ptr, e.generation))).copied().unwrap_or(0);
             if tag & MINE != 0 {
                 continue;
@@ -802,7 +807,24 @@ unsafe fn render(g: &Game, h: HWND, s: &mut Surface, origin: POINT, full: bool) 
             }
         }
     }
-    let dirty = if full { Some(RECT { left: 0, top: 0, right: s.w, bottom: s.h }) } else { union(old.iter().copied().chain(s.drawn.iter().copied())) };
+    if crate::scene::visible() && !crate::director::clean_on() && let Some(cam) = camera(g) {
+        let (point, distance, index) = crate::scene::markers(g);
+        let (cx, cy) = (s.w / 2, s.h / 2);
+        let r = 6 * k;
+        s.corners(&RECT { left: cx - r, top: cy - r, right: cx + r, bottom: cy + r }, k, 0x66f5d2, false);
+        s.diamond(cx, cy, 2 * k, 0xefffff, 0x0c1016);
+        let caption = if crate::scene::carrying() {
+            format!("{distance:.0} m   {}", crate::lang::tr("Open menu to place / Esc to cancel"))
+        } else { format!("{distance:.0} m") };
+        s.text(cx, cy + 10 * k, &caption, 0x66f5d2);
+        if let Some((x,y)) = point.and_then(|p| project(&cam,p))
+            && (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y) {
+            let (x,y) = ((x*w) as i32,(y*hh) as i32);
+            s.diamond(x, y, 4*k, 0xffcb70, 0x0c1016);
+            s.text(x, y - 21*k, &format!("#{index}"), 0xffcb70);
+        }
+    }
+    let dirty = if full { Some(RECT { left: 0, top: 0, right: s.w, bottom: s.h }) } else { union(previous.into_iter().chain(s.drawn.iter().copied())) };
     let Some(mut dirty) = dirty else { return };
     dirty = RECT { left: dirty.left.max(0), top: dirty.top.max(0), right: dirty.right.min(s.w), bottom: dirty.bottom.min(s.h) };
     if dirty.right <= dirty.left || dirty.bottom <= dirty.top {
@@ -843,14 +865,14 @@ fn run(g: Game) {
         HWND_.store(h as usize, Ordering::Relaxed);
         hide_from_capture(crate::menu::streamer_on());
         let mut surface: Option<Surface> = None;
+        let mut ents = Vec::new();
         let (mut shown, mut gw, mut looked) = (false, None, None::<Instant>);
-        let (mut frames, mut spent, mut since) = (0u32, Duration::ZERO, Instant::now());
         loop {
             let mut msg: MSG = std::mem::zeroed();
             while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
                 DispatchMessageW(&msg);
             }
-            let on = mask() != 0 && crate::game_focused();
+            let on = (mask() != 0 || (crate::scene::visible() && !crate::director::clean_on())) && crate::game_focused();
             if !on {
                 if shown {
                     ShowWindow(h, SW_HIDE);
@@ -873,7 +895,6 @@ fn run(g: Game) {
                 }
                 continue;
             };
-            let t = Instant::now();
             let mut r: RECT = std::mem::zeroed();
             GetClientRect(gw, &mut r);
             if IsIconic(gw) != 0 || r.right <= 0 || r.bottom <= 0 {
@@ -894,16 +915,11 @@ fn run(g: Game) {
                 surface = Surface::new(r.right, r.bottom);
             }
             if let Some(s) = surface.as_mut() {
-                render(&g, h, s, o, fresh);
+                render(&g, h, s, o, fresh, &mut ents);
                 if !shown {
                     ShowWindow(h, SW_SHOWNOACTIVATE);
                     shown = true;
                 }
-            }
-            (frames, spent) = (frames + 1, spent + t.elapsed());
-            if since.elapsed() > Duration::from_secs(30) {
-                log!("esp: {frames} frames in {:.0} s, {:.2} ms each (overlay thread)", since.elapsed().as_secs_f32(), spent.as_secs_f64() * 1000.0 / f64::from(frames.max(1)));
-                (frames, spent, since) = (0, Duration::ZERO, Instant::now());
             }
             if !crate::nap(Duration::from_millis(15)) {
                 break;
@@ -1093,6 +1109,21 @@ fn loot_scan(g: &Game) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn previous_bounds_cover_moved_and_disappearing_markers() {
+        let rect = |x| super::RECT { left: x, top: -x, right: x + 5, bottom: 10 - x };
+        let old = [rect(2), rect(20)];
+        let new = [rect(-10), rect(50)];
+        let bounds = |r: super::RECT| (r.left, r.top, r.right, r.bottom);
+        for i in 0..=2 {
+            for j in 0..=2 {
+                let prev = super::union(old[..i].iter().copied());
+                let combined = super::union(prev.into_iter().chain(new[..j].iter().copied()));
+                let expected = super::union(old[..i].iter().chain(&new[..j]).copied());
+                assert_eq!(combined.map(bounds), expected.map(bounds));
+            }
+        }
+    }
     #[test]
     fn loot_labels() {
         use super::{prop_label, weapon_label};

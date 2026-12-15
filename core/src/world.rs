@@ -6,18 +6,19 @@ use crate::scriptthread::{PLAYER_PED_ID, native};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-const DOES_ENTITY_EXIST: u64 = 0xD1F0_E988_2BD4_2914;
+pub(crate) const DOES_ENTITY_EXIST: u64 = 0xD1F0_E988_2BD4_2914;
 const IS_PED_DEAD_OR_DYING: u64 = 0x7736_AFC7_CCE8_2124;
 const IS_PED_A_PLAYER: u64 = 0x7393_4974_EDAC_B3CB;
 const IS_ENTITY_A_MISSION_ENTITY: u64 = 0xB24B_442E_EC7E_6F09;
 const GET_ENTITY_POPULATION_TYPE: u64 = 0x4928_47A4_521D_779D;
-const SET_ENTITY_AS_MISSION_ENTITY: u64 = 0xF7D1_A791_23E6_3D77;
+pub(crate) const SET_ENTITY_AS_MISSION_ENTITY: u64 = 0xF7D1_A791_23E6_3D77;
 const DELETE_PED: u64 = 0x066C_9A3A_33F1_0EBF;
 const DELETE_VEHICLE: u64 = 0x73B5_8F07_1DF5_6F62;
-const DELETE_ENTITY: u64 = 0x42E6_5B68_B32C_7387;
+pub(crate) const DELETE_ENTITY: u64 = 0x42E6_5B68_B32C_7387;
 const GET_VEHICLE_PED_IS_USING: u64 = 0xE5D1_5782_9F6B_52FE;
 const GET_PLAYERS_LAST_VEHICLE: u64 = 0xF4F4_E615_D069_188D;
 const GET_PED_IN_VEHICLE_SEAT: u64 = 0x8F49_AC99_44BF_22DD;
+const START_ENTITY_FIRE: u64 = 0x5BB2_97DD_3B23_8BE7;
 const SET_ENTITY_HEALTH: u64 = 0x7420_54EA_53D8_9812;
 const ADD_EXPLOSION: u64 = 0x6256_DACF_8290_A709;
 const GET_DRIVER_OF_VEHICLE: u64 = 0x9C81_75D8_D69C_4A3E;
@@ -31,7 +32,7 @@ fn f(x: f32) -> u64 {
     u64::from(x.to_bits())
 }
 
-fn entity_exists(h: [u64; 2]) -> bool {
+pub(crate) fn entity_exists(h: [u64; 2]) -> bool {
     h[0] != 0 && native(DOES_ENTITY_EXIST, &h).is_some_and(|r| r[0] & 0xff != 0)
 }
 
@@ -82,7 +83,6 @@ fn delete_entity_native(h: [u64; 2], me: [u64; 2], is_ped: bool) -> bool {
     cell[0] == 0 || !entity_exists(h)
 }
 
-const KILL_RADIUS: f32 = 50.0;
 const KILL_MAX: usize = 60;
 // Lazily ensures a ped's health component (0x15) exists and returns it (or NULL
 // without crashing if the ped's archetype doesn't support it). Calling this first
@@ -103,6 +103,14 @@ fn ensure_health_component(base: u64, ent: u64) -> bool {
 }
 
 pub fn kill_near(g: &Game) -> String {
+    affect_nearby(g, false, 50.0)
+}
+
+pub fn ignite_near(g: &Game) -> String {
+    affect_nearby(g, true, crate::menu::ignite_metres() as f32)
+}
+
+fn affect_nearby(g: &Game, ignite: bool, radius: f32) -> String {
     let Ok(me) = crate::game::player_ped(g) else { return "no player".into() };
     let Some(p) = crate::game::world_position(me) else { return "no player".into() };
     let (g2, guards, orig) = (*g, crate::people::guards(), crate::swap::original_ped());
@@ -113,10 +121,10 @@ pub fn kill_near(g: &Game) -> String {
         } else {
             [0, 0]
         };
-        let peds = crate::people::peds_near(&g2, me, p, KILL_RADIUS);
+        let peds = crate::people::peds_near(&g2, me, p, if ignite { radius.next_up() } else { radius });
         let mut n = 0;
         for e in peds {
-            if n >= KILL_MAX {
+            if !ignite && n >= KILL_MAX {
                 break;
             }
             if !crate::spawn::is_live_ped(&g2, e) || !crate::people::valid_ped_ptr(e) {
@@ -133,7 +141,21 @@ pub fn kill_near(g: &Game) -> String {
                 || story_cast(h)
                 || pop_type(h) == POP_MISSION
                 || in_vehicle_seats(h, my_car)
-                || !ensure_health_component(g2.base, e)
+            {
+                continue;
+            }
+            if ignite {
+                if !flag_native(IS_PED_HUMAN, h, &[]) || flag_native(IS_ENTITY_A_MISSION_ENTITY, h, &[]) {
+                    continue;
+                }
+                let Some(q) = crate::game::world_position(e) else { continue };
+                let distance = (q[0] - p[0]).hypot(q[1] - p[1]).hypot(q[2] - p[2]);
+                if distance <= radius && native(START_ENTITY_FIRE, &[h[0], h[1], f(1.0), 0, 0]).is_some() {
+                    n += 1;
+                }
+                continue;
+            }
+            if !ensure_health_component(g2.base, e)
             {
                 continue;
             }
@@ -145,8 +167,11 @@ pub fn kill_near(g: &Game) -> String {
         n
     })
     .unwrap_or(0);
-    log!("world: killed {n} within {KILL_RADIUS} m");
-    format!("{n} people down within {KILL_RADIUS:.0} m")
+    if ignite {
+        return format!("Ignite: {n} NPCs targeted within {radius:.0} m");
+    }
+    log!("world: killed {n} within {radius} m");
+    format!("{n} people down within {radius:.0} m")
 }
 
 const NUKE_MIN: f32 = 150.0;
@@ -179,9 +204,8 @@ const CLEAR_PEDS: usize = 80;
 pub fn clear_area(g: &Game) -> String {
     let Ok(me) = crate::game::player_ped(g) else { return "no player".into() };
     let Some(p) = crate::game::world_position(me) else { return "no player".into() };
-    let mut keep_ptrs: Vec<u64> = crate::spawn::SPAWNED_VEHICLES.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let mut keep_ptrs = crate::spawn::protected_vehicles(g);
     keep_ptrs.extend(crate::people::held_cars());
-    keep_ptrs.push(crate::spawn::LAST_VEHICLE.load(Ordering::Relaxed));
     let (g2, guards, orig) = (*g, crate::people::guards(), crate::swap::original_ped());
     let r = crate::scriptthread::call(move || {
         let me_h = native(PLAYER_PED_ID, &[]).map_or([0, 0], |r| [r[0], r[1]]);

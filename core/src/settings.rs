@@ -91,10 +91,39 @@ fn current() -> String {
         crate::runspeed::STEP.load(Ordering::Relaxed),
         u8::from(crate::director::clean_on()),
     ) + &reputation()
+        + &format!("controller_prompts={}\n", crate::menu::prompt_style())
+        + &ignite_settings(crate::menu::ignite_metres(), crate::hotkey::KEY_IGNITE.load(Ordering::Relaxed))
+        + &format!("forward_metres={}\n", crate::menu::forward_metres())
         + &crate::positions::to_settings()
+        + &crate::collection::serialize()
+        + &format!("key_quick={:x}\n", crate::menu::KEY_QUICK.load(Ordering::Relaxed))
         + &crate::people::saved_to_settings()
         + &crate::radio::saved_to_settings()
         + &crate::custom_radio::to_settings()
+}
+
+fn ignite_settings(metres: usize, key: u32) -> String {
+    format!("ignite_metres={metres}\nkey_ignite={key:x}\n")
+}
+
+fn parse_binding(value: &str, optional: bool) -> Option<u32> {
+    let v = u32::from_str_radix(value, 16).ok()?;
+    if v == 0 {
+        return optional.then_some(0);
+    }
+    let vk = (v & 0xffff) as u16;
+    let mods = v & !0xffff;
+    ((1..=0xfe).contains(&vk) && !crate::hotkey::is_modifier(vk) && (mods & !crate::hotkey::MOD_MASK) == 0).then_some(v)
+}
+
+#[cfg(test)]
+#[test]
+fn ignite_binding_survives_settings_round_trip() {
+    for key in [0, 0x41, crate::hotkey::MOD_CTRL | crate::hotkey::MOD_SHIFT | 0x4b] {
+        let saved = ignite_settings(25, key);
+        let value = saved.lines().find_map(|line| line.strip_prefix("key_ignite=")).unwrap();
+        assert_eq!(parse_binding(value, true), Some(key));
+    }
 }
 
 fn reputation() -> String {
@@ -119,15 +148,44 @@ pub fn pause_saving() {
     LOADED.store(false, Ordering::Relaxed);
 }
 
+// Stage beside the destination so replacement never crosses volumes.
+pub(crate) fn replace_text(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let mut name = path.as_os_str().to_owned();
+    name.push(format!(".{}.{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    let tmp = std::path::PathBuf::from(name);
+    let mut file = std::fs::File::create_new(&tmp)?;
+    let result = (|| {
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(tmp);
+    }
+    result
+}
+
+fn read_settings(path: &std::path::Path) -> std::io::Result<String> {
+    match std::fs::read_to_string(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        other => other,
+    }
+}
+
 pub fn save() {
     if !LOADED.load(Ordering::Relaxed) {
         return;
     }
-    let now = current();
+    let now = {
+        current()
+    };
     let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
     if *last != now && let Some(p) = crate::log::beside("settings.txt") {
-        if std::fs::write(&p, &now).is_err() {
-            crate::log!("settings: could not write {}", p.display());
+        if let Err(e) = replace_text(&p, &now) {
+            crate::log!("settings: could not write {}: {e}", p.display());
         } else {
             *last = now;
         }
@@ -150,7 +208,15 @@ pub fn save_throttled() {
 }
 
 pub fn load(g: &Game) {
-    let text = crate::log::beside("settings.txt").and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+    pause_saving();
+    let Some(path) = crate::log::beside("settings.txt") else { return };
+    let text = match read_settings(&path) {
+        Ok(text) => text,
+        Err(e) => {
+            crate::log!("settings: could not read {}: {e}; saving disabled for this session", path.display());
+            return;
+        }
+    };
     let get = |k: &str| text.lines().find_map(|l| l.strip_prefix(k)?.strip_prefix('=')).map(str::trim);
     let on = |k: &str| get(k) == Some("1");
     let bits = get("toggles").and_then(|v| u64::from_str_radix(v, 16).ok()).unwrap_or(0);
@@ -230,21 +296,16 @@ pub fn load(g: &Game) {
     for (p, key) in ["body_physics", "body_physics2"].into_iter().enumerate() {
         crate::jiggle::set(g, p, get(key).and_then(|v| v.parse::<usize>().ok()).filter(|&k| k < crate::jiggle::NAMES.len()).unwrap_or(2));
     }
+    crate::collection::load(&get);
     crate::positions::from_settings(&|k| get(k).map(str::to_string));
     crate::people::saved_from_settings(&|k| get(k).map(str::to_string));
     crate::radio::saved_from_settings(&|k| get(k).map(str::to_string));
     crate::custom_radio::from_settings(&|k| get(k).map(str::to_string));
-    let parse_bind = |k: &str, optional: bool| -> Option<u32> {
-        let v = u32::from_str_radix(get(k)?, 16).ok()?;
-        if v == 0 {
-            return optional.then_some(0);
-        }
-        let vk = (v & 0xffff) as u16;
-        let mods = v & !0xffff;
-        ((1..=0xfe).contains(&vk) && !crate::hotkey::is_modifier(vk) && (mods & !crate::hotkey::MOD_MASK) == 0).then_some(v)
-    };
+    let parse_bind = |k: &str, optional: bool| parse_binding(get(k)?, optional);
     // Fresh installs on layers that keep F5/F6 for themselves start First
     // Person on F3 and Prompt Action on F4; saved binds always win.
+    crate::menu::set_ignite_metres(get("ignite_metres").and_then(|v| v.parse().ok()).unwrap_or(50));
+    crate::menu::set_forward_metres(get("forward_metres").and_then(|v| v.parse().ok()).unwrap_or(50));
     if get("key_fp").is_none() {
         crate::hotkey::KEY_FP.store(crate::host::default_fp(), Ordering::Relaxed);
     }
@@ -270,6 +331,7 @@ pub fn load(g: &Game) {
     let detected = saved.is_none();
     crate::lang::set_code(saved.unwrap_or_else(|| crate::lang::detect()));
     crate::padmenu::set_enabled(get("pad_on").map(|v| v == "1").unwrap_or(true));
+    crate::menu::set_prompt_style(get("controller_prompts").unwrap_or("Auto"));
     crate::menu::set_prompts(get("prompts").map(|v| v == "1").unwrap_or(true));
     crate::menu::set_alt_mouse(get("alt_mouse").map(|v| v == "1").unwrap_or(true));
     crate::menu::set_streamer(get("streamer") == Some("1"));
@@ -346,6 +408,8 @@ pub fn load(g: &Game) {
         ("key_ghost_obs", &crate::hotkey::KEY_GHOST_OBS),
         ("key_switch_lead", &crate::hotkey::KEY_SWITCH_LEAD),
         ("key_skip_cp", &crate::hotkey::KEY_SKIP_CP),
+        ("key_quick", &crate::menu::KEY_QUICK),
+        ("key_ignite", &crate::hotkey::KEY_IGNITE),
     ] {
         if let Some(k) = parse_bind(name, true)
             && (k == 0 || !used.contains(&k))
@@ -386,6 +450,9 @@ pub fn load(g: &Game) {
 
 pub fn reset_all(g: &Game) -> String {
     use crate::{car, character, esp, outfit, people, player, toggles, wanted};
+    crate::menu::set_forward_metres(50);
+    crate::menu::set_ignite_metres(50);
+    crate::menu::PAUSED_KEYS.store(false, Ordering::Relaxed);
     toggles::set_bits(0);
     for k in 0..2 {
         toggles::set_level(k, 0);
@@ -450,6 +517,7 @@ pub fn reset_all(g: &Game) -> String {
     crate::condition::SWEAT.store(0, Ordering::Relaxed);
     crate::condition::SOAK.store(0, Ordering::Relaxed);
     crate::padmenu::set_enabled(true);
+    crate::menu::set_prompt_style("Auto");
     crate::menu::set_prompts(true);
     crate::menu::set_alt_mouse(true);
     crate::menu::set_streamer(false);
@@ -460,4 +528,30 @@ pub fn reset_all(g: &Game) -> String {
     } else {
         format!("Everything reset to the game's defaults. {people_note}")
     }
+}
+
+#[cfg(test)]
+#[test]
+fn settings_file_failures_preserve_previous_contents() {
+    use std::fs;
+    let dir = std::env::temp_dir().join(format!("mkt-settings-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("settings.txt");
+    assert_eq!(read_settings(&path).unwrap(), "");
+    fs::write(&path, [0xff]).unwrap();
+    assert!(read_settings(&path).is_err());
+    assert_eq!(fs::read(&path).unwrap(), [0xff]);
+    replace_text(&path, "original").unwrap();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let _lock = fs::OpenOptions::new().read(true).share_mode(1).open(&path).unwrap();
+        assert!(replace_text(&path, "blocked").is_err());
+        assert_eq!(read_settings(&path).unwrap(), "original");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+    }
+    replace_text(&path, "updated").unwrap();
+    assert_eq!(read_settings(&path).unwrap(), "updated");
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(dir).unwrap();
 }

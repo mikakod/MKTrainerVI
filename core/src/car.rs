@@ -27,6 +27,15 @@ fn with_car<R: Send + 'static>(f: impl FnOnce([u64; 2]) -> R + Send + 'static) -
 
 const NO_CAR: &str = "get in a car first";
 
+pub(crate) fn forward_speed(kmh: u32) -> String {
+    let speed = (kmh as f32 / 3.6).to_bits() as u64;
+    match with_car(move |v| native(crate::toggles::SET_VEHICLE_FORWARD_SPEED, &[v[0], v[1], speed, 0]).is_some()) {
+        Some(true) => format!("{kmh} km/h"),
+        Some(false) => tr("Speed change unavailable").into(),
+        None => tr("Get in a vehicle first").into(),
+    }
+}
+
 pub fn engine() -> String {
     with_car(|v| {
         let on = native(IS_VEHICLE_ENGINE_ON, &v).is_some_and(|r| r[0] & 0xff != 0);

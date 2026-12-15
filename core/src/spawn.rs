@@ -10,7 +10,7 @@ const OBJECT_POOL: u64 = 4;
 const DESC_INIT: u64 = 0x0068_de80;
 const DESC_PREP: u64 = 0x00be_1de0;
 const CREATE: u64 = 0x00be_1df0;
-const PLACE: u64 = 0x0527_0110;
+pub(crate) const PLACE: u64 = 0x0527_0110;
 
 const SOURCE: u32 = 0x1b;
 const AHEAD_M: [f32; 5] = [3.0, 5.0, 7.0, 9.0, 11.0];
@@ -191,10 +191,6 @@ pub fn copy_in_place(g: &Game, donor: u64) -> Option<u64> {
     (obj != 0).then_some(obj)
 }
 
-pub fn ours() -> Vec<u64> {
-    records().into_iter().filter(|r| !r.released).map(|r| r.obj).collect()
-}
-
 pub fn remember(obj: u64) {
     note(&format!("{obj:#x} {:#x} {:#x}", read::<u32>(obj + 0xb4).unwrap_or(0), model_of(obj).unwrap_or(0)));
 }
@@ -231,11 +227,11 @@ pub fn bring_ahead(g: &Game, ahead: f32, skip: &[u64]) -> Option<u64> {
     let cap = read::<u32>(pool + 0x0c)?.min(65536);
     let flags = read::<u64>(pool + 0x28).filter(|&p| ptr_ok(p))?;
     let occ = read::<u32>(pool + 0x30).filter(|&o| o != 0)?;
-    let ours = ours();
+    let ours = records();
     let obj = (0..u64::from(cap))
         .filter(|i| read::<u32>(flags + i * 4).unwrap_or(0) & occ == occ)
         .map(|i| s + i * elem)
-        .filter(|e| !ours.contains(e) && !skip.contains(e) && read::<u64>(e + 0x38).unwrap_or(0) == 0)
+        .filter(|e| !ours.contains_key(e) && !skip.contains(e) && read::<u64>(e + 0x38).unwrap_or(0) == 0)
         .filter(|&e| (0.5..3.0).contains(&radius_of(e)))
         .find(|&e| world_position(e).is_some_and(|p| (80.0..400.0).contains(&(p[0] - me[0]).hypot(p[1] - me[1]))))?;
     #[repr(C, align(16))]
@@ -266,72 +262,60 @@ const OUTDOORS: u32 = 0xfffc_ffff;
 
 static SPAWN_FILE: Mutex<()> = Mutex::new(());
 
-pub(crate) fn is_writable(at: u64, len: usize) -> bool {
-    use windows_sys::Win32::System::Memory::{
-        MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY, PAGE_READWRITE, PAGE_WRITECOPY, VirtualQuery,
-    };
-    if at < 0x1_0000 || (at >> 47) != 0 || len == 0 {
+pub(crate) use crate::mem::is_writable;
+
+pub fn release(obj: u64) {
+    if ptr_ok(obj) && let Some(record) = records().get(&obj) {
+        release_record(obj, record);
+    }
+}
+
+fn release_record(obj: u64, record: &Record) -> bool {
+    if !ptr_ok(obj) || record.model == 0 || model_of(obj) != Some(record.model) || !is_writable(obj + 0xb4, 4) {
         return false;
     }
-    let Some(end) = at.checked_add(len as u64) else { return false };
-    let mut cur = at;
-    while cur < end {
-        let mut mbi: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
-        if unsafe { VirtualQuery(cur as *const _, &mut mbi, size_of::<MEMORY_BASIC_INFORMATION>()) } == 0 {
-            return false;
-        }
-        let writable = matches!(mbi.Protect, PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY);
-        if mbi.State != MEM_COMMIT || !writable {
-            return false;
-        }
-        let next = (mbi.BaseAddress as u64).saturating_add((mbi.RegionSize as u64).max(0x1000));
-        if next <= cur {
-            return false;
-        }
-        cur = next;
-    }
+    unsafe { *((obj + 0xb4) as *mut u32) = record.fresh };
+    note(&format!("{obj:#x} released"));
     true
 }
 
-pub fn release(obj: u64) {
-    if !ptr_ok(obj) {
-        return;
-    }
-    let Some(r) = records().into_iter().rev().find(|r| r.obj == obj) else { return };
-    if r.released || r.model == 0 || model_of(obj) != Some(r.model) || !is_writable(obj + 0xb4, 4) {
-        return;
-    }
-    unsafe { *((obj + 0xb4) as *mut u32) = r.fresh };
-    note(&format!("{obj:#x} released"));
-}
-
 pub fn release_all() {
-    let n = ours().into_iter().map(release).count();
+    let n = records().iter().filter(|&(obj, r)| release_record(*obj, r)).count();
     if n > 0 {
         log!("spawn: released {n} spawns on unload");
     }
 }
 
-struct Record { obj: u64, fresh: u32, model: u32, released: bool }
+struct Record { fresh: u32, model: u32 }
 
 fn model_of(obj: u64) -> Option<u32> {
     read::<u64>(obj + 0x20).filter(|&p| ptr_ok(p)).and_then(|mi| read::<u32>(mi + 0x5c)).map(|v| v & 0x3f_ffff)
 }
 
-fn records() -> Vec<Record> {
-    let _lock = SPAWN_FILE.lock().unwrap_or_else(|p| p.into_inner());
-    let pid = std::process::id().to_string();
-    let text = crate::log::beside("spawned.txt").and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
-    let mut out: Vec<Record> = vec![];
-    let hex = |w: &str| u64::from_str_radix(w.trim_start_matches("0x"), 16).ok();
-    for l in text.lines() {
-        let w: Vec<&str> = l.split(' ').collect();
-        if w.first() != Some(&pid.as_str()) || w.len() < 3 { continue }
-        let Some(obj) = hex(w[1]) else { continue };
-        if w[2] == "released" {
-            if let Some(r) = out.iter_mut().rev().find(|r| r.obj == obj) { r.released = true }
-        } else if w.len() >= 4 {
-            out.push(Record { obj, fresh: hex(w[2]).unwrap_or(0) as u32, model: hex(w[3]).unwrap_or(0) as u32, released: false });
+fn records() -> std::collections::HashMap<u64, Record> {
+    let text = {
+        let _lock = SPAWN_FILE.lock().unwrap_or_else(|p| p.into_inner());
+        crate::log::beside("spawned.txt").and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default()
+    };
+    active_records(&text, &std::process::id().to_string())
+}
+
+// Only the newest record for a reused address can still own the object.
+fn active_records(text: &str, pid: &str) -> std::collections::HashMap<u64, Record> {
+    let mut out = std::collections::HashMap::new();
+    let hex = |w: &str| u32::from_str_radix(w.trim_start_matches("0x"), 16).ok();
+    for line in text.lines() {
+        let mut fields = line.split_ascii_whitespace();
+        if fields.next() != Some(pid) { continue; }
+        let Some(obj) = fields.next().and_then(|w| u64::from_str_radix(w.trim_start_matches("0x"), 16).ok()) else { continue };
+        let Some(value) = fields.next() else { continue };
+        if value == "released" {
+            out.remove(&obj);
+        } else if let (Some(fresh), Some(model)) = (hex(value), fields.next().and_then(hex)) {
+            out.insert(obj, Record { fresh, model });
+        } else {
+            // A damaged record must never restore an earlier object's flags.
+            out.remove(&obj);
         }
     }
     out
@@ -354,11 +338,11 @@ fn keep_alive(g: &Game) -> Option<u32> {
     let cap = read::<u32>(pool + 0x0c)?.min(65536);
     let flags = read::<u64>(pool + 0x28).filter(|&p| ptr_ok(p))?;
     let occ = read::<u32>(pool + 0x30).filter(|&o| o != 0)?;
-    let ours = ours();
+    let ours = records();
     (0..u64::from(cap))
         .filter(|i| read::<u32>(flags + i * 4).unwrap_or(0) & occ == occ)
         .map(|i| s + i * elem)
-        .find(|&e| !ours.contains(&e) && read::<u16>(e + 0xc0) == Some(0xd) && read::<u64>(e + 0x28).unwrap_or(0) != 0 && read::<u64>(e + 0x80) == Some(0))
+        .find(|&e| !ours.contains_key(&e) && read::<u16>(e + 0xc0) == Some(0xd) && read::<u64>(e + 0x28).unwrap_or(0) != 0 && read::<u64>(e + 0x80) == Some(0))
         .and_then(|e| read::<u32>(e + 0xb4))
 }
 
@@ -430,6 +414,12 @@ pub fn special_model(g: &Game, model: u32) -> bool {
 }
 
 pub fn spawn_model(g: &Game, model: u32, world: [f32; 3], dir: [f32; 2]) -> Option<u64> {
+    spawn_checked(g, model, world, dir, false, |_, obj| Some(obj))
+}
+
+// Capture the pool generation on the creation thread, before another frame can recycle the slot.
+pub(crate) fn spawn_checked<T: Send + 'static>(g: &Game, model: u32, world: [f32; 3], dir: [f32; 2], editor: bool,
+    capture: impl FnOnce(&Game, u64) -> Option<T> + Send + 'static) -> Option<T> {
     if !world.iter().all(|x| x.is_finite()) || !dir.iter().all(|x| x.is_finite()) {
         return None;
     }
@@ -455,7 +445,10 @@ pub fn spawn_model(g: &Game, model: u32, world: [f32; 3], dir: [f32; 2]) -> Opti
         }
     }
     journal(&format!("try {hash:016x}"));
-    let o = crate::gamethread::call(move || spawn_model_now(&g, model, world, dir)).flatten();
+    let o = crate::gamethread::call(move || {
+        if editor && crate::stopping() { return None; }
+        capture(&g, spawn_model_now(&g, model, world, dir, editor)?)
+    }).flatten();
     journal(&format!("ok {hash:016x}"));
     o
 }
@@ -561,7 +554,6 @@ pub fn request_model_full(g: &Game, model: u32, flags: u16, requester: u32) -> b
     true
 }
 
-pub static TRACE_COMPONENTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn component_count(g: &Game, ent: u64) -> (usize, u32) {
     if !ptr_ok(ent) {
@@ -577,7 +569,7 @@ pub fn component_count(g: &Game, ent: u64) -> (usize, u32) {
     ((0..cnt).filter(|&c| read::<u16>(map + u64::from((h & 0x1ffff) * cnt + c) * 2).is_some_and(|w| w != 0xffff)).count(), cnt)
 }
 
-fn spawn_model_now(g: &Game, model: u32, world: [f32; 3], dir: [f32; 2]) -> Option<u64> {
+fn spawn_model_now(g: &Game, model: u32, world: [f32; 3], dir: [f32; 2], editor: bool) -> Option<u64> {
     if !world.iter().all(|x| x.is_finite()) || !dir.iter().all(|x| x.is_finite()) {
         return None;
     }
@@ -585,7 +577,7 @@ fn spawn_model_now(g: &Game, model: u32, world: [f32; 3], dir: [f32; 2]) -> Opti
         log!("spawn: model {model:#x} is not loaded; not spawned");
         return None;
     }
-    let keep = keep_alive(g)?;
+    let keep = if editor { None } else { Some(keep_alive(g)?) };
     let fl = dir[0].hypot(dir[1]).max(1e-3);
     let d = [-dir[0] / fl, -dir[1] / fl];
     let rows = [[d[1], -d[0], 0.0, 0.0], [d[0], d[1], 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [world[0], world[1], world[2], 0.0]];
@@ -595,9 +587,7 @@ fn spawn_model_now(g: &Game, model: u32, world: [f32; 3], dir: [f32; 2]) -> Opti
         log!("spawn: create of model {model:#x} returned null");
         return None;
     }
-    remember(obj);
-    let trace = |step: &str| if TRACE_COMPONENTS.load(std::sync::atomic::Ordering::Relaxed) { log!("spawn: components after {step}: {:?}", component_count(g, obj)) };
-    trace("create");
+    if !editor { remember(obj); }
     #[repr(C, align(16))]
     struct M([[f32; 4]; 4]);
     let m = M([rows[0], rows[1], rows[2], pack(world)]);
@@ -611,13 +601,10 @@ fn spawn_model_now(g: &Game, model: u32, world: [f32; 3], dir: [f32; 2]) -> Opti
             log!("spawn: {obj:#x} was already in the world; left alone");
             return None;
         }
-        trace("place");
         add(obj, OUTDOORS, 1, 1);
-        trace("world add");
         phys(obj, 4);
-        trace("physics");
         place(obj, m.0.as_ptr().cast(), 1, 1, 1);
-        if is_writable(obj + 0xb4, 4) {
+        if let Some(keep) = keep && is_writable(obj + 0xb4, 4) {
             *((obj + 0xb4) as *mut u32) = keep;
         }
     }
@@ -634,12 +621,12 @@ pub fn spawn_ahead(g: &Game, ahead: f32) -> Option<u64> {
     let cap = read::<u32>(pool + 0x0c)?.min(65536);
     let flags = read::<u64>(pool + 0x28).filter(|&p| ptr_ok(p))?;
     let occ = read::<u32>(pool + 0x30).filter(|&o| o != 0)?;
-    let ours = ours();
+    let ours = records();
     let dist = |e: u64| world_position(e).map_or(f32::MAX, |p| (p[0] - me[0]).hypot(p[1] - me[1]));
     let donor = (0..u64::from(cap))
         .filter(|i| read::<u32>(flags + i * 4).unwrap_or(0) & occ == occ)
         .map(|i| s + i * elem)
-        .filter(|&e| !ours.contains(&e) && read::<u16>(e + 0xc0) != Some(0xa) && read::<u64>(e + 0x38).unwrap_or(0) != 0 && read::<u64>(e + 0x28).unwrap_or(0) != 0)
+        .filter(|&e| !ours.contains_key(&e) && read::<u16>(e + 0xc0) != Some(0xa) && read::<u64>(e + 0x38).unwrap_or(0) != 0 && read::<u64>(e + 0x28).unwrap_or(0) != 0)
         .filter(|&e| (0.3..2.5).contains(&radius_of(e)) && dist(e) > 1.0)
         .min_by(|&a, &b| dist(a).total_cmp(&dist(b)))?;
     let model = model_index(donor)?;
@@ -856,7 +843,22 @@ const VEHICLE_PARAMS_DEFAULTS: &[(usize, u32, usize)] = &[
     (0x6d8, 0, 4), (0x6d7, 0, 1), (0x695, 1, 1), (0x277, 1, 1),
 ];
 
-pub fn spawn_vehicle_real(g: &Game, model: u32, world: [f32; 3], dir: [f32; 2]) -> Option<u64> {
+// Some models only enter the pool during setup. Keep the generation if it
+// already exists, and require a live identity before placing the vehicle.
+#[derive(Clone, Copy)]
+pub(crate) struct PendingVehicle {
+    ptr: u64,
+    generation: Option<u32>,
+    model: u64,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct VehicleOptions {
+    pub preset: u32,
+    pub part: Option<u32>,
+}
+
+pub(crate) fn spawn_vehicle_real(g: &Game, model: u32, world: [f32; 3], dir: [f32; 2], options: VehicleOptions) -> Option<PendingVehicle> {
     if !world.iter().all(|x| x.is_finite()) || !dir.iter().all(|x| x.is_finite()) {
         return None;
     }
@@ -905,12 +907,12 @@ pub fn spawn_vehicle_real(g: &Game, model: u32, world: [f32; 3], dir: [f32; 2]) 
     struct Desc([u8; 0x800]);
     let desc_at = Box::leak(Box::new(Desc([0; 0x800]))).0.as_mut_ptr() as u64;
     let spawn_def = SPAWN_ITEM.lock().unwrap_or_else(|p| p.into_inner()).take().and_then(|i| item_defs(&g).get(&i).copied());
-    let chosen = PRESET.load(std::sync::atomic::Ordering::Relaxed);
+    let mut chosen = options.preset;
     if chosen != 0 && !preset_hashes(&g).contains(&chosen) {
-        PRESET.store(0, std::sync::atomic::Ordering::Relaxed);
         log!("spawn: preset {chosen:#x} is not in the preset registry; not used");
+        chosen = 0;
     }
-    let v = crate::gamethread::call(move || unsafe {
+    let v = crate::gamethread::call_if_pending(move || unsafe {
         let pp = desc_at as *mut u8;
         let old = OLD_PARAMS.load(std::sync::atomic::Ordering::Relaxed);
         if old {
@@ -928,12 +930,13 @@ pub fn spawn_vehicle_real(g: &Game, model: u32, world: [f32; 3], dir: [f32; 2]) 
             *(pp.add(0x630) as *mut u32) = id;
         }
         for &(off, v) in DESC_EXTRA.lock().unwrap_or_else(|p| p.into_inner()).iter() {
-            if off + 4 <= 0x800 {
-                *(pp.add(off) as *mut u32) = v;
+            if off <= 0x800 - 4 {
+                pp.add(off).cast::<u32>().write_unaligned(v);
             }
         }
         let (kind, etype) = if old { (0x0000_0005_0000_000a, 9) } else { *VEHICLE_KIND.lock().unwrap_or_else(|p| p.into_inner()) };
-        *(pp.add(0x634) as *mut u64) = kind;
+        // This packed field starts four bytes past an eight-byte boundary.
+        pp.add(0x634).cast::<u64>().write_unaligned(kind);
         *(pp.add(0x644) as *mut u16) = etype;
         let n = dir[0].hypot(dir[1]).max(1e-3);
         let d = [dir[0] / n, dir[1] / n];
@@ -953,15 +956,12 @@ pub fn spawn_vehicle_real(g: &Game, model: u32, world: [f32; 3], dir: [f32; 2]) 
                 *pp.add(0x6fd) = 1;
                 let generate: unsafe extern "system" fn(*mut u8) = std::mem::transmute(g.base + 0x012b_acb0);
                 generate(pp);
-                let preset = PRESET.swap(0, std::sync::atomic::Ordering::Relaxed);
-                if preset != 0 {
-                    *(pp.add(0xd8) as *mut u32) = preset;
+                if chosen != 0 {
+                    *(pp.add(0xd8) as *mut u32) = chosen;
                 }
                 LAST_PRESET.store(*(pp.add(0xd8) as *const u32), std::sync::atomic::Ordering::Relaxed);
-                for (k, v) in HOLDER_SET.lock().unwrap_or_else(|p| p.into_inner()).drain(..) {
-                    if 0xd8 + 8 * k + 8 <= 0x800 {
-                        *(pp.add(0xd8 + 8 * k) as *mut u64) = v;
-                    }
+                if let Some(part) = options.part {
+                    *(pp.add(0xd8 + 8 * 2) as *mut u64) = 0xffff_ffff_0000_0000 | u64::from(part);
                 }
                 let pairs: Vec<String> = (0..9).map(|k| format!("{:x}", *(pp.add(0xd8 + 8 * k) as *const u64))).collect();
                 log!("spawn: holder {}", pairs.join(" "));
@@ -1006,7 +1006,7 @@ pub fn spawn_vehicle_real(g: &Game, model: u32, world: [f32; 3], dir: [f32; 2]) 
         let veh = create(p);
         log!("spawn: real-path vehicle create -> {veh:#x}");
         if !ptr_ok(veh) {
-            return 0;
+            return None;
         }
         if let Some(def) = spawn_def {
             let comp_of: unsafe extern "system" fn(u32) -> u64 = std::mem::transmute(g.base + 0x04e6_8150);
@@ -1020,14 +1020,14 @@ pub fn spawn_vehicle_real(g: &Game, model: u32, world: [f32; 3], dir: [f32; 2]) 
         let mgr = read::<u64>(g.base + 0x099a_ad30).unwrap_or(0);
         if !ptr_ok(mgr) {
             log!("spawn: vehicle queue manager missing");
-            return 0;
+            return None;
         }
         let queue: unsafe extern "system" fn(u64, u64, *mut u8, i32) -> u8 = std::mem::transmute(g.base + 0x00a7_e7e0);
         let q = queue(mgr, veh, p, -1);
         log!("spawn: queued for setup: {q}");
-        veh
-    });
-    if let Some(veh) = v.filter(|&v| ptr_ok(v))
+        Some(PendingVehicle { ptr: veh, generation: entity_generation(&g, 2, veh), model: hash })
+    }).flatten();
+    if let Some(PendingVehicle { ptr: veh, .. }) = v
         && WATCH_LIST.swap(false, std::sync::atomic::Ordering::Relaxed)
     {
         let gg = g;
@@ -1039,21 +1039,25 @@ pub fn spawn_vehicle_real(g: &Game, model: u32, world: [f32; 3], dir: [f32; 2]) 
         log!("spawn: watching list of comp {comp:#x} (+0x300..+0x310)");
     }
     journal(&format!("ok {hash:016x}"));
-    v.filter(|&v| ptr_ok(v))
+    v
 }
 
-pub fn vehicle_to_world(g: &Game, veh: u64, _world: [f32; 3], _dir: [f32; 2]) -> bool {
-    if !is_live_vehicle(g, veh) {
-        return false;
+pub(crate) fn vehicle_to_world(g: &Game, pending: PendingVehicle, _world: [f32; 3], _dir: [f32; 2]) -> Option<VehicleId> {
+    let veh = pending.ptr;
+    let car = VehicleId::capture(g, veh)?;
+    if pending.generation.is_some_and(|generation| generation != car.generation)
+        || (pending.generation.is_none() && vehicle_model_hash(veh) != Some(pending.model))
+    {
+        return None;
     }
     if OLD_PARAMS.load(std::sync::atomic::Ordering::Relaxed) {
         if !_world.iter().all(|x| x.is_finite()) || !_dir.iter().all(|x| x.is_finite()) {
-            return false;
+            return None;
         }
         let g = *g;
-        return crate::gamethread::call(move || unsafe {
-            if !is_live_vehicle(&g, veh) {
-                return false;
+        return crate::gamethread::call_if_pending(move || unsafe {
+            if !car.live(&g) {
+                return None;
             }
             let n = _dir[0].hypot(_dir[1]).max(1e-3);
             let d = [_dir[0] / n, _dir[1] / n];
@@ -1069,15 +1073,15 @@ pub fn vehicle_to_world(g: &Game, veh: u64, _world: [f32; 3], _dir: [f32; 2]) ->
             }
             phys(veh, OLD_PHYS_MODE.load(std::sync::atomic::Ordering::Relaxed));
             place(veh, m.0.as_ptr().cast(), 1, 1, 1);
-            LAST_VEHICLE.store(veh, std::sync::atomic::Ordering::Relaxed);
-            true
+            vehicle_history().record(car, false);
+            Some(car)
         })
-        .unwrap_or(false);
+        .flatten();
     }
     let g = *g;
-    crate::gamethread::call(move || unsafe {
-        if !is_live_vehicle(&g, veh) {
-            return false;
+    crate::gamethread::call_if_pending(move || unsafe {
+        if !car.live(&g) {
+            return None;
         }
         let loc = read::<u32>(g.base + 0x0ab4_5df0).unwrap_or(OUTDOORS);
         let add: unsafe extern "system" fn(u64, u32, u8, u8) -> u64 = std::mem::transmute(g.base + WORLD_ADD);
@@ -1085,11 +1089,10 @@ pub fn vehicle_to_world(g: &Game, veh: u64, _world: [f32; 3], _dir: [f32; 2]) ->
         let wake: unsafe extern "system" fn(u64, u64) = std::mem::transmute(g.base + 0x015a_7a10);
         wake(veh, g.base + 0x0ab4_40c8);
         log!("spawn: vehicle {veh:#x} in world {:#x}, woken", read::<u32>(veh + 0xa4).unwrap_or(0));
-        LAST_VEHICLE.store(veh, std::sync::atomic::Ordering::Relaxed);
-        SPAWNED_VEHICLES.lock().unwrap_or_else(|p| p.into_inner()).push(veh);
-        true
+        vehicle_history().record(car, true);
+        Some(car)
     })
-    .unwrap_or(false)
+    .flatten()
 }
 
 pub fn waypoint(_g: &Game) -> Option<[f32; 2]> {
@@ -1173,18 +1176,18 @@ pub static WATCH_LIST: std::sync::atomic::AtomicBool = std::sync::atomic::Atomic
 
 pub static GEN_VARIATION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
-pub static PRESET: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-
 pub fn install_items(g: &Game, veh: u64, items: &[u32]) -> usize {
-    if !is_live_vehicle(g, veh) {
-        return 0;
-    }
+    VehicleId::capture(g, veh).map_or(0, |car| install_items_checked(g, car, items))
+}
+
+pub(crate) fn install_items_checked(g: &Game, car: VehicleId, items: &[u32]) -> usize {
+    let veh = car.ptr;
     let map = item_defs(g);
     let defs: Vec<u64> = items.iter().filter_map(|i| map.get(i).copied()).collect();
     let g = *g;
     let n = defs.len();
-    crate::gamethread::call(move || unsafe {
-        if !is_live_vehicle(&g, veh) {
+    crate::gamethread::call_if_pending(move || unsafe {
+        if !car.live(&g) {
             return 0;
         }
         let Some(id) = read::<u32>(veh + 0x9c) else { return 0 };
@@ -1204,16 +1207,18 @@ pub fn install_items(g: &Game, veh: u64, items: &[u32]) -> usize {
 }
 
 pub fn install_item(g: &Game, veh: u64, item: u32) -> bool {
-    if !is_live_vehicle(g, veh) {
-        return false;
-    }
+    let Some(generation) = entity_generation(g, 2, veh) else { return false };
+    install_item_checked(g, veh, generation, item)
+}
+
+pub(crate) fn install_item_checked(g: &Game, veh: u64, generation: u32, item: u32) -> bool {
     let Some(&def) = item_defs(g).get(&item) else {
         log!("install_item {item:#x}: not in the item registry");
         return false;
     };
     let g = *g;
-    crate::gamethread::call(move || unsafe {
-        if !is_live_vehicle(&g, veh) {
+    crate::gamethread::call_if_pending(move || unsafe {
+        if entity_generation(&g, 2, veh) != Some(generation) {
             return false;
         }
         let Some(id) = read::<u32>(veh + 0x9c) else { return false };
@@ -1249,9 +1254,35 @@ fn preset_hashes(g: &Game) -> &'static std::collections::HashSet<u32> {
     })
 }
 
+// Serialize builders, but leave the cell unset if the game data isn't ready yet.
+fn retry_cache<T>(
+    cell: &'static std::sync::OnceLock<T>, lock: &Mutex<()>, empty: &'static T,
+    build: impl FnOnce() -> T, valid: impl Fn(&T) -> bool,
+) -> &'static T {
+    if let Some(value) = cell.get() { return value; }
+    let _guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(value) = cell.get() { return value; }
+    let value = build();
+    if !valid(&value) { return empty; }
+    cell.get_or_init(|| value)
+}
+
+#[test]
+fn empty_vehicle_cache_retries_then_reuses_success() {
+    static CELL: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    let lock = Mutex::new(());
+    let get = |value| *retry_cache(&CELL, &lock, &0, || value, |v| *v != 0);
+    assert_eq!(get(0), 0);
+    assert_eq!(get(42), 42);
+    assert_eq!(get(99), 42);
+}
+
+
 fn item_defs(g: &Game) -> &'static std::collections::HashMap<u32, u64> {
     static MAP: std::sync::OnceLock<std::collections::HashMap<u32, u64>> = std::sync::OnceLock::new();
-    MAP.get_or_init(|| {
+    static LOCK: Mutex<()> = Mutex::new(());
+    static EMPTY: std::sync::LazyLock<std::collections::HashMap<u32, u64>> = std::sync::LazyLock::new(Default::default);
+    retry_cache(&MAP, &LOCK, &*EMPTY, || {
         let Some(reg) = read::<u64>(g.base + 0x0ab8_3eb8).filter(|&p| ptr_ok(p)) else { return Default::default() };
         let (Some(n), Some(offs), Some(pool)) = (read::<u32>(reg + 0x14), read::<u64>(reg + 0x18).filter(|&p| ptr_ok(p)), read::<u64>(g.base + 0x0ab8_3ec0).filter(|&p| ptr_ok(p))) else {
             return Default::default();
@@ -1262,7 +1293,7 @@ fn item_defs(g: &Game) -> &'static std::collections::HashMap<u32, u64> {
             .collect();
         log!("item registry: {} items", map.len());
         map
-    })
+    }, |map| !map.is_empty())
 }
 
 pub fn has_unique_variants(model_hash: u64) -> bool {
@@ -1404,7 +1435,13 @@ fn model_data_ranges(g: &Game) -> Vec<(u64, u64)> {
 fn scan_model_data(g: &Game, mut f: impl FnMut(u64, u64)) {
     use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_IMAGE, MEM_PRIVATE, MEMORY_BASIC_INFORMATION, PAGE_GUARD, PAGE_NOACCESS, VirtualQuery};
     static RANGES: std::sync::OnceLock<Vec<(u64, u64)>> = std::sync::OnceLock::new();
-    for &(lo, hi) in RANGES.get_or_init(|| model_data_ranges(g)) {
+    static LOCK: Mutex<()> = Mutex::new(());
+    static EMPTY: Vec<(u64, u64)> = Vec::new();
+    let ranges = retry_cache(&RANGES, &LOCK, &EMPTY, || {
+        let ranges = model_data_ranges(g);
+        ranges
+    }, |v| !v.is_empty() && !crate::stopping());
+    for &(lo, hi) in ranges {
         let mut at = lo;
         while at < hi {
             if crate::stopping() {
@@ -1439,7 +1476,7 @@ fn scan_model_data(g: &Game, mut f: impl FnMut(u64, u64)) {
     }
 }
 
-const NO_RANDOM_SLOTS: [u32; 13] = [TRACKER_SLOT, 0xd418_625e, 0x57f3_c1f7, 0x5f82_6643, 0xa622_a940, 0x6e24_e5b7, 0x6bb9_5519, 0x080c_1e2a, 0x0000_0000, 0x93f5_716c, 0xd450_d996, 0x975a_c445, 0x6387_aedf];
+pub(crate) const NO_RANDOM_SLOTS: [u32; 13] = [TRACKER_SLOT, 0xd418_625e, 0x57f3_c1f7, 0x5f82_6643, 0xa622_a940, 0x6e24_e5b7, 0x6bb9_5519, 0x080c_1e2a, 0x0000_0000, 0x93f5_716c, 0xd450_d996, 0x975a_c445, 0x6387_aedf];
 
 static APPEARANCE: std::sync::OnceLock<std::collections::HashMap<u64, Vec<(u32, u32)>>> = std::sync::OnceLock::new();
 
@@ -1447,11 +1484,19 @@ static ITEM_SLOT: std::sync::OnceLock<std::collections::HashMap<u32, u32>> = std
 
 pub fn item_slots(g: &Game) -> &'static std::collections::HashMap<u32, u32> {
     appearance(g);
-    ITEM_SLOT.get_or_init(Default::default)
+    static EMPTY: std::sync::LazyLock<std::collections::HashMap<u32, u32>> = std::sync::LazyLock::new(Default::default);
+    ITEM_SLOT.get().unwrap_or(&EMPTY)
+}
+
+pub(crate) fn appearance_ready() -> bool {
+    APPEARANCE.get().is_some()
 }
 
 pub fn appearance(g: &Game) -> &'static std::collections::HashMap<u64, Vec<(u32, u32)>> {
-    APPEARANCE.get_or_init(|| {
+    static LOCK: Mutex<()> = Mutex::new(());
+    static EMPTY: std::sync::LazyLock<std::collections::HashMap<u64, Vec<(u32, u32)>>> = std::sync::LazyLock::new(Default::default);
+    retry_cache(&APPEARANCE, &LOCK, &*EMPTY, || {
+        if item_defs(g).is_empty() || crate::stopping() { return Default::default(); }
         let (vt_obj, vt_e1, vt_e2) = (g.base + 0x063e_3020, g.base + 0x063e_2240, g.base + 0x063e_21f0);
         let mut objs = Vec::new();
         let mut slot_of = std::collections::HashMap::new();
@@ -1466,6 +1511,7 @@ pub fn appearance(g: &Game) -> &'static std::collections::HashMap<u64, Vec<(u32,
         });
         let mut map = std::collections::HashMap::new();
         for o in objs {
+            if crate::stopping() { return Default::default(); }
             let (Some(mh), Some(n), Some(p)) = (read::<u64>(o + 0x18), read::<u32>(o + 0x28), read::<u64>(o + 0x30)) else { continue };
             if n == 0 || n > 4096 || !ptr_ok(p) {
                 continue;
@@ -1474,9 +1520,10 @@ pub fn appearance(g: &Game) -> &'static std::collections::HashMap<u64, Vec<(u32,
             map.entry(mh).or_insert(list);
         }
         log!("appearance: {} models, {} catalog entries", map.len(), slot_of.len());
+        if map.is_empty() || slot_of.is_empty() || crate::stopping() { return Default::default(); }
         let _ = ITEM_SLOT.set(slot_of);
         map
-    })
+    }, |map| !map.is_empty())
 }
 
 pub fn vehicle_model_hash(veh: u64) -> Option<u64> {
@@ -1498,9 +1545,9 @@ pub fn random() -> u64 {
 }
 
 pub fn randomize(g: &Game, veh: u64, full: bool) -> String {
-    if !is_live_vehicle(g, veh) {
+    let Some(car) = VehicleId::capture(g, veh) else {
         return format!("{veh:#x}: not a live vehicle");
-    }
+    };
     let Some(mh) = vehicle_model_hash(veh) else { return "no model".into() };
     let Some(list) = appearance(g).get(&mh) else { return format!("model {mh:016x}: no appearance data") };
     let mut by_slot: std::collections::BTreeMap<u32, Vec<u32>> = std::collections::BTreeMap::new();
@@ -1515,24 +1562,24 @@ pub fn randomize(g: &Game, veh: u64, full: bool) -> String {
         if let Some(&it) = its.get(r) {
             pick.push(it);
         } else if its.first().and_then(|i| item_slots(g).get(i)) == Some(&LIVERY_SLOT) {
-            clear_slot(g, veh, LIVERY_SLOT);
+            clear_slot_checked(g, veh, car.generation, LIVERY_SLOT, None);
         }
     }
-    let n = install_items(g, veh, &pick);
+    let n = install_items_checked(g, car, &pick);
     crate::nap(std::time::Duration::from_millis(300));
-    let colour = random_respray(g, veh, 0x38);
-    let finish = random_respray(g, veh, 0x20);
+    let colour = random_respray(g, car, 0x38);
+    let finish = random_respray(g, car, 0x20);
     let dirt = random();
-    set_dirt_colour(g, veh, [(dirt & 0xff) as f32 / 255.0, (dirt >> 8 & 0xff) as f32 / 255.0, (dirt >> 16 & 0xff) as f32 / 255.0]);
+    set_dirt_checked(g, car, [(dirt & 0xff) as f32 / 255.0, (dirt >> 8 & 0xff) as f32 / 255.0, (dirt >> 16 & 0xff) as f32 / 255.0]);
     log!("randomize {veh:#x} ({mh:016x}): {n} of {} items over {} slots, colour {colour:x?}, finish {finish:x?}: {pick:x?}", pick.len(), by_slot.len());
     format!("randomized: {n} parts in {} slots, colour {colour:x?}, finish {finish:x?}", by_slot.len())
 }
 
-fn random_respray(g: &Game, veh: u64, vs: u64) -> Option<u32> {
-    let all = palette(g, veh, vs);
+fn random_respray(g: &Game, car: VehicleId, vs: u64) -> Option<u32> {
+    let all = palette(g, car.ptr, vs);
     (0..8).find_map(|_| {
         let &c = all.get((random() % all.len().max(1) as u64) as usize)?;
-        respray(g, veh, vs, Some(c))
+        respray_checked(g, car.ptr, car.generation, vs, Some(c), false)
     })
 }
 
@@ -1582,8 +1629,8 @@ pub fn palette(g: &Game, veh: u64, vs: u64) -> Vec<u32> {
     .unwrap_or_default()
 }
 
-pub fn apply_vehicle_preset(g: &Game, veh: u64, name: u32) -> usize {
-    if !is_live_vehicle(g, veh) {
+pub(crate) fn apply_vehicle_preset(g: &Game, car: VehicleId, name: u32) -> usize {
+    if !car.live(g) {
         return 0;
     }
     let Some(&o) = preset_objects(g).get(&name) else {
@@ -1596,18 +1643,24 @@ pub fn apply_vehicle_preset(g: &Game, veh: u64, name: u32) -> usize {
         return 0;
     }
     let items: Vec<u32> = (0..u64::from(n)).filter_map(|k| read::<u32>(list + 4 * k)).collect();
-    install_items(g, veh, &items)
+    install_items_checked(g, car, &items)
 }
 
 pub fn delete_one(g: &Game, veh: u64) {
-    let _ = LAST_VEHICLE.compare_exchange(veh, 0, std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed);
-    SPAWNED_VEHICLES.lock().unwrap_or_else(|p| p.into_inner()).retain(|&v| v != veh);
-    if is_live_vehicle(g, veh) && script_delete(g, veh) {
+    if let Some(car) = VehicleId::capture(g, veh) {
+        delete_vehicle(g, car);
+    }
+}
+
+pub(crate) fn delete_vehicle(g: &Game, car: VehicleId) {
+    let veh = car.ptr;
+    vehicle_history().forget(car);
+    if !car.live(g) || script_delete(g, car) {
         return;
     }
     let g = *g;
-    crate::gamethread::call(move || unsafe {
-        if !is_live_vehicle(&g, veh) {
+    crate::gamethread::call_if_pending(move || unsafe {
+        if !car.live(&g) {
             log!("delete: {veh:#x} is not a live vehicle, left alone");
             return;
         }
@@ -1616,13 +1669,11 @@ pub fn delete_one(g: &Game, veh: u64) {
     });
 }
 
-pub fn script_delete(g: &Game, veh: u64) -> bool {
-    if !is_live_vehicle(g, veh) {
-        return false;
-    }
+fn script_delete(g: &Game, car: VehicleId) -> bool {
+    let veh = car.ptr;
     let g2 = *g;
     crate::scriptthread::call(move || {
-        if !is_live_vehicle(&g2, veh) {
+        if !car.live(&g2) {
             return false;
         }
         let n = crate::scriptthread::native;
@@ -1671,72 +1722,139 @@ fn presets_all(g: &Game, model_hash: u64) -> Vec<(u32, bool)> {
     all
 }
 
-pub static HOLDER_SET: std::sync::Mutex<Vec<(usize, u64)>> = std::sync::Mutex::new(Vec::new());
-
 pub static LAST_PRESET: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 pub static RES_ITEM: std::sync::Mutex<Option<(u32, u32)>> = std::sync::Mutex::new(None);
 
 pub static SPAWN_ITEM: std::sync::Mutex<Option<u32>> = std::sync::Mutex::new(None);
 
-pub static LAST_VEHICLE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-pub static SPAWNED_VEHICLES: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct VehicleId {
+    pub ptr: u64,
+    pub generation: u32,
+}
+
+impl VehicleId {
+    pub(crate) fn capture(g: &Game, ptr: u64) -> Option<Self> {
+        Some(Self { ptr, generation: entity_generation(g, 2, ptr)? })
+    }
+
+    pub fn live(self, g: &Game) -> bool {
+        Self::capture(g, self.ptr) == Some(self)
+    }
+
+    fn removable(self, g: &Game) -> bool {
+        self.live(g) && read::<u64>(self.ptr + 0x80) == Some(0)
+    }
+}
+
+#[derive(Default)]
+struct VehicleHistory {
+    last: Option<VehicleId>,
+    cars: Vec<VehicleId>,
+}
+
+impl VehicleHistory {
+    fn record(&mut self, car: VehicleId, track_for_removal: bool) {
+        self.cars.retain(|v| v.ptr != car.ptr);
+        if track_for_removal {
+            self.cars.push(car);
+        }
+        self.last = Some(car);
+    }
+
+    fn pop_last(&mut self) -> Option<VehicleId> {
+        let car = self.cars.pop();
+        self.last = self.cars.last().copied();
+        car
+    }
+
+    fn forget(&mut self, car: VehicleId) {
+        self.cars.retain(|&v| v != car);
+        if self.last == Some(car) {
+            self.last = None;
+        }
+    }
+}
+
+fn vehicle_history() -> std::sync::MutexGuard<'static, VehicleHistory> {
+    static HISTORY: Mutex<VehicleHistory> = Mutex::new(VehicleHistory { last: None, cars: Vec::new() });
+    HISTORY.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+pub(crate) fn has_last_vehicle() -> bool {
+    vehicle_history().last.is_some()
+}
+
+pub(crate) fn last_vehicle(g: &Game) -> Option<VehicleId> {
+    let car = vehicle_history().last?;
+    car.live(g).then_some(car)
+}
+
+pub(crate) fn protected_vehicles(g: &Game) -> Vec<u64> {
+    let cars = {
+        let history = vehicle_history();
+        let mut cars = history.cars.clone();
+        if let Some(last) = history.last && cars.last() != Some(&last) {
+            cars.push(last);
+        }
+        cars
+    };
+    cars.into_iter().filter(|car| car.live(g)).map(|car| car.ptr).collect()
+}
 
 pub fn delete_last_vehicle(g: &Game) -> bool {
-    let target = {
-        let mut list = SPAWNED_VEHICLES.lock().unwrap_or_else(|p| p.into_inner());
-        let mut found = None;
-        while let Some(v) = list.pop() {
-            if is_live_vehicle(g, v) && read::<u64>(v + 0x80) == Some(0) {
-                found = Some(v);
-                break;
-            }
+    let car = loop {
+        let Some(car) = vehicle_history().pop_last() else { return false };
+        if car.removable(g) {
+            break car;
         }
-        let next_last = list.last().copied().unwrap_or(0);
-        LAST_VEHICLE.store(next_last, std::sync::atomic::Ordering::Relaxed);
-        found
     };
-    let Some(v) = target else { return false };
-    let g2 = *g;
-    crate::gamethread::call(move || unsafe {
-        if is_live_vehicle(&g2, v) && read::<u64>(v + 0x80) == Some(0) {
-            let del: unsafe extern "system" fn(u64, u32) = std::mem::transmute(g2.base + 0x009e_a7e0);
-            del(v, 0);
-            true
-        } else {
-            false
-        }
+    let g = *g;
+    crate::gamethread::call_if_pending(move || unsafe {
+        if !car.removable(&g) { return false; }
+        let del: unsafe extern "system" fn(u64, u32) = std::mem::transmute(g.base + 0x009e_a7e0);
+        del(car.ptr, 0);
+        true
     })
     .unwrap_or(false)
 }
 
 pub fn delete_spawned_vehicles(g: &Game) -> usize {
-    let cars = std::mem::take(&mut *SPAWNED_VEHICLES.lock().unwrap_or_else(|p| p.into_inner()));
-    let ours: Vec<u64> = cars.into_iter().filter(|&v| is_live_vehicle(g, v) && read::<u64>(v + 0x80) == Some(0)).collect();
+    let mut cars = {
+        let mut history = vehicle_history();
+        history.last = None;
+        std::mem::take(&mut history.cars)
+    };
+    cars.retain(|car| car.removable(g));
+    if cars.is_empty() { return 0; }
     let g = *g;
-    let n = crate::gamethread::call(move || unsafe {
+    crate::gamethread::call_if_pending(move || unsafe {
         let del: unsafe extern "system" fn(u64, u32) = std::mem::transmute(g.base + 0x009e_a7e0);
         let mut deleted = 0usize;
-        for v in ours {
-            if is_live_vehicle(&g, v) && read::<u64>(v + 0x80) == Some(0) {
-                del(v, 0);
+        for car in cars {
+            if car.removable(&g) {
+                del(car.ptr, 0);
                 deleted += 1;
             }
         }
         deleted
     })
-    .unwrap_or(0);
-    LAST_VEHICLE.store(0, std::sync::atomic::Ordering::Relaxed);
-    n
+    .unwrap_or(0)
 }
 
 pub fn seat_driver(g: &Game, ped: u64, veh: u64) -> bool {
-    if !is_live_ped(g, ped) || !is_live_vehicle(g, veh) {
+    VehicleId::capture(g, veh).is_some_and(|car| seat_driver_checked(g, ped, car))
+}
+
+pub(crate) fn seat_driver_checked(g: &Game, ped: u64, car: VehicleId) -> bool {
+    let veh = car.ptr;
+    if !is_live_ped(g, ped) || !car.live(g) {
         return false;
     }
     let g2 = *g;
     let by_cmd = crate::scriptthread::call(move || {
-        if !is_live_ped(&g2, ped) || !is_live_vehicle(&g2, veh) {
+        if !is_live_ped(&g2, ped) || !car.live(&g2) {
             return None;
         }
         let (p, v) = (crate::scriptthread::handle_of(g2.base, ped), crate::scriptthread::handle_of(g2.base, veh));
@@ -1751,7 +1869,7 @@ pub fn seat_driver(g: &Game, ped: u64, veh: u64) -> bool {
     }
     let g = *g;
     crate::gamethread::call(move || unsafe {
-        if !is_live_ped(&g, ped) || !is_live_vehicle(&g, veh) {
+        if !is_live_ped(&g, ped) || !car.live(&g) {
             return false;
         }
         let comp_of: unsafe extern "system" fn(u64) -> u64 = std::mem::transmute(g.base + 0x01b6_1240);
@@ -1767,13 +1885,14 @@ pub fn seat_driver(g: &Game, ped: u64, veh: u64) -> bool {
     .unwrap_or(false)
 }
 
-pub fn set_dirt_colour(g: &Game, veh: u64, rgb: [f32; 3]) -> bool {
-    if !is_live_vehicle(g, veh) || !rgb.iter().all(|x| x.is_finite()) {
+pub(crate) fn set_dirt_checked(g: &Game, car: VehicleId, rgb: [f32; 3]) -> bool {
+    let veh = car.ptr;
+    if !rgb.iter().all(|x| x.is_finite()) {
         return false;
     }
     let g = *g;
-    crate::gamethread::call(move || unsafe {
-        if !is_live_vehicle(&g, veh) {
+    crate::gamethread::call_if_pending(move || unsafe {
+        if !car.live(&g) {
             return false;
         }
         let Some(d) = read::<u64>(veh + 0x28).filter(|&d| ptr_ok(d)) else { return false };
@@ -1782,10 +1901,9 @@ pub fn set_dirt_colour(g: &Game, veh: u64, rgb: [f32; 3]) -> bool {
         if !ptr_ok(p) {
             return false;
         }
+        if !is_writable(p + 0x124, 0x1c) { return false; }
         for off in [0x124u64, 0x134] {
-            if is_writable(p + off, 12) {
-                *((p + off) as *mut [f32; 3]) = rgb;
-            }
+            *((p + off) as *mut [f32; 3]) = rgb;
         }
         true
     })
@@ -1813,20 +1931,6 @@ pub fn give_cash(g: &Game, ped: u64, amount: u32) -> bool {
         txn != none
     })
     .unwrap_or(false)
-}
-
-pub fn fill_bank(g: &Game, ped: u64) -> Result<(i64, i64), String> {
-    use crate::garage::{create_stack, items};
-    const CASH: u32 = 0x7C40_7083;
-    let all = items(g, ped);
-    let hash_of = |p: u64| all.iter().find(|i| i.ptr == p).map_or(0, |i| i.hash);
-    let Some(acct) = all.iter().find(|i| i.hash == 0x00FC_0216 && hash_of(i.parent) == 0x33D9_3B8C).map(|i| i.ptr) else {
-        return Err("no bank account".into());
-    };
-    let before = crate::wallet::bank_balance(g);
-    create_stack(g, ped, acct, 0x9E5F_7B71, CASH, 1_000_000)?;
-    crate::nap(std::time::Duration::from_millis(500));
-    Ok((before, crate::wallet::bank_balance(g)))
 }
 
 pub fn paint_colours(g: &Game) -> Vec<(u16, u32, [u8; 3])> {
@@ -1964,13 +2068,15 @@ pub fn has_item_here(g: &Game, veh: u64, item: u32) -> bool {
 pub const ADVANCED_TRACKER: u32 = 0xbcd8_a25f;
 
 pub fn clear_slot(g: &Game, veh: u64, slot: u32) -> usize {
-    if !is_live_vehicle(g, veh) {
-        return 0;
-    }
+    let Some(generation) = entity_generation(g, 2, veh) else { return 0 };
+    clear_slot_checked(g, veh, generation, slot, None)
+}
+
+pub(crate) fn clear_slot_checked(g: &Game, veh: u64, generation: u32, slot: u32, expected: Option<u32>) -> usize {
     let slots = item_slots(g);
     let g = *g;
     crate::gamethread::call(move || unsafe {
-        if !is_live_vehicle(&g, veh) {
+        if entity_generation(&g, 2, veh) != Some(generation) {
             return 0;
         }
         let Some(id) = read::<u32>(veh + 0x9c) else { return 0 };
@@ -1987,6 +2093,11 @@ pub fn clear_slot(g: &Game, veh: u64, slot: u32) -> usize {
             .filter_map(|i| read::<u64>(list + 8 * i).filter(|&d| ptr_ok(d)))
             .filter(|&d| read::<u32>(d + 0x20).and_then(|it| slots.get(&it)) == Some(&slot))
             .collect();
+        // Workshop undo may only remove the one item it previously fitted.
+        if let Some(item) = expected
+            && (hit.len() != 1 || read::<u32>(hit[0] + 0x20) != Some(item)) {
+            return 0;
+        }
         let k = hit.iter().filter(|&&d| remove_def(&g, comp, d).is_some()).count();
         if k > 0 {
             rebuild_look(&g, veh, comp);
@@ -1997,21 +2108,11 @@ pub fn clear_slot(g: &Game, veh: u64, slot: u32) -> usize {
     .unwrap_or(0)
 }
 
-pub fn set_paint(g: &Game, veh: u64, hash: Option<u32>) -> Option<u32> {
-    respray(g, veh, 0x38, hash)
-}
-
-pub fn set_finish(g: &Game, veh: u64, hash: Option<u32>) -> Option<u32> {
-    respray(g, veh, 0x20, hash)
-}
-
-fn respray(g: &Game, veh: u64, vs: u64, hash: Option<u32>) -> Option<u32> {
-    if !is_live_vehicle(g, veh) || vs == 0 {
-        return None;
-    }
+pub(crate) fn respray_checked(g: &Game, veh: u64, generation: u32, vs: u64, hash: Option<u32>, require_all: bool) -> Option<u32> {
+    if !matches!(vs, 0x20 | 0x38) { return None; }
     let g = *g;
     crate::gamethread::call(move || unsafe {
-        if !is_live_vehicle(&g, veh) {
+        if entity_generation(&g, 2, veh) != Some(generation) {
             return None;
         }
         let id = read::<u32>(veh + 0x9c)?;
@@ -2071,20 +2172,23 @@ fn respray(g: &Game, veh: u64, vs: u64, hash: Option<u32>) -> Option<u32> {
                 chosen
             }
         };
-        let mut done = 0;
+        // Resolve every replacement before changing the first panel.
+        let count = entries.len();
+        let mut replacements = Vec::with_capacity(count);
         for (at, d, v, j) in entries {
             let (lo, hi) = table(v);
             let Some(t) = (0..=(hi - lo) / vs).map(|k| lo + k * vs).find(|&x| read::<u32>(x + 0x14) == Some(target)) else { continue };
             let nd = (d as i64 + (t as i64 - v as i64) / vs as i64 * 0x80) as u64;
             if ptr_ok(nd) && value_of(nd, j) == Some(t) && is_writable(at, 8) {
-                *(at as *mut u64) = nd;
-                done += 1;
+                replacements.push((at, nd));
             }
         }
-        log!("respray {vs:#x}: {done} entries -> {target:#x}");
-        if done == 0 {
-            return None;
+        let done = replacements.len();
+        if done == 0 || (require_all && done != count) { return None; }
+        for (at, nd) in replacements {
+            *(at as *mut u64) = nd;
         }
+        log!("respray {vs:#x}: {done} entries -> {target:#x}");
         let rebuild: unsafe extern "system" fn(u64, u64, u32, u64) -> u64 = std::mem::transmute(g.base + 0x0082_c970);
         rebuild(comp + 0x10, veh, 0xb, comp + 0x60);
         Some(target)
@@ -2093,20 +2197,26 @@ fn respray(g: &Game, veh: u64, vs: u64, hash: Option<u32>) -> Option<u32> {
 }
 
 pub(crate) fn is_live_entity(g: &Game, pool_idx: u64, ent: u64) -> bool {
+    entity_generation(g, pool_idx, ent).is_some()
+}
+
+pub(crate) fn entity_generation(g: &Game, pool_idx: u64, ent: u64) -> Option<u32> {
     if !ptr_ok(ent) {
-        return false;
+        return None;
     }
     let ptr = |x: u64| read::<u64>(x).filter(|&v| ptr_ok(v)).unwrap_or(0);
     let pool = ptr(g.base + g.build.offsets.entity_pools + pool_idx * 8);
     if pool == 0 {
-        return false;
+        return None;
     }
     let (storage, elem, n, flags, occ) = (ptr(pool), u64::from(read::<u32>(pool + 8).unwrap_or(0)), read::<u32>(pool + 0xc).unwrap_or(0), ptr(pool + 0x28), read::<u32>(pool + 0x30).unwrap_or(0));
     if storage == 0 || flags == 0 || occ == 0 || !(1..=0x4_0000).contains(&elem) || ent < storage || (ent - storage) % elem != 0 {
-        return false;
+        return None;
     }
     let i = (ent - storage) / elem;
-    i < u64::from(n.min(65536)) && read::<u32>(flags + i * 4).unwrap_or(0) & occ == occ
+    if i >= u64::from(n.min(65536)) { return None; }
+    let flag = read::<u32>(flags + i * 4)?;
+    (flag & occ == occ).then_some(flag & 0x07fe_0000)
 }
 
 pub fn is_live_vehicle(g: &Game, v: u64) -> bool {
@@ -2152,4 +2262,48 @@ pub fn nearest_vehicle(g: &Game, r: f32) -> Option<u64> {
         .filter(|x| x.1 < r)
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|x| x.0)
+}
+
+#[cfg(test)]
+mod stability_tests {
+    use super::*;
+
+    #[test]
+    fn release_history_uses_only_the_latest_live_record_in_this_process() {
+        let data = "1 0x10000 0xa 0xb\n1 0x10000 0x11 0x12\n2 0x10000 released\n\
+                    1 0x20000 0x13 0x14\n1 0x20000 0x15 0x16\n1 0x20000 released\n\
+                    1 0x30000 0x17 0x18\n1 0x30000 invalid 0x19\n2 0x40000 1 2";
+        let active = active_records(data, "1");
+        assert_eq!(active.len(), 1);
+        assert_eq!((active[&0x10000].fresh, active[&0x10000].model), (0x11, 0x12));
+    }
+
+    #[test]
+    fn recycled_vehicle_slot_invalidates_the_old_target() {
+        // Model the occupied slot in local storage, without invoking game functions.
+        let storage = [0u64; 32];
+        let ptr = storage.as_ptr() as u64;
+        let mut flag = 0x8002_0000u32;
+        let mut pool = [0u64; 7];
+        pool[0] = ptr;
+        pool[1] = (1u64 << 32) | 256;
+        pool[5] = (&raw mut flag) as u64;
+        pool[6] = 0x8000_0000;
+        let pools = [0u64, 0, pool.as_ptr() as u64];
+        let build = &crate::build::BUILDS[0];
+        let g = Game { base: pools.as_ptr() as u64 - build.offsets.entity_pools, build };
+        let old = VehicleId::capture(&g, ptr).unwrap();
+        assert!(old.removable(&g));
+        *std::hint::black_box(&mut flag) = 0x8004_0000;
+        let new = VehicleId::capture(&g, ptr).unwrap();
+        assert!(!old.live(&g));
+        assert!(!old.removable(&g));
+        assert!(new.live(&g));
+        let mut history = VehicleHistory::default();
+        history.record(old, true);
+        history.record(new, true);
+        history.forget(old);
+        assert_eq!(history.last, Some(new));
+        assert_eq!(history.cars, vec![new]);
+    }
 }
