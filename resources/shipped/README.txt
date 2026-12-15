@@ -5,6 +5,18 @@ already offer spawn/find paths for vehicles, people, places, clothes,
 scenarios, and radio songs — players should not have to discover everything
 before the lists fill.
 
+vehicle-profiles.vec contains two-dimensional, theme-colored vehicle illustrations.
+The menu looks these up by the 64-bit model ID. Each entry contains an ASCII
+model label and six layers of simplified polygon outlines measured from a local
+installation. The diagrams omit paint, liveries and optional parts. They contain
+no game textures, 3D meshes, or archive data. The little-endian format starts
+with a u32 count and sorted (u64 model ID, u32 body offset) records. See
+core/src/preview_card.rs for path decoding and the catalog coverage test.
+
+world-models.tsv maps model hashes to searchable prop and building names.
+workshop.tsv supplies vehicle part and livery labels for the customization menu.
+Both tables contain display data only.
+
 ## Sources
 
 Most static lists come from Kerosene (MIT, ACDevkit) and are solid as-is:
@@ -39,8 +51,8 @@ playtesting runs and folded here with `tools/gen_shipped_catalogs.py`
   Separately: live airtime you have already heard that never gets a proper
   Artist - Song title is almost always ads/talk, not an untitled song.
 
-Optional beside the log only (not shipped): `radio_names.txt` (extra
-hash→label). Player-side caches beside the log still override or extend
+Optional in the settings folder (not shipped): `radio_names.txt` (extra
+hash→label). Player-side caches in that folder still override or extend
 these files.
 
 When a local run grows a better `songs.cache.txt` (or vehicle/ped cache),
