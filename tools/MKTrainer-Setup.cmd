@@ -89,6 +89,7 @@ rem %~1 folder named by the user: say why it was skipped when it is not a launch
 call :resolve "%~1"
 if errorlevel 1 goto :ia_bad
 call :install_root "%ROOT%" "command line" "%M%"
+if errorlevel 1 exit /b 1
 if "%DAR%"=="1" call :darner_switch "%ROOT%"
 exit /b
 :ia_bad
@@ -107,6 +108,7 @@ rem not a launcher folder.
 call :resolve "%~1"
 if errorlevel 1 exit /b
 call :install_root "%ROOT%" "%~2" "%M%"
+if errorlevel 1 exit /b 1
 if "%DAR%"=="1" call :darner_switch "%ROOT%"
 exit /b
 
@@ -140,25 +142,25 @@ echo   [==] %LABEL%: already has this file: "%TARGET%"
 set /a CURRENT+=1
 :ir_done
 set "SEEN=%SEEN%;%TARGET%;"
-exit /b
+exit /b 0
 :ir_dup
 echo   [==] %LABEL%: same folder as an earlier line: "%TARGET%"
-exit /b
+exit /b 0
 :ir_mods_failed
 echo   [!] %LABEL%: cannot create "%MODS%"
 set /a FAILED+=1
-exit /b
+exit /b 1
 :ir_bad
 del /f /q "%TARGET%.new" >nul 2>&1
 echo   [!] %LABEL%: the copy did not match the source: "%TARGET%"
 set /a FAILED+=1
-exit /b
+exit /b 1
 :ir_failed
 del /f /q "%TARGET%.new" >nul 2>&1
 echo   [!] %LABEL%: could not write "%TARGET%"
 echo       Close the game (or check permissions), then run this again.
 set /a FAILED+=1
-exit /b
+exit /b 1
 
 rem ---------------------------------------------------------------- launchers
 
@@ -175,6 +177,7 @@ exit /b
 call :darner_find
 if not defined DARHOME exit /b
 call :install_root "%DARHOME%" "darner" "0"
+if errorlevel 1 exit /b 1
 call :darner_switch "%DARHOME%"
 exit /b
 
@@ -227,7 +230,7 @@ rem by line and keeps everything else in it.
 set "MKT_DSET=%~1\darner-settings.txt"
 set "MKT_DBK=%~1\darner-settings.txt.mktrainervi-backup"
 set "DV="
-for /f "delims=" %%R in ('powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$f=$env:MKT_DSET; $ex=Test-Path -LiteralPath $f; $t=''; if($ex){$t=[IO.File]::ReadAllText($f)}; $crlf=[string][char]13+[string][char]10; $nl=$crlf; if($t -and -not $t.Contains($crlf)){$nl=[string][char]10}; try{ $v3=($t -match '(?m)^DARNER_MENU_SETTINGS_VERSION=([3-9]|[1-9][0-9]+)\s*$'); $on=($t -match '(?m)^\s*DARNER_MODS\s*=\s*1\s*$'); $bad=($t -match '(?m)^\s*DARNER_NO_MODS\s*='); if($on -and -not $bad){ if($v3){'on'}else{'on-old'} } else { $empty=((-not $ex) -or ($t.Trim() -eq '')); $keep=New-Object System.Collections.Generic.List[string]; foreach($l in ($t -split [string][char]10)){ $l=$l.TrimEnd([char]13); if($l -notmatch '^\s*DARNER_(NO_)?MODS\s*='){$keep.Add($l)} }; while($keep.Count -gt 0 -and $keep[$keep.Count-1].Trim() -eq ''){$keep.RemoveAt($keep.Count-1)}; if($empty){$keep.Insert(0,'DARNER_MENU_SETTINGS_VERSION=3')}; $keep.Add('DARNER_MODS=1'); if($ex -and -not (Test-Path -LiteralPath $env:MKT_DBK)){ Copy-Item -LiteralPath $f -Destination $env:MKT_DBK -Force }; [IO.File]::WriteAllText($f, ($keep -join $nl)+$nl, (New-Object System.Text.UTF8Encoding($false))); if($empty){'made'}elseif($v3){'set'}else{'set-old'} } }catch{'fail'}" 2^>nul') do set "DV=%%R"
+for /f "delims=" %%R in ('powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $f=$env:MKT_DSET; $tmp=$null; try{ $ex=Test-Path -LiteralPath $f; $t=''; $enc=New-Object System.Text.UTF8Encoding($false,$true); if($ex){ $t=$enc.GetString([IO.File]::ReadAllBytes($f)) }; $bom=''; if($t.StartsWith([string][char]65279,[StringComparison]::Ordinal)){ $bom=[string][char]65279; $t=$t.Substring(1) }; $nl=[regex]::Match($t,'\r?\n').Value; if(!$nl){$nl=[string][char]13+[string][char]10}; $v3=($t -match '(?m)^DARNER_MENU_SETTINGS_VERSION=([3-9]|[1-9][0-9]+)\s*$'); $keys='(?im)^[ \t]*DARNER_(NO_)?MODS[ \t]*=[^\r\n]*(?:\r?\n|$)'; if([regex]::Matches($t,$keys).Count -eq 1 -and $t -match '(?m)^[ \t]*DARNER_MODS[ \t]*=[ \t]*1[ \t]*\r?$'){ if($v3){'on'}else{'on-old'} } else{ $empty=(!$ex -or $t.Trim() -eq ''); $out=[regex]::Replace($t,$keys,''); if($empty){$out='DARNER_MENU_SETTINGS_VERSION=3'+$nl+$out}; if($out -and !$out.EndsWith([string][char]10)){$out+=$nl}; $out=$bom+$out+'DARNER_MODS=1'+$nl; if($ex -and ![IO.File]::Exists($env:MKT_DBK)){[IO.File]::Copy($f,$env:MKT_DBK)}; $tmp=$f+'.'+[guid]::NewGuid().ToString('N')+'.tmp'; [IO.File]::WriteAllText($tmp,$out,$enc); if($ex){[IO.File]::Replace($tmp,$f,[System.Management.Automation.Language.NullString]::Value)}else{[IO.File]::Move($tmp,$f)}; if($empty){'made'}elseif($v3){'set'}else{'set-old'} } }catch{'fail'}finally{if($tmp -and [IO.File]::Exists($tmp)){[IO.File]::Delete($tmp)}}" 2^>nul') do set "DV=%%R"
 if "%DV%"=="on" goto :ds_on
 if "%DV%"=="on-old" goto :ds_on_old
 if "%DV%"=="set" goto :ds_set
