@@ -1,5 +1,20 @@
 MKTrainerVI
 
+0.1.0
+- Button Icons: the menu shows available actions using PlayStation symbols or Xbox and Nintendo letters. Auto follows the last controller used. Choose PC, PlayStation or Xbox under Settings > Appearance > Button Icons to override it. Victrix Pro BFG Reloaded now supports PS5 mode alongside PS4 mode.
+- Menu: clearer labels and group dividers, separate Population and Chaos pages, and a logo that matches your theme. Short pages fit up to 15 rows. Long lists scroll near the edges and remember your place when you go back. Each D-pad press moves one step.
+- Favourites: pin up to 32 actions, pages and saved slots with Q or X / Square. Reorder them with PgUp / PgDn and bind Quick Menu for direct access.
+- Scene Editor (Experimental): place props and buildings with the camera, freeze, move, rotate or duplicate objects, and undo or redo edits. Save up to ten scenes and load them at their original location or at the crosshair. Some object names are incomplete.
+- Vehicles (Experimental): browse illustrated previews, fit available parts and liveries, and change colours and finishes in Paint Studio. Options vary by vehicle and some part names are incomplete. Speed Controls lets you set forward speed, brake instantly or boost forward.
+- Saved Vehicles and Saved Outfits (Experimental): keep ten of each. Vehicle copies may differ in paint or parts. Apply outfits to the same player model.
+- Teleport: undo the last teleport, revisit up to ten departure points this session and set the forward distance for both the menu and hotkey.
+- Radio with Engine Off: keep regular stations and Custom Radio playing when parked. Enabled by default. Custom Radio (Experimental) adds Jam Style and playback on supported WKTT world stereos and boomboxes.
+- World > Chaos: Ignite Nearby NPCs uses a saved range of 5, 10, 25, 50 or 100 m (default 50 m). The optional hotkey uses the same range.
+- Pause Gameplay Hotkeys: suspend prompts and gameplay shortcuts for the session while keeping the menu and Favourites available.
+- Bank Add (Experimental): choose a preset or enter an exact amount. Deposits can fail or disappear after reloading. Check the in-game balance before retrying.
+- Known limitation: Fly / Jetpack remains experimental and movement can be choppy.
+- Fixes: Hide HUD resets when you restart the trainer. The Ignite Nearby NPCs hotkey survives restarts. Pinning with X / Square no longer sends the same press to the game through GameInput. Darner setup preserves existing launcher settings. Holding Backspace stops at an empty search, vehicle selection opens while the catalog prepares, and Custom Radio transitions are smoother when entering vehicles. Removed the non-working Mission Score and Stop Score controls.
+
 0.0.26
 - Custom Radio (Experimental): replace WKTT with your own Local Folder (music/ beside the DLL — MP3, FLAC, WAV, M4A, AAC, WMA) or Spotify Desktop, with Shuffle, Subfolders, Master Volume, Rescan, 3D positional exterior audio, in-car headbanging, and support for vehicles (including Nearest Car Radio and nearby vehicles) plus Clef earbuds/headphones. Note: this is an experimental feature; world stereos and boomboxes are not yet supported.
 - Physics-Driven Fly / Jetpack: rebuilt Fly / Jetpack with smooth hover, responsive flight control, 4 speed tiers, and soft-landing / high-fall recovery.
