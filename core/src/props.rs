@@ -21,9 +21,7 @@ pub fn data_file(name: &str) -> Option<PathBuf> {
     if beside.exists() {
         return Some(beside);
     }
-    let dev = std::fs::read_to_string(crate::log::beside("mktrainervi.dev")?).ok()?;
-    let root = PathBuf::from(dev.trim()).ancestors().nth(4)?.to_path_buf();
-    Some(root.join("research").join(name)).filter(|p| p.exists())
+    None
 }
 
 pub fn data_text(name: &str) -> Option<String> {
@@ -178,6 +176,20 @@ fn parse_dims(s: &str) -> Option<[f32; 3]> {
     }
 }
 
+// Match the full archetype ID. Never infer a name from size or a partial hash.
+fn world_name(hash: u64) -> &'static str {
+    static INDEX: LazyLock<Vec<(u64, &'static str)>> = LazyLock::new(|| {
+        include_str!("../../resources/shipped/world-models.tsv")
+            .lines()
+            .filter_map(|line| {
+                let (key, name) = line.split_once('\t')?;
+                Some((u64::from_str_radix(key, 16).ok()?, name))
+            })
+            .collect()
+    });
+    INDEX.binary_search_by_key(&hash, |e| e.0).map_or("", |i| INDEX[i].1)
+}
+
 fn parse_cache(text: &str, expected_header: &str) -> Vec<WorldModel> {
     let mut lines = text.lines();
     if lines.next().map(str::trim) != Some(expected_header) {
@@ -198,6 +210,7 @@ fn parse_cache(text: &str, expected_header: &str) -> Vec<WorldModel> {
         if hash == 0 {
             continue;
         }
+        let name = if name.is_empty() { world_name(hash) } else { name };
         out.push(WorldModel {
             hash,
             name: name.to_string(),
@@ -275,7 +288,22 @@ pub fn building_bucket(size: f32) -> (u8, &'static str) {
 
 pub fn display_label(m: &WorldModel) -> String {
     if m.named && !m.name.is_empty() {
-        return m.name.clone();
+        let raw = m.name.strip_prefix("prop_am_").or_else(|| m.name.strip_prefix("prop_")).unwrap_or(&m.name);
+        if !raw.contains('_') {
+            return raw.to_owned();
+        }
+        let mut label = String::with_capacity(raw.len());
+        for word in raw.split('_').filter(|w| !w.is_empty()) {
+            if !label.is_empty() {
+                label.push(' ');
+            }
+            let mut chars = word.chars();
+            if let Some(first) = chars.next() {
+                label.push(first.to_ascii_uppercase());
+                label.push_str(chars.as_str());
+            }
+        }
+        return label;
     }
     format!(
         "{}x{}x{}m  [{:08x}]",
@@ -438,11 +466,12 @@ fn inspect_archetypes(
         if size <= min_size || size > max_size || dims[2] <= min_h || dims[2] > max_size {
             continue;
         }
+        let name = world_name(hash);
         out.push(WorldModel {
             hash,
-            name: String::new(),
+            name: name.to_owned(),
             dims,
-            named: false,
+            named: !name.is_empty(),
         });
     }
     out
@@ -561,6 +590,17 @@ mod tests {
         let unnamed = WorldModel { hash: 0xabcd_1234_0000_0001, name: String::new(), dims: [1.2, 0.8, 0.9], named: false };
         assert_eq!(display_label(&unnamed), "1.2x0.8x0.9m  [abcd1234]");
         let named = WorldModel { hash: 0x1, name: "prop_barrel_01".into(), dims: [0.6, 0.6, 1.0], named: true };
-        assert_eq!(display_label(&named), "prop_barrel_01");
+        assert_eq!(display_label(&named), "Barrel 01");
+    }
+
+    #[test]
+    fn archived_names_upgrade_only_blank_cache_rows() {
+        let text = format!("{PROPS_CACHE_HEADER}\n1010e9db870a051c\t1x1x2\t\n1010e9db870a051c\t1x1x2\tMy Clock\n");
+        let rows = parse_cache(&text, PROPS_CACHE_HEADER);
+        assert_eq!(rows[0].name, "prop_am_clock_grandfather_01a");
+        assert_eq!(display_label(&rows[0]), "Clock Grandfather 01a");
+        assert_eq!(rows[1].name, "My Clock");
+        assert_eq!(world_name(0x1010e9db870a051d), "");
+        assert!(include_str!("../../resources/shipped/world-models.tsv").lines().is_sorted());
     }
 }
