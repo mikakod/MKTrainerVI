@@ -202,7 +202,7 @@ fn teleport_to(g: &Game, p: &Place) -> String {
     } else {
         ped
     };
-    if !crate::spawn::teleport(g, e, [x, y, z + 2.0]) {
+    if !crate::positions::teleport(g, e, e != ped, [x, y, z + 2.0]) {
         return format!("{}: {}", tr("teleport failed"), p.name);
     }
     let _ = crate::nap(std::time::Duration::from_millis(200));
