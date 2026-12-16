@@ -9,11 +9,11 @@
 </p>
 
 <p>
-  <img src="https://img.shields.io/badge/LAUNCHERS-LARP%20%C2%B7%20VICTORY%20%C2%B7%20VODKA%20%C2%B7%20DARNER-17a398?style=for-the-badge&labelColor=0e1117" alt="Larp, VIctory, Vodka, and Darner">
+  <img src="https://img.shields.io/badge/LAUNCHERS-LARP%20%C2%B7%20VICTORY%20%C2%B7%20VODKA%20%C2%B7%20DARNER-08796f?style=for-the-badge&labelColor=0e1117" alt="Larp, VIctory, Vodka, and Darner">
   <img src="https://img.shields.io/badge/MENU-F11-54e8d2?style=for-the-badge&labelColor=0e1117" alt="Menu Key F11">
-  <img src="https://img.shields.io/badge/THEMES-7%20PALETTES-17a398?style=for-the-badge&labelColor=0e1117" alt="7 UI Themes">
-  <img src="https://img.shields.io/badge/LANGUAGES-17%20BUILT--IN-17a398?style=for-the-badge&labelColor=0e1117" alt="17 Built-in Languages">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/LICENSE-GPL--3.0-0e1117?style=for-the-badge&labelColor=131822" alt="GPL-3.0-or-later"></a>
+  <img src="https://img.shields.io/badge/THEMES-7%20PALETTES-08796f?style=for-the-badge&labelColor=0e1117" alt="7 UI Themes">
+  <img src="https://img.shields.io/badge/LANGUAGES-17%20BUILT--IN-08796f?style=for-the-badge&labelColor=0e1117" alt="17 Built-in Languages">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/LICENSE-GPL--3.0-425975?style=for-the-badge&labelColor=0e1117" alt="GPL-3.0-or-later"></a>
 </p>
 
 <p>
