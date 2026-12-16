@@ -482,3 +482,16 @@ flowchart LR
 > **Using or adapting this code?** MKTrainerVI is created by **mikakod** and contributors under **GPL-3.0-or-later**. Keep all author credits and notices — including **worldsmith by worldsmithh**, **Kerosene**, **openrage**, and **gtadb.org** — release your changes under the same license, and see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for full terms.
 
 <p align="center"><sub>Single-player use only. Not affiliated with the game's publisher or any launcher project.</sub></p>
+
+
+
+
+<img width="1920" height="1440" alt="04 - Weather and Free Camera - Abyssal Teal" src="https://github.com/user-attachments/assets/1293f919-9918-4718-aa54-9a86a2b50360" />
+<img width="1920" height="1440" alt="03 - Scene Editor - Gilded Noir" src="https://github.com/user-attachments/assets/3e99275b-31b9-4530-bd82-c7f74d2a3086" />
+<img width="1920" height="1440" alt="02 - Vehicle Search - Vice Neon and Mint" src="https://github.com/user-attachments/assets/492d790d-9474-4f3a-aeba-56c2f9fb420a" />
+<img width="1920" height="1440" alt="01 - Main Menu and Favourites - Obsidian and Mint" src="https://github.com/user-attachments/assets/45789be6-89a2-4e42-9cec-213fd0f3e5b9" />
+<img width="1920" height="1440" alt="08 - Police and Global Search - Crimson Steel" src="https://github.com/user-attachments/assets/83977c66-00df-4224-be7c-3aa0070a440b" />
+<img width="1920" height="1440" alt="07 - World and ESP - Emerald Carbon" src="https://github.com/user-attachments/assets/ba6294dd-54d2-4195-ada2-13ed722238d9" />
+<img width="1920" height="1440" alt="06 - Radio and Spotify - Vice Neon" src="https://github.com/user-attachments/assets/918c4cd9-8b24-4301-be82-b9dd62007e87" />
+<img width="1920" height="1440" alt="05 - Player and Vehicles - Arctic Slate" src="https://github.com/user-attachments/assets/e4fb1d80-8f18-4a27-9ecc-6e1befd97cb8" />
+
