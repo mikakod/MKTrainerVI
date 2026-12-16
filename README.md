@@ -81,21 +81,58 @@ Switch palettes live in-game under **Settings > Appearance > Theme** (saved auto
 
 ## Interface Gallery
 
-Some screenshots show earlier menu names and locations. See the [feature overview](#feature-overview) for the current layout.
+<p align="center">Explore all seven themes. Select any preview to open it at full size.</p>
 
-<p align="center"><sub>Click any preview to view full size — showcasing all 7 live UI themes, shipped catalogs, global &amp; location search, and Settings &gt; About.</sub></p>
-
-<div align="center">
-
-| | | | |
-| :---: | :---: | :---: | :---: |
-| <a href="https://github.com/user-attachments/assets/6bb07d24-8dc3-4560-a6a2-7f2e2cd13914"><img width="180" alt="Main Menu" src="https://github.com/user-attachments/assets/6bb07d24-8dc3-4560-a6a2-7f2e2cd13914"></a><br><sub><b>Main Menu</b></sub> | <a href="https://github.com/user-attachments/assets/73f9806a-8375-4da6-bf01-c5d413eb9091"><img width="180" alt="Player" src="https://github.com/user-attachments/assets/73f9806a-8375-4da6-bf01-c5d413eb9091"></a><br><sub><b>Player</b></sub> | <a href="https://github.com/user-attachments/assets/fe4da484-aba6-4c44-ad11-7cb0d82996c8"><img width="180" alt="People" src="https://github.com/user-attachments/assets/fe4da484-aba6-4c44-ad11-7cb0d82996c8"></a><br><sub><b>People</b></sub> | <a href="https://github.com/user-attachments/assets/2f0a0a8d-2d39-4893-b7af-08280afab9bc"><img width="180" alt="Character" src="https://github.com/user-attachments/assets/2f0a0a8d-2d39-4893-b7af-08280afab9bc"></a><br><sub><b>Character</b></sub> |
-| <a href="https://github.com/user-attachments/assets/28f511fd-6b30-4dd7-a390-7faa4b95d394"><img width="180" alt="Vehicles" src="https://github.com/user-attachments/assets/28f511fd-6b30-4dd7-a390-7faa4b95d394"></a><br><sub><b>Vehicles</b></sub> | <a href="https://github.com/user-attachments/assets/ec932d5a-9001-4fd0-9e01-cb6dfb621d14"><img width="180" alt="Vehicle Controls (Arctic Slate)" src="https://github.com/user-attachments/assets/ec932d5a-9001-4fd0-9e01-cb6dfb621d14"></a><br><sub><b>Controls · Arctic Slate</b></sub> | <a href="https://github.com/user-attachments/assets/edf62920-36cc-4bdd-a3e7-72efcb82413b"><img width="180" alt="Weapons" src="https://github.com/user-attachments/assets/edf62920-36cc-4bdd-a3e7-72efcb82413b"></a><br><sub><b>Weapons</b></sub> | <a href="https://github.com/user-attachments/assets/c8b98821-8e1d-4a09-b670-f71f83c0450c"><img width="180" alt="Police (Crimson Steel)" src="https://github.com/user-attachments/assets/c8b98821-8e1d-4a09-b670-f71f83c0450c"></a><br><sub><b>Police · Crimson Steel</b></sub> |
-| <a href="https://github.com/user-attachments/assets/f7dfe609-58b6-421d-89f9-35e1779aa197"><img width="180" alt="Atmosphere (Abyssal Teal)" src="https://github.com/user-attachments/assets/f7dfe609-58b6-421d-89f9-35e1779aa197"></a><br><sub><b>Atmosphere · Abyssal Teal</b></sub> | <a href="https://github.com/user-attachments/assets/e174eba4-cdee-4d2b-bf8f-5e9809cf4477"><img width="180" alt="ESP (Emerald Carbon)" src="https://github.com/user-attachments/assets/e174eba4-cdee-4d2b-bf8f-5e9809cf4477"></a><br><sub><b>ESP · Emerald Carbon</b></sub> | <a href="https://github.com/user-attachments/assets/88744ed2-dcff-4b84-b763-14672f79ec68"><img width="180" alt="Teleport" src="https://github.com/user-attachments/assets/88744ed2-dcff-4b84-b763-14672f79ec68"></a><br><sub><b>Teleport</b></sub> | <a href="https://github.com/user-attachments/assets/b1cc9a55-4afe-43f7-a794-8ba23297670c"><img width="180" alt="Money (Gilded Noir)" src="https://github.com/user-attachments/assets/b1cc9a55-4afe-43f7-a794-8ba23297670c"></a><br><sub><b>Money · Gilded Noir</b></sub> |
-| <a href="https://github.com/user-attachments/assets/9d4a421d-7f08-4e14-97d8-98d5c13e2cf8"><img width="180" alt="Radio (Vice Neon)" src="https://github.com/user-attachments/assets/9d4a421d-7f08-4e14-97d8-98d5c13e2cf8"></a><br><sub><b>Radio · Vice Neon</b></sub> | <a href="https://github.com/user-attachments/assets/b15600f3-7ae0-4852-95c0-056ced0b3586"><img width="180" alt="Global Search" src="https://github.com/user-attachments/assets/b15600f3-7ae0-4852-95c0-056ced0b3586"></a><br><sub><b>Global Search</b></sub> | <a href="https://github.com/user-attachments/assets/d82a0382-f628-4297-b5ff-80c3341dd2b7"><img width="180" alt="Settings" src="https://github.com/user-attachments/assets/d82a0382-f628-4297-b5ff-80c3341dd2b7"></a><br><sub><b>Settings</b></sub> | <a href="https://github.com/user-attachments/assets/dc89e65e-138c-47c1-a361-b197c696ae82"><img width="180" alt="Hotkeys" src="https://github.com/user-attachments/assets/dc89e65e-138c-47c1-a361-b197c696ae82"></a><br><sub><b>Hotkeys</b></sub> |
-| <a href="https://github.com/user-attachments/assets/d8e4b703-a492-4cb3-a093-2ca443dea876"><img width="180" alt="Vehicle Catalog" src="https://github.com/user-attachments/assets/d8e4b703-a492-4cb3-a093-2ca443dea876"></a><br><sub><b>Vehicle Catalog</b></sub> | <a href="https://github.com/user-attachments/assets/328ed910-f61a-41ec-a6be-60b25730e7bd"><img width="180" alt="Location Search" src="https://github.com/user-attachments/assets/328ed910-f61a-41ec-a6be-60b25730e7bd"></a><br><sub><b>Location Search</b></sub> | <a href="https://github.com/user-attachments/assets/765a572c-68fa-489d-b554-aa0b3df5171a"><img width="180" alt="Camera &amp; HUD" src="https://github.com/user-attachments/assets/53468e95-7ece-4a6a-8df8-3e5b3d82dfb8"></a><br><sub><b>Camera &amp; HUD</b></sub> | <a href="https://github.com/user-attachments/assets/1b1b94e2-d388-4d89-b211-9aee0689dbb6"><img width="180" alt="About" src="https://github.com/user-attachments/assets/1b1b94e2-d388-4d89-b211-9aee0689dbb6"></a><br><sub><b>About</b></sub> |
-
-</div>
+<table align="center">
+  <tr>
+    <td align="center" width="50%">
+      <a href="https://github.com/user-attachments/assets/45789be6-89a2-4e42-9cec-213fd0f3e5b9"><img src="https://github.com/user-attachments/assets/45789be6-89a2-4e42-9cec-213fd0f3e5b9" width="420" alt="Main menu beside a list of pinned favourites"></a><br>
+      <b>Main Menu &amp; Favourites</b><br>
+      <sub>Obsidian &amp; Mint</sub>
+    </td>
+    <td align="center" width="50%">
+      <a href="https://github.com/user-attachments/assets/492d790d-9474-4f3a-aeba-56c2f9fb420a"><img src="https://github.com/user-attachments/assets/492d790d-9474-4f3a-aeba-56c2f9fb420a" width="420" alt="Vehicle search results with pink and mint car previews"></a><br>
+      <b>Vehicle Search</b><br>
+      <sub>Vice Neon + Obsidian &amp; Mint</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <a href="https://github.com/user-attachments/assets/3e99275b-31b9-4530-bd82-c7f74d2a3086"><img src="https://github.com/user-attachments/assets/3e99275b-31b9-4530-bd82-c7f74d2a3086" width="420" alt="Scene Editor with position and rotation controls for a selected parasol"></a><br>
+      <b>Scene Editor</b><br>
+      <sub>Gilded Noir</sub>
+    </td>
+    <td align="center" width="50%">
+      <a href="https://github.com/user-attachments/assets/1293f919-9918-4718-aa54-9a86a2b50360"><img src="https://github.com/user-attachments/assets/1293f919-9918-4718-aa54-9a86a2b50360" width="420" alt="Storm and time settings beside the free camera controls"></a><br>
+      <b>Weather &amp; Free Camera</b><br>
+      <sub>Abyssal Teal</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <a href="https://github.com/user-attachments/assets/e4fb1d80-8f18-4a27-9ecc-6e1befd97cb8"><img src="https://github.com/user-attachments/assets/e4fb1d80-8f18-4a27-9ecc-6e1befd97cb8" width="420" alt="Player abilities and vehicle customization menus"></a><br>
+      <b>Player &amp; Vehicles</b><br>
+      <sub>Arctic Slate</sub>
+    </td>
+    <td align="center" width="50%">
+      <a href="https://github.com/user-attachments/assets/918c4cd9-8b24-4301-be82-b9dd62007e87"><img src="https://github.com/user-attachments/assets/918c4cd9-8b24-4301-be82-b9dd62007e87" width="420" alt="Radio playback and custom radio settings with Spotify selected"></a><br>
+      <b>Radio &amp; Spotify</b><br>
+      <sub>Vice Neon</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <a href="https://github.com/user-attachments/assets/ba6294dd-54d2-4195-ada2-13ed722238d9"><img src="https://github.com/user-attachments/assets/ba6294dd-54d2-4195-ada2-13ed722238d9" width="420" alt="World menu and ESP display options"></a><br>
+      <b>World &amp; ESP</b><br>
+      <sub>Emerald Carbon</sub>
+    </td>
+    <td align="center" width="50%">
+      <a href="https://github.com/user-attachments/assets/83977c66-00df-4224-be7c-3aa0070a440b"><img src="https://github.com/user-attachments/assets/83977c66-00df-4224-be7c-3aa0070a440b" width="420" alt="Police menu and global search results for wanted levels"></a><br>
+      <b>Police &amp; Global Search</b><br>
+      <sub>Crimson Steel</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -482,16 +519,3 @@ flowchart LR
 > **Using or adapting this code?** MKTrainerVI is created by **mikakod** and contributors under **GPL-3.0-or-later**. Keep all author credits and notices — including **worldsmith by worldsmithh**, **Kerosene**, **openrage**, and **gtadb.org** — release your changes under the same license, and see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for full terms.
 
 <p align="center"><sub>Single-player use only. Not affiliated with the game's publisher or any launcher project.</sub></p>
-
-
-
-
-<img width="1920" height="1440" alt="04 - Weather and Free Camera - Abyssal Teal" src="https://github.com/user-attachments/assets/1293f919-9918-4718-aa54-9a86a2b50360" />
-<img width="1920" height="1440" alt="03 - Scene Editor - Gilded Noir" src="https://github.com/user-attachments/assets/3e99275b-31b9-4530-bd82-c7f74d2a3086" />
-<img width="1920" height="1440" alt="02 - Vehicle Search - Vice Neon and Mint" src="https://github.com/user-attachments/assets/492d790d-9474-4f3a-aeba-56c2f9fb420a" />
-<img width="1920" height="1440" alt="01 - Main Menu and Favourites - Obsidian and Mint" src="https://github.com/user-attachments/assets/45789be6-89a2-4e42-9cec-213fd0f3e5b9" />
-<img width="1920" height="1440" alt="08 - Police and Global Search - Crimson Steel" src="https://github.com/user-attachments/assets/83977c66-00df-4224-be7c-3aa0070a440b" />
-<img width="1920" height="1440" alt="07 - World and ESP - Emerald Carbon" src="https://github.com/user-attachments/assets/ba6294dd-54d2-4195-ada2-13ed722238d9" />
-<img width="1920" height="1440" alt="06 - Radio and Spotify - Vice Neon" src="https://github.com/user-attachments/assets/918c4cd9-8b24-4301-be82-b9dd62007e87" />
-<img width="1920" height="1440" alt="05 - Player and Vehicles - Arctic Slate" src="https://github.com/user-attachments/assets/e4fb1d80-8f18-4a27-9ecc-6e1befd97cb8" />
-
