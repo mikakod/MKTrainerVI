@@ -17,6 +17,10 @@
 </p>
 
 <p>
+  <a href="https://github.com/mikakod/MKTrainerVI/releases">
+    <img src="https://img.shields.io/github/downloads/mikakod/MKTrainerVI/total?style=for-the-badge&label=Downloads&labelColor=0e1117&color=3ce8b5" alt="Total downloads across all GitHub releases" height="32">
+  </a>
+  &nbsp;
   <a href="https://fluxer.gg/Qcu0Tp9d">
     <img src="https://img.shields.io/badge/FLUXER-JOIN%20COMMUNITY-4641d9?style=for-the-badge&labelColor=0e1117" alt="Join MKTrainerVI on Fluxer" height="32">
   </a>
