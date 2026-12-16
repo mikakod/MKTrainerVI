@@ -10,7 +10,7 @@
 
 <p>
   <img src="https://img.shields.io/badge/LAUNCHERS-LARP%20%C2%B7%20VICTORY%20%C2%B7%20VODKA%20%C2%B7%20DARNER-17a398?style=for-the-badge&labelColor=0e1117" alt="Larp, VIctory, Vodka, and Darner">
-  <img src="https://img.shields.io/badge/MENU-F11-3ce8b5?style=for-the-badge&labelColor=0e1117" alt="Menu Key F11">
+  <img src="https://img.shields.io/badge/MENU-F11-54e8d2?style=for-the-badge&labelColor=0e1117" alt="Menu Key F11">
   <img src="https://img.shields.io/badge/THEMES-7%20PALETTES-17a398?style=for-the-badge&labelColor=0e1117" alt="7 UI Themes">
   <img src="https://img.shields.io/badge/LANGUAGES-17%20BUILT--IN-17a398?style=for-the-badge&labelColor=0e1117" alt="17 Built-in Languages">
   <a href="LICENSE"><img src="https://img.shields.io/badge/LICENSE-GPL--3.0-0e1117?style=for-the-badge&labelColor=131822" alt="GPL-3.0-or-later"></a>
@@ -18,7 +18,7 @@
 
 <p>
   <a href="https://github.com/mikakod/MKTrainerVI/releases">
-    <img src="https://img.shields.io/github/downloads/mikakod/MKTrainerVI/total?style=for-the-badge&label=Downloads&labelColor=0e1117&color=3ce8b5" alt="Total downloads across all GitHub releases" height="32">
+    <img src="https://img.shields.io/github/downloads/mikakod/MKTrainerVI/total?style=for-the-badge&label=Downloads&labelColor=0e1117&color=2563b8" alt="Total downloads across all GitHub releases" height="32">
   </a>
   &nbsp;
   <a href="https://fluxer.gg/Qcu0Tp9d">
