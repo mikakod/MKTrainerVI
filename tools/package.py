@@ -337,6 +337,41 @@ CONTROLS (saved in mods\\mktrainervi\\settings.txt)
     slower, aims with the mouse, and freezes your character until turned off.
 
 ------------------------------------------------------------------------
+CUSTOM RADIO SETUP (EXPERIMENTAL)
+------------------------------------------------------------------------
+  Press F11 and open Radio > Custom Radio to choose a source and adjust
+  Volume. Turn on Spatial Audio for 3D exterior audio. When you step out
+  of the car, the music sounds muffled and fades as you walk away.
+
+  Spotify Desktop
+    1. Play a song on this PC in the Spotify desktop app so it appears in
+       the Windows volume mixer.
+    2. In Windows 11, open Settings > System > Sound > Volume mixer.
+       Under Apps, expand Spotify and change its Output device to an
+       unused monitor audio output or a virtual audio cable. You can also
+       use EarTrumpet. Keep your usual speakers or headphones as the
+       Windows default so you only hear the in-game audio through them.
+    3. If you hear music from the monitor, mute the monitor or set its
+       volume to 0%. Keep Spotify unmuted and set its in-app volume to
+       90-100%.
+    4. Set Source to Spotify and tune the in-game radio to WKTT.
+
+    To listen normally outside the game, switch Spotify's Output device
+    back to Default.
+
+  Local music files
+    1. Put MP3, FLAC, WAV, M4A, AAC or WMA files in your launcher's
+       mods\\mktrainervi\\music\\ folder. Create the folder if needed.
+    2. Set Source to Local Folder. Turn on Subfolders if your tracks are
+       in artist or album folders.
+    3. Tune the in-game radio to WKTT. Use Rescan Folder after adding or
+       removing files while the game is running.
+
+    To use an existing music library, close the game and set
+    custom_radio_folder=D:\\My Music in mods\\mktrainervi\\settings.txt,
+    replacing the example path with your own.
+
+------------------------------------------------------------------------
 FAVOURITES AND 11 MENU SECTIONS
 ------------------------------------------------------------------------
   - Player       God Mode, Heal, Armor, Regen, Stamina, Focus, Breath, Strength,

@@ -33,6 +33,7 @@
   <a href="#feature-overview">Features</a> ·
   <a href="#localizations">Languages</a> ·
   <a href="#installation">Install</a> ·
+  <a href="#custom-radio-setup">Custom Radio</a> ·
   <a href="#controls--input">Controls</a> ·
   <a href="#building-from-source">Build</a> ·
   <a href="#faq">FAQ</a> ·
@@ -225,6 +226,31 @@ Once `mods\mktrainervi\` exists, the loader stores `settings.txt`, and any playe
 
 
 </details>
+
+---
+
+## Custom Radio Setup
+
+Custom Radio (Experimental) plays Spotify or your own music on **WKTT**. Press **F11** and open **Radio > Custom Radio** to choose a source and adjust **Volume**. Turn on **Spatial Audio** for 3D exterior audio. When you step out of the car, the music sounds muffled and fades as you walk away.
+
+### Spotify Desktop
+
+Route Spotify to a separate output so you only hear the in-game audio through your usual speakers or headphones.
+
+1. Open the **Spotify desktop app** and play a song on this PC so Spotify appears in the Windows volume mixer.
+2. In Windows 11, open **Settings > System > Sound > Volume mixer**. Under **Apps**, expand **Spotify** and change its **Output device** to an unused monitor audio output or a virtual audio cable. You can also use **EarTrumpet**. Leave your usual speakers or headphones as the Windows default.
+3. If you hear music from the monitor, mute the monitor or set its volume to **0%**. Keep Spotify unmuted and set its **in-app volume to 90–100%**.
+4. In **Radio > Custom Radio**, set **Source** to **Spotify** and tune the in-game radio to **WKTT**.
+
+To listen normally outside the game, switch Spotify's **Output device** back to **Default**.
+
+### Local music files
+
+1. Put your **MP3, FLAC, WAV, M4A, AAC or WMA** files in `mods\mktrainervi\music\` for the launcher you use. Create the folder if needed.
+2. In **Radio > Custom Radio**, set **Source** to **Local Folder**. Turn on **Subfolders** if your tracks are in artist or album folders.
+3. Tune the in-game radio to **WKTT**. Use **Rescan Folder** after adding or removing files while the game is running.
+
+To use an existing music library, close the game and set `custom_radio_folder=D:\My Music` in `mods\mktrainervi\settings.txt`, replacing the example path with your own.
 
 ---
 
