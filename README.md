@@ -231,7 +231,7 @@ Once `mods\mktrainervi\` exists, the loader stores `settings.txt`, and any playe
 
 ## Custom Radio Setup
 
-Custom Radio (Experimental) plays Spotify or your own music on **WKTT**. Press **F11** and open **Radio > Custom Radio** to choose a source and adjust **Volume**. Turn on **Spatial Audio** for 3D exterior audio. When you step out of the car, the music sounds muffled and fades as you walk away.
+Custom Radio (Experimental) plays Spotify or your own music on **WKTT**. Press **F11** and open **Radio > Custom Radio** to choose a source.
 
 ### Spotify Desktop
 
@@ -239,7 +239,7 @@ Route Spotify to a separate output so you only hear the in-game audio through yo
 
 1. Open the **Spotify desktop app** and play a song on this PC so Spotify appears in the Windows volume mixer.
 2. In Windows 11, open **Settings > System > Sound > Volume mixer**. Under **Apps**, expand **Spotify** and change its **Output device** to an unused monitor audio output or a virtual audio cable. You can also use **EarTrumpet**. Leave your usual speakers or headphones as the Windows default.
-3. If you hear music from the monitor, mute the monitor or set its volume to **0%**. Keep Spotify unmuted and set its **in-app volume to 90–100%**.
+3. If you hear music from the monitor, mute the monitor or set its volume to **0%**. Keep Spotify unmuted and set its **in-app volume to 80–100% roughly**.
 4. In **Radio > Custom Radio**, set **Source** to **Spotify** and tune the in-game radio to **WKTT**.
 
 To listen normally outside the game, switch Spotify's **Output device** back to **Default**.
