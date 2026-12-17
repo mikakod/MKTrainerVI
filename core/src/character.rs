@@ -20,10 +20,6 @@ const STATE_KEYS: [u32; 4] = [0x2948_DE57, 0x8D39_A637, 0x7B63_028A, 0xF1AC_EF1C
 pub const STATES: [&str; 4] = ["Running on Empty", "Not So Hot", "Crazy in Love", "Hot Together"];
 pub static BOND: AtomicUsize = AtomicUsize::new(0);
 
-fn f(x: f32) -> u64 {
-    u64::from(x.to_bits())
-}
-
 fn stat(key: u32) -> u64 {
     native(GET_RELATIONSHIP_STAT_INT, &[u64::from(key)]).map_or(0, |r| r[0] & 0xffff_ffff)
 }
@@ -99,17 +95,7 @@ pub fn pick_bond(k: usize) -> String {
     .unwrap_or_else(|| "script thread not ready".into())
 }
 
-const GET_TEMPER_VALUE: u64 = 0xDBC5_FD94_E329_B1B7;
-const SET_TEMPER_VALUE: u64 = 0x4FA3_A918_D3A6_2600;
-const GET_TEMPER_LEVEL: u64 = 0x6FD0_83FF_CF8D_1155;
-const GET_TEMPER_CONDITION: u64 = 0x8E7E_5529_D775_CC9F;
-const SET_TEMPER_CONDITION: u64 = 0xB99B_A0E3_611E_FFBB;
 pub const LEADS: [u32; 2] = [0x257E_5BAC, 0x2FE5_AF54];
-pub const TEMPERS: [&str; 4] = ["Psycho", "Violent", "Hardened", "Professional"];
-const LEVELS: [i32; 4] = [2, 4, 5, 7];
-pub static TEMPER: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
-pub static ORIG: Mutex<[Option<(f32, i32)>; 2]> = Mutex::new([None; 2]);
-static TARGET: Mutex<[f32; 4]> = Mutex::new([-86.0, -56.0, -26.0, 4.0]);
 
 pub(crate) fn lead() -> Option<usize> {
     let p = native(0x26A8_372B_B81C_7A4F, &[])?;
@@ -120,114 +106,10 @@ pub(crate) fn lead() -> Option<usize> {
     }
 }
 
-fn level(ch: u64) -> i32 {
-    native(GET_TEMPER_LEVEL, &[ch]).map_or(6, |r| r[0] as u32 as i32)
-}
-
-fn condition(ch: u64) -> i32 {
-    native(GET_TEMPER_CONDITION, &[ch]).map_or(0, |r| r[0] as u32 as i32)
-}
-
-fn value(ch: u64) -> f32 {
-    native(GET_TEMPER_VALUE, &[ch]).map_or(0.0, |r| f32::from_bits(r[0] as u32))
-}
-
-pub(crate) fn temper_label(c: usize) -> &'static str {
-    let ch = u64::from(LEADS[c]);
-    match condition(ch) {
-        3 => "Irredeemable",
-        1 | 2 => "Psycho (cracked)",
-        _ => LEVELS.iter().position(|&l| l == level(ch)).map_or("none", |k| TEMPERS[k]),
-    }
-}
-
-fn force_temper(c: usize, k: usize) -> i32 {
-    let ch = u64::from(LEADS[c]);
-    if condition(ch) != 0 {
-        native(SET_TEMPER_CONDITION, &[ch, 0]);
-    }
-    let mut v = TARGET.lock().unwrap_or_else(|p| p.into_inner())[k];
-    let mut lv = 6;
-    for _ in 0..60 {
-        native(SET_TEMPER_VALUE, &[ch, f(v)]);
-        lv = level(ch);
-        match LEVELS.iter().position(|&l| l == lv) {
-            Some(r) if r == k => {
-                TARGET.lock().unwrap_or_else(|p| p.into_inner())[k] = v;
-                break;
-            }
-            Some(r) if r > k => v -= 10.0,
-            Some(_) => v += 10.0,
-            None => break,
-        }
-    }
-    lv
-}
-
-pub fn pick_temper(k: usize) -> String {
-    match crate::scriptthread::call(lead).flatten() {
-        Some(c) => pick_temper_for(c, k),
-        None => "not playing Jason or Lucia".into(),
-    }
-}
-
-pub fn pick_temper_for(c: usize, k: usize) -> String {
-    if k > TEMPERS.len() {
-        return "invalid temper".into();
-    }
-    let c = c.min(1);
-    crate::scriptthread::call(move || {
-        let ch = u64::from(LEADS[c]);
-        let who = ["Jason", "Lucia"][c];
-        if k == 0 {
-            TEMPER[c].store(0, Ordering::Relaxed);
-            if let Some((v, cond)) = ORIG.lock().unwrap_or_else(|p| p.into_inner())[c].take() {
-                native(SET_TEMPER_VALUE, &[ch, f(v)]);
-                native(SET_TEMPER_CONDITION, &[ch, cond as u64]);
-            }
-            return format!("{who}: the game decides ({})", temper_label(c));
-        }
-        ORIG.lock().unwrap_or_else(|p| p.into_inner())[c].get_or_insert_with(|| (value(ch), condition(ch)));
-        TEMPER[c].store(k, Ordering::Relaxed);
-        let lv = force_temper(c, k - 1);
-        format!("{who}: {} held (level {lv}, value {:.0})", TEMPERS[k - 1], value(ch))
-    })
-    .unwrap_or_else(|| "script thread not ready".into())
-}
-
-pub fn temper_scan() -> String {
-    crate::scriptthread::call(|| {
-        let Some(c) = lead() else { return "not playing Jason or Lucia".to_string() };
-        let ch = u64::from(LEADS[c]);
-        let (v0, c0) = (value(ch), condition(ch));
-        let mut edges = Vec::new();
-        for i in 0..=400 {
-            let v = -(i as f32);
-            native(SET_TEMPER_VALUE, &[ch, f(v)]);
-            let lv = level(ch);
-            if edges.last().is_none_or(|&(_, l)| l != lv) {
-                edges.push((v, lv));
-            }
-        }
-        native(SET_TEMPER_VALUE, &[ch, f(v0)]);
-        native(SET_TEMPER_CONDITION, &[ch, c0 as u64]);
-        let mut t = TARGET.lock().unwrap_or_else(|p| p.into_inner());
-        for (j, &(top, lv)) in edges.iter().enumerate() {
-            let Some(k) = LEVELS.iter().position(|&l| l == lv) else { continue };
-            if k < 3 {
-                t[k] = edges.get(j + 1).map_or(top - 50.0, |&(next, _)| (top + next) / 2.0);
-            }
-        }
-        format!("value {v0}: bands (from, level) {edges:?}; targets now {:?}", *t)
-    })
-    .unwrap_or_else(|| "script thread not ready".into())
-}
-
 pub(crate) fn tick() {
     static NEXT: Mutex<Option<Instant>> = Mutex::new(None);
     let bond = BOND.load(Ordering::Relaxed);
-    let picks = [TEMPER[0].load(Ordering::Relaxed), TEMPER[1].load(Ordering::Relaxed)];
-    if bond == 0 && picks == [0, 0] {
+    if bond == 0 {
         return;
     }
     {
@@ -239,12 +121,6 @@ pub(crate) fn tick() {
     }
     if (1..=STATES.len()).contains(&bond) && bond_state() != bond - 1 {
         force_bond(bond - 1);
-    }
-    for (c, &k) in picks.iter().enumerate() {
-        let ch = u64::from(LEADS[c]);
-        if (1..=LEVELS.len()).contains(&k) && (level(ch) != LEVELS[k - 1] || condition(ch) != 0) {
-            force_temper(c, k - 1);
-        }
     }
 }
 

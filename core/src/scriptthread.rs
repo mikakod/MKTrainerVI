@@ -60,8 +60,7 @@ fn cancel_affine(queue: &mut Vec<Affine>, pending: &Arc<AtomicBool>) {
 
 static AFFINE: Mutex<Vec<Affine>> = Mutex::new(Vec::new());
 static AFFINE_PENDING: AtomicBool = AtomicBool::new(false);
-static AT: AtomicU64 = AtomicU64::new(0);
-static IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
+static HOOK: Mutex<Option<crate::vmhook::Patch>> = Mutex::new(None);
 static OPEN: AtomicBool = AtomicBool::new(false);
 static BUSY: AtomicBool = AtomicBool::new(false);
 static ELECTED: AtomicU64 = AtomicU64::new(u64::MAX);
@@ -123,7 +122,6 @@ fn scan(base: u64) -> HashMap<u64, u64> {
 }
 
 extern "system" fn on_tick() {
-    IN_FLIGHT.fetch_add(1, Ordering::SeqCst);
     if OPEN.load(Ordering::SeqCst) && BUSY.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
         crate::guard("script thread tick", || {
             if elected() {
@@ -135,6 +133,8 @@ extern "system" fn on_tick() {
                 crate::toggles::tick();
                 crate::radio::tick();
                 crate::character::tick();
+                crate::profile::tick();
+                crate::training::tick();
                 crate::condition::tick();
                 crate::worldtime::tick();
                 crate::padmenu::block_game_controls();
@@ -145,7 +145,6 @@ extern "system" fn on_tick() {
         ELECTED_TID.store(0, Ordering::Release);
         BUSY.store(false, Ordering::SeqCst);
     }
-    IN_FLIGHT.fetch_sub(1, Ordering::SeqCst);
 }
 
 fn current_thread_id() -> Option<u64> {
@@ -224,15 +223,57 @@ fn elected() -> bool {
     false
 }
 
-fn trampoline(back: u64) -> Vec<u8> {
-    let mut c = vec![0x50, 0x51, 0x52, 0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53];
+// ViceHook 0.11 uses MinHook's five-byte jump to an absolute relay. Only
+// accept that layout and a destination in the loaded ViceHook image.
+fn vice_relay(site: u64, entry: u64, module: u64) -> Option<u64> {
+    use windows_sys::Win32::System::Memory::{
+        MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE, PAGE_EXECUTE_READ,
+        PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY, VirtualQuery,
+    };
+    let b = entry.to_le_bytes();
+    // A previous standalone MK hook may have padded the last two bytes.
+    if module == 0 || b[0] != 0xe9 || !matches!(&b[5..], [0xec, 0x30, 0x83] | [0x90, 0x90, 0x83]) {
+        return None;
+    }
+    let offset = i32::from_le_bytes(b[1..5].try_into().ok()?);
+    let relay = (site + 5).checked_add_signed(i64::from(offset))?;
+    let code = read::<[u8; 14]>(relay)?;
+    if code[..6] != [0xff, 0x25, 0, 0, 0, 0] {
+        return None;
+    }
+    let target = u64::from_le_bytes(code[6..].try_into().ok()?);
+    for addr in [relay, target] {
+        let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+        if unsafe { VirtualQuery(addr as *const _, &mut info, size_of::<MEMORY_BASIC_INFORMATION>()) } == 0
+            || info.State != MEM_COMMIT
+            || !matches!(info.Protect, PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)
+            || (addr == target && info.AllocationBase as u64 != module)
+        {
+            return None;
+        }
+    }
+    Some(relay)
+}
+
+// A later hook can retain a jump to our trampoline even after core unload.
+// Count callers in the permanent, zero-filled trampoline page, before any
+// reference to the DLL. The sign bit closes admission to the Rust callback.
+const GATE: usize = 0x200;
+const CLOSED: u64 = 1 << 63;
+
+fn trampoline(back: u64, relay: Option<u64>, tick: extern "system" fn()) -> Vec<u8> {
+    let mut c = vec![0xf0, 0x48, 0xff, 0x05]; // lock inc qword [rip + gate]
+    c.extend(((GATE - 8) as i32).to_le_bytes());
+    c.extend([0x0f, 0x88, 0, 0, 0, 0]); // js release
+    let body = c.len();
+    c.extend([0x50, 0x51, 0x52, 0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53]);
     c.extend([0x48, 0x83, 0xec, 0x60]);
     for n in 0..6u8 {
         c.extend([0xf3, 0x0f, 0x7f, 0x44 | (n << 3), 0x24, n * 0x10]);
     }
     c.extend([0x48, 0x83, 0xec, 0x20]);
     c.extend([0x48, 0xb8]);
-    c.extend((on_tick as extern "system" fn() as usize as u64).to_le_bytes());
+    c.extend((tick as usize as u64).to_le_bytes());
     c.extend([0xff, 0xd0]);
     c.extend([0x48, 0x83, 0xc4, 0x20]);
     for n in 0..6u8 {
@@ -240,33 +281,86 @@ fn trampoline(back: u64) -> Vec<u8> {
     }
     c.extend([0x48, 0x83, 0xc4, 0x60]);
     c.extend([0x41, 0x5b, 0x41, 0x5a, 0x41, 0x59, 0x41, 0x58, 0x5a, 0x59, 0x58]);
-    c.extend(PROLOGUE);
+    let release = c.len();
+    c[body - 4..body].copy_from_slice(&((release - body) as i32).to_le_bytes());
+    c.extend([0xf0, 0x48, 0xff, 0x0d]); // lock dec qword [rip + gate]
+    c.extend(((GATE - release - 8) as i32).to_le_bytes());
+    // ViceHook calls the original itself. Replaying the prologue in that
+    // case would set up a second stack frame and corrupt the return.
+    if relay.is_none() {
+        c.extend(PROLOGUE);
+    }
     c.extend([0xff, 0x25, 0, 0, 0, 0]);
-    c.extend(back.to_le_bytes());
+    c.extend(relay.unwrap_or(back).to_le_bytes());
+    assert!(c.len() <= GATE);
     c
 }
 
+fn hook_player(site: u64, vice: impl Fn() -> u64, tick: extern "system" fn()) -> Result<crate::vmhook::Patch, &'static str> {
+    for _ in 0..2 {
+        let entry = read::<u64>(site).ok_or("unreadable PLAYER_PED_ID")?;
+        let relay = if entry == EXPECT {
+            None
+        } else {
+            Some(vice_relay(site, entry, vice()).ok_or("unknown PLAYER_PED_ID hook or changed handler")?)
+        };
+        let code = |_, back| trampoline(back, relay, tick);
+        if let Some(patch) = crate::vmhook::patch_tracked(site, entry, code, if relay.is_some() { 0 } else { 2 }) {
+            if relay.is_some() {
+                log!("host: sharing PLAYER_PED_ID with ViceHook");
+            }
+            return Ok(patch);
+        }
+        // ViceHook can finish installing between inspection and publication.
+        if read::<u64>(site) == Some(entry) {
+            return Err("could not install PLAYER_PED_ID hook");
+        }
+    }
+    Err("PLAYER_PED_ID changed during installation")
+}
+
+fn detach(patch: crate::vmhook::Patch) {
+    // The aligned gate is outside the emitted code and stays allocated even
+    // if another hook has become the owner of the entry.
+    let gate = unsafe { &*((patch.trampoline as usize + GATE) as *const AtomicU64) };
+    gate.fetch_or(CLOSED, Ordering::SeqCst);
+    if !patch.restore() {
+        log!("scriptthread: entry changed or unavailable, left callback disabled");
+    }
+    while gate.load(Ordering::SeqCst) != CLOSED {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 pub fn install(g: &Game) {
+    crate::physique::configure(g);
     GAME_BASE.store(g.base, Ordering::SeqCst);
     let h = HANDLERS.get_or_init(|| scan(g.base));
     GET_THREAD_ID_FN.store(h.get(&GET_ID_OF_THIS_THREAD).copied().unwrap_or(0) as usize, Ordering::Release);
-    let Some(&site) = h.get(&PLAYER_PED_ID) else { return log!("scriptthread: {} commands bound, PLAYER_PED_ID not among them", h.len()) };
-    if crate::vmhook::patch(site, EXPECT, trampoline, 2) {
-        AT.store(site, Ordering::SeqCst);
-        OPEN.store(true, Ordering::SeqCst);
+    let Some(&site) = h.get(&PLAYER_PED_ID) else { return log!("scriptthread: {} commands bound, PLAYER_PED_ID not found", h.len()) };
+    let vice = || unsafe { windows_sys::Win32::System::LibraryLoader::GetModuleHandleA(c"ViceHook.dll".as_ptr().cast()) as u64 };
+    // Let a concurrently starting MinHook finish creating and enabling its
+    // hook together. Otherwise it can cache the unmodified handler, then
+    // publish that stale copy over a newly installed MK callback.
+    if vice() != 0 {
+        for _ in 0..50 {
+            if read::<u64>(site) != Some(EXPECT) { break; }
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
-    log!("scriptthread: {} commands bound, hook {}", h.len(), OPEN.load(Ordering::SeqCst));
+    let patch = match hook_player(site, vice, on_tick) {
+        Ok(patch) => patch,
+        Err(why) => return log!("scriptthread: {} commands bound, hook failed: {why}", h.len()),
+    };
+    *HOOK.lock().unwrap_or_else(|e| e.into_inner()) = Some(patch);
+    OPEN.store(true, Ordering::SeqCst);
+    log!("scriptthread: {} commands bound, hook true", h.len());
 }
 
 pub fn remove() {
     OPEN.store(false, Ordering::SeqCst);
-    let site = AT.swap(0, Ordering::SeqCst);
-    if site != 0 {
-        unsafe { crate::vmhook::store_code(site, EXPECT) };
-    }
-    std::thread::sleep(Duration::from_millis(200));
-    while IN_FLIGHT.load(Ordering::SeqCst) != 0 {
-        std::thread::sleep(Duration::from_millis(5));
+    if let Some(patch) = HOOK.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        detach(patch);
     }
     QUEUE.lock().unwrap_or_else(|e| e.into_inner()).clear();
     AFFINE.lock().unwrap_or_else(|e| e.into_inner()).clear();
@@ -289,6 +383,10 @@ pub fn call<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> Option
         let _ = tx.send(f());
     }));
     rx.recv_timeout(Duration::from_secs(5)).ok()
+}
+
+pub(crate) fn has_native(id: u64) -> bool {
+    HANDLERS.get().is_some_and(|handlers| handlers.contains_key(&id))
 }
 
 pub fn native(id: u64, args: &[u64]) -> Option<[u64; 4]> {
@@ -351,6 +449,83 @@ pub const IS_PED_SITTING_IN_ANY_VEHICLE: u64 = 0x1246_0107_7D95_5A79;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn player_hook_coexists_in_both_load_orders_and_detaches() {
+        use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
+        use windows_sys::Win32::System::LibraryLoader::GetModuleHandleA;
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        use windows_sys::Win32::System::Memory::{
+            MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_EXECUTE_READWRITE, VirtualAlloc, VirtualFree,
+        };
+        static TICKS: AtomicUsize = AtomicUsize::new(0);
+        extern "system" fn tick() { TICKS.fetch_add(1, Ordering::SeqCst); }
+        extern "system" fn host(arg: u64) -> u64 { arg + 1 }
+        let module = || unsafe { GetModuleHandleA(std::ptr::null()) as u64 };
+        let page = unsafe { VirtualAlloc(std::ptr::null(), 4096, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE) };
+        assert!(!page.is_null());
+        let site = page as u64 + 128;
+        let call: extern "system" fn(u64) -> u64 = unsafe { std::mem::transmute(site as usize) };
+        // A stand-in native with the real prologue, returning its argument.
+        let mut original = EXPECT.to_le_bytes().to_vec();
+        original.extend([0xf9, 0, 0x48, 0x89, 0xc8, 0x48, 0x83, 0xc4, 0x30, 0x5b, 0x5f, 0x5e, 0xc3]);
+        unsafe { std::ptr::copy_nonoverlapping(original.as_ptr(), site as *mut u8, original.len()) };
+        let publish = |target: u64, padded: bool| {
+            let mut relay = vec![0xff, 0x25, 0, 0, 0, 0];
+            relay.extend(target.to_le_bytes());
+            unsafe { std::ptr::copy_nonoverlapping(relay.as_ptr(), page.cast(), relay.len()) };
+            let mut entry = EXPECT.to_le_bytes();
+            entry[0] = 0xe9;
+            entry[1..5].copy_from_slice(&((page as i64 - site as i64 - 5) as i32).to_le_bytes());
+            if padded { entry[5..7].fill(0x90); }
+            let bytes = u64::from_le_bytes(entry);
+            unsafe { FlushInstructionCache(GetCurrentProcess(), page, 4096) };
+            assert!(unsafe { crate::vmhook::store_code(site, bytes) });
+            bytes
+        };
+
+        // With ViceHook first, reject unrelated module destinations and
+        // preserve the exact relay, including the bytes after the jump.
+        let first = publish(host as *const () as u64, false);
+        assert!(hook_player(site, || 0, tick).is_err());
+        assert!(hook_player(site, || page as u64, tick).is_err());
+        assert_eq!(read::<u64>(site), Some(first));
+        let mk = hook_player(site, module, tick).unwrap();
+        let chained = mk.trampoline;
+        assert_eq!(call(41), 42);
+        detach(mk);
+        assert_eq!(read::<u64>(site), Some(first));
+        assert_eq!(call(41), 42);
+        assert_eq!(TICKS.load(Ordering::SeqCst), 1);
+
+        // Standalone, then a later hook retains the original MK address.
+        assert!(unsafe { crate::vmhook::store_code(site, EXPECT) });
+        let mk = hook_player(site, || 0, tick).unwrap();
+        let standalone = mk.trampoline;
+        assert_eq!(call(42), 42);
+        let later = publish(standalone, true);
+        assert_eq!(call(43), 43);
+        assert_eq!(TICKS.load(Ordering::SeqCst), 3);
+        detach(mk);
+        assert_eq!(read::<u64>(site), Some(later));
+        assert_eq!(call(44), 44);
+        assert_eq!(TICKS.load(Ordering::SeqCst), 3);
+
+        // A core reload can encounter a ViceHook entry with MK padding.
+        let padded = publish(host as *const () as u64, true);
+        let mk = hook_player(site, module, tick).unwrap();
+        let reloaded = mk.trampoline;
+        assert_eq!(call(45), 46);
+        assert_eq!(TICKS.load(Ordering::SeqCst), 4);
+        detach(mk);
+        assert_eq!(read::<u64>(site), Some(padded));
+        unsafe {
+            VirtualFree(page, 0, MEM_RELEASE);
+            VirtualFree(chained as *mut _, 0, MEM_RELEASE);
+            VirtualFree(standalone as *mut _, 0, MEM_RELEASE);
+            VirtualFree(reloaded as *mut _, 0, MEM_RELEASE);
+        }
+    }
 
     #[test]
     fn timeout_does_not_cancel_another_request_for_the_same_thread() {

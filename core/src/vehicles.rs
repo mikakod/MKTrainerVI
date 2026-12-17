@@ -49,6 +49,7 @@ pub struct Discovered {
 static LIVE_NAMES: Mutex<Option<HashMap<u64, String>>> = Mutex::new(None);
 static LIVE_JOAAT: Mutex<Option<HashMap<u32, String>>> = Mutex::new(None);
 
+
 fn remember(list: &[Discovered]) {
     let names: HashMap<u64, String> = list.iter().map(|d| (d.hash, d.name.clone())).collect();
     let joaats: HashMap<u32, String> = list.iter().filter(|d| d.joaat != 0).map(|d| (d.joaat, d.name.clone())).collect();

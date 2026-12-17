@@ -2,6 +2,7 @@
 use crate::locate::Game;
 use crate::mem::{ptr_ok, read};
 
+
 pub fn joaat(s: &str) -> u32 {
     let mut h: u32 = 0;
     for &c in s.as_bytes() {

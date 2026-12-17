@@ -8,6 +8,15 @@ struct Choice {
     index: usize,
 }
 impl Choice {
+    fn paint(palette: spawn::PaintPalette, rgb: impl Fn(u32) -> Option<[u8; 3]>) -> Self {
+        let index = palette.hashes.iter().position(|&h| Some(h) == palette.fitted).unwrap_or(0);
+        let items = palette.hashes.into_iter().map(|h| {
+            let name = rgb(h).map(|[r, g, b]| format!("#{r:02X}{g:02X}{b:02X}")).unwrap_or_default();
+            (h, name)
+        }).collect();
+        Self { items, index }
+    }
+
     fn selected(&self) -> Option<u32> {
         self.items.get(self.index).map(|p| p.0)
     }
@@ -199,6 +208,9 @@ pub fn label(i: usize, name: &str) -> String {
     };
     format!("{name}: {value}")
 }
+pub fn colour_value() -> String {
+    state().colour.value()
+}
 pub fn slider(i: usize) -> Option<(Option<usize>, usize)> {
     let (at, n) = if i == 276 {
         (speed(), 30)
@@ -270,33 +282,24 @@ fn load(g: &Game) -> Option<Workshop> {
         .into_iter()
         .map(|(_, hash, rgb)| (hash, rgb))
         .collect();
-    for (stride, choice) in [(0x38, &mut w.colour), (0x20, &mut w.finish)] {
-        let mut seen = std::collections::HashSet::new();
-        for h in spawn::palette(g, vehicle, stride) {
-            if h == 0 || !seen.insert(h) {
-                continue;
-            }
-            let mut name = String::new();
-            if stride == 0x38
-                && let Some([r, g, b]) = colours.get(&h)
-            {
-                name = format!("#{r:02X}{g:02X}{b:02X}");
-            }
-            choice.items.push((h, name));
-        }
-    }
+    w.colour = Choice::paint(spawn::workshop_palette(g, vehicle, generation, 0x38), |h| colours.get(&h).copied());
+    w.finish = Choice::paint(spawn::workshop_palette(g, vehicle, generation, 0x20), |_| None);
     active(g, w.identity()).then_some(w)
 }
 pub fn unavailable(i: usize) -> Option<&'static str> {
     state().unavailable(i)
 }
-pub fn run(g: &Game, i: usize) -> String {
+pub fn run(g: &Game, i: usize, paint_studio: bool) -> String {
     match i {
         267 => {
             let Some(mut w) = load(g) else {
                 return tr("Get in a vehicle first").into();
             };
-            let msg = format!("{} - {} {}", w.name, w.slots.len(), tr("part slots"));
+            let msg = if paint_studio {
+                format!("{} - {} {} · {} {}", w.name, tr("Colours"), w.colour.items.len(), tr("Finishes"), w.finish.items.len())
+            } else {
+                format!("{} - {} {}", w.name, w.slots.len(), tr("part slots"))
+            };
             let mut current = state();
             w.retain_originals(&current);
             *current = w;
@@ -392,6 +395,41 @@ fn matches_slot(items: &[(u32, u32)], key: u32, wanted: Option<u32>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn paint_starts_on_fitted_hash_and_keeps_unknown_colours_browsable() {
+        let palette = spawn::PaintPalette { hashes: vec![1, 2, 3], fitted: Some(3) };
+        let mut choice = Choice::paint(palette, |h| (h != 2).then_some([0, 170, 255]));
+        assert_eq!(choice.selected(), Some(3));
+        assert_eq!(choice.value(), "#00AAFF");
+        choice.index = 1;
+        assert_eq!(choice.value(), "2/3");
+        choice.index = 0;
+        assert_eq!(choice.value(), "#00AAFF");
+    }
+    #[test]
+    fn paint_falls_back_to_first_shared_choice_or_none() {
+        for fitted in [None, Some(99)] {
+            let palette = spawn::PaintPalette { hashes: vec![8, 4], fitted };
+            let choice = Choice::paint(palette, |_| None);
+            assert_eq!(choice.selected(), Some(8));
+            assert_eq!(choice.value(), "1/2");
+        }
+        assert_eq!(Choice::paint(Default::default(), |_| None).selected(), None);
+    }
+    #[test]
+    fn workshop_catalog_has_unique_keys_and_named_slots() {
+        let mut keys = std::collections::HashSet::new();
+        for line in include_str!("../../resources/shipped/workshop.tsv").lines() {
+            let mut fields = line.split('\t');
+            let slot = u32::from_str_radix(fields.next().unwrap(), 16).unwrap();
+            let item = u32::from_str_radix(fields.next().unwrap(), 16).unwrap();
+            let label = fields.next().unwrap();
+            assert!(!label.trim().is_empty() && fields.next().is_none(), "{line}");
+            assert!(keys.insert((slot, item)), "duplicate workshop key: {line}");
+            assert!(part_name(slot, 0).is_some(), "unnamed slot: {line}");
+            assert_eq!(part_name(slot, item), Some(label));
+        }
+    }
     #[test]
     fn part_names_require_the_correct_slot() {
         let rim = crate::garage::joaat("vehiclemod_rim_street_029");

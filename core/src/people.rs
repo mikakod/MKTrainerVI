@@ -138,7 +138,7 @@ pub(crate) fn is_animal(hash: u64) -> bool {
     catalog().is_some_and(|c| c.animals.contains(&hash))
 }
 
-fn tsv_names() -> std::collections::HashMap<u64, String> {
+pub(crate) fn tsv_names() -> std::collections::HashMap<u64, String> {
     crate::props::data_text("ped-models.tsv")
         .unwrap_or_default()
         .lines()

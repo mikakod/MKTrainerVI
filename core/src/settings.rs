@@ -96,6 +96,7 @@ fn current() -> String {
         + &format!("forward_metres={}\n", crate::menu::forward_metres())
         + &crate::positions::to_settings()
         + &crate::collection::serialize()
+        + &crate::training_presets::serialize()
         + &format!("key_quick={:x}\n", crate::menu::KEY_QUICK.load(Ordering::Relaxed))
         + &crate::people::saved_to_settings()
         + &crate::radio::saved_to_settings()
@@ -126,21 +127,21 @@ fn ignite_binding_survives_settings_round_trip() {
     }
 }
 
+#[test]
+fn profile_overrides_are_never_saved_across_games() {
+    let text = reputation();
+    assert!(text.contains("bond=") && text.contains("bond_orig="));
+    assert!(!text.contains("temper"));
+}
+
 fn reputation() -> String {
-    use crate::character::{BOND, ORIG, TEMPER};
-    let orig = ORIG.lock().unwrap_or_else(|p| p.into_inner()).map(|o| o.map_or("-".to_string(), |(v, c)| format!("{v},{c}")));
+    use crate::character::BOND;
     format!(
         "bond={}
 bond_orig={}
-temper={},{}
-temper_orig={};{}
 ",
         BOND.load(Ordering::Relaxed),
         crate::character::BOND_ORIG.lock().unwrap_or_else(|p| p.into_inner()).map_or("-".to_string(), |v| v.to_string()),
-        TEMPER[0].load(Ordering::Relaxed),
-        TEMPER[1].load(Ordering::Relaxed),
-        orig[0],
-        orig[1]
     )
 }
 
@@ -228,16 +229,12 @@ pub fn load(g: &Game) {
         crate::people::GUARD_COUNT.store(k % crate::people::GUARD_SIZES.len(), Ordering::Relaxed);
     }
     {
-        use crate::character::{BOND, ORIG, TEMPER};
+        use crate::character::BOND;
         let n = |v: &str| v.parse::<usize>().ok().filter(|&k| k <= 4).unwrap_or(0);
         BOND.store(if old_bond { 4 } else { get("bond").map_or(0, n) }, Ordering::Relaxed);
         *crate::character::BOND_ORIG.lock().unwrap_or_else(|p| p.into_inner()) = get("bond_orig").and_then(|v| v.parse().ok());
-        for (c, v) in get("temper").unwrap_or("").split(',').take(2).enumerate() {
-            TEMPER[c].store(n(v), Ordering::Relaxed);
-        }
-        for (c, v) in get("temper_orig").unwrap_or("").split(';').take(2).enumerate() {
-            ORIG.lock().unwrap_or_else(|p| p.into_inner())[c] = v.split_once(',').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)));
-        }
+        // Legacy temper and temper_orig values can belong to a different save.
+        crate::profile::stop_all();
     }
     for (k, key) in ["people", "traffic"].iter().enumerate() {
         crate::toggles::set_level(k, get(key).and_then(|v| v.parse().ok()).unwrap_or(0));
@@ -297,6 +294,7 @@ pub fn load(g: &Game) {
         crate::jiggle::set(g, p, get(key).and_then(|v| v.parse::<usize>().ok()).filter(|&k| k < crate::jiggle::NAMES.len()).unwrap_or(2));
     }
     crate::collection::load(&get);
+    crate::training_presets::load(&get);
     crate::positions::from_settings(&|k| get(k).map(str::to_string));
     crate::people::saved_from_settings(&|k| get(k).map(str::to_string));
     crate::radio::saved_from_settings(&|k| get(k).map(str::to_string));
@@ -449,7 +447,9 @@ pub fn load(g: &Game) {
 }
 
 pub fn reset_all(g: &Game) -> String {
+    crate::training::reset();
     use crate::{car, character, esp, outfit, people, player, toggles, wanted};
+    crate::profile::stop_all();
     crate::menu::set_forward_metres(50);
     crate::menu::set_ignite_metres(50);
     crate::menu::PAUSED_KEYS.store(false, Ordering::Relaxed);
@@ -473,8 +473,6 @@ pub fn reset_all(g: &Game) -> String {
         }
     }
     character::pick_bond(0);
-    character::pick_temper_for(0, 0);
-    character::pick_temper_for(1, 0);
     if people::has_guards() {
         people::dismiss(g);
     }
@@ -482,9 +480,7 @@ pub fn reset_all(g: &Game) -> String {
     if outfit::guards_bare() {
         outfit::toggle_guards(g);
     }
-    if outfit::active() {
-        outfit::toggle(g);
-    }
+    let clothes_note = outfit::active().then(|| outfit::change_clothes(g, outfit::clothes_request(true)));
     if car::AUTOPILOT.load(Ordering::Relaxed) {
         car::autopilot(g);
     }
@@ -494,7 +490,6 @@ pub fn reset_all(g: &Game) -> String {
     people::reset_picks();
     crate::jiggle::set(g, 0, 2);
     crate::jiggle::set(g, 1, 2);
-    crate::body::reset();
     esp::MODE.store(0, Ordering::Relaxed);
     esp::RANGE.store(1, Ordering::Relaxed);
     esp::BOX_STYLE.store(0, Ordering::Relaxed);
@@ -523,11 +518,12 @@ pub fn reset_all(g: &Game) -> String {
     crate::menu::set_streamer(false);
     save();
     crate::log!("settings: everything reset");
-    if people_note.is_empty() {
-        "Everything reset to the game's defaults".into()
-    } else {
-        format!("Everything reset to the game's defaults. {people_note}")
+    let mut status = clothes_note.unwrap_or_else(|| "Everything reset to the game's defaults".into());
+    if !people_note.is_empty() {
+        status.push_str(". ");
+        status.push_str(&people_note);
     }
+    status
 }
 
 #[cfg(test)]

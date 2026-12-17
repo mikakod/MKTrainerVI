@@ -57,24 +57,41 @@ pub(crate) fn patch(site: u64, expect: u64, code: impl FnOnce(u64) -> Vec<u8>, n
 }
 
 pub(crate) fn patch_with(site: u64, expect: u64, code: impl FnOnce(u64, u64) -> Vec<u8>, nops: usize) -> bool {
+    patch_tracked(site, expect, code, nops).is_some()
+}
+
+pub(crate) struct Patch {
+    site: u64,
+    previous: u64,
+    installed: u64,
+    pub(crate) trampoline: u64,
+}
+
+impl Patch {
+    pub(crate) fn restore(self) -> bool {
+        unsafe { store_checked(self.site, self.previous, Some(self.installed)) }
+    }
+}
+
+pub(crate) fn patch_tracked(site: u64, expect: u64, code: impl FnOnce(u64, u64) -> Vec<u8>, nops: usize) -> Option<Patch> {
     if nops > 3 {
         log!("vmhook: invalid nops count {nops} at {site:#x}");
-        return false;
+        return None;
     }
     if read::<u64>(site) != Some(expect) {
         log!("vmhook: unexpected bytes at {site:#x}; not hooking");
-        return false;
+        return None;
     }
-    let Some(t) = alloc_near(site) else { log!("vmhook: no memory near {site:#x}"); return false };
+    let Some(t) = alloc_near(site) else { log!("vmhook: no memory near {site:#x}"); return None };
     let c = code(t, site + 5 + nops as u64);
     if c.len() > 0x1000 {
         log!("vmhook: trampoline too large ({} bytes) at {site:#x}", c.len());
         unsafe { VirtualFree(t as *mut _, 0, MEM_RELEASE) };
-        return false;
+        return None;
     }
     let Ok(rel) = i32::try_from(t as i64 - (site as i64 + 5)) else {
         unsafe { VirtualFree(t as *mut _, 0, MEM_RELEASE) };
-        return false;
+        return None;
     };
     unsafe {
         std::ptr::copy_nonoverlapping(c.as_ptr(), t as *mut u8, c.len());
@@ -86,11 +103,12 @@ pub(crate) fn patch_with(site: u64, expect: u64, code: impl FnOnce(u64, u64) -> 
     for k in 0..nops {
         b[5 + k] = 0x90;
     }
-    if !unsafe { store_code(site, u64::from_le_bytes(b)) } {
+    let installed = u64::from_le_bytes(b);
+    if !unsafe { store_checked(site, installed, Some(expect)) } {
         unsafe { VirtualFree(t as *mut _, 0, MEM_RELEASE) };
-        return false;
+        return None;
     }
-    true
+    Some(Patch { site, previous: expect, installed, trampoline: t })
 }
 static IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
 static SEEN: Mutex<Option<HashMap<u64, (u64, [u64; 4], u64)>>> = Mutex::new(None);
@@ -261,6 +279,10 @@ pub(crate) unsafe fn poke_byte(at: u64, value: u8) -> bool {
 }
 
 pub(crate) unsafe fn store_code(at: u64, value: u64) -> bool {
+    unsafe { store_checked(at, value, None) }
+}
+
+unsafe fn store_checked(at: u64, value: u64, expected: Option<u64>) -> bool {
     let _guard = CODE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     // Wait briefly if a loader (e.g. tls::redirect) temporarily holds the image text writable.
     for _ in 0..100 {
@@ -277,6 +299,10 @@ pub(crate) unsafe fn store_code(at: u64, value: u64) -> bool {
         log!("vmhook: thread stayed inside patch range at {at:#x}; skipping patch");
         return false;
     };
+    // Another loader can change the entry while we're waiting to freeze it.
+    if expected.is_some_and(|old| read::<u64>(at) != Some(old)) {
+        return false;
+    }
     let page1 = at & !0xfff;
     let page2 = (at + 7) & !0xfff;
     let mut old1 = 0u32;

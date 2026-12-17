@@ -30,7 +30,8 @@ const AF_SECONDARY: u64 = 1;
 const BLEND_IN: f32 = 2.0;
 const BLEND_OUT: f32 = -2.0;
 const FAST_BLEND_OUT: f32 = -8.0;
-const SEATED_SETTLE: Duration = Duration::from_millis(450);
+/// Minimum hold-off before jamming after freshly entering a vehicle.
+const ENTRY_JAM_HOLD: Duration = Duration::from_secs(5);
 const INTERRUPT_COOLDOWN: Duration = Duration::from_millis(1500);
 
 #[repr(C)]
@@ -108,6 +109,7 @@ struct HeadbangState {
     requested_dicts: Vec<u32>,
     bad_dicts: Vec<u32>,
     bad_clips: Vec<ClipChoice>,
+    seated_key: Option<([u64; 2], [u64; 2])>,
     seated_since: Option<Instant>,
     interrupted_until: Option<Instant>,
     rng: u32,
@@ -124,12 +126,44 @@ impl HeadbangState {
             requested_dicts: Vec::new(),
             bad_dicts: Vec::new(),
             bad_clips: Vec::new(),
+            seated_key: None,
             seated_since: None,
             interrupted_until: None,
             rng: 0x9e37_79b9,
             logged_once: false,
             logged_fallback: false,
         }
+    }
+
+    /// Stamps a fresh seated timestamp only when the seated ped or vehicle
+    /// changes, so pause/radio gaps do not restart the entry hold-off.
+    fn note_seating(
+        &mut self,
+        ped: [u64; 2],
+        veh: [u64; 2],
+        now: Instant,
+    ) -> (Option<([u64; 2], ClipChoice)>, bool) {
+        let key = (ped, veh);
+        let mut stale = None;
+        if self.seated_key != Some(key) {
+            stale = self.active.take().map(|a| (a.ped, a.clip));
+            self.seated_key = Some(key);
+            self.seated_since = Some(now);
+            self.pending = None;
+            self.pending_since = None;
+            self.interrupted_until = None;
+        }
+        let since = *self.seated_since.get_or_insert(now);
+        (stale, now.saturating_duration_since(since) < ENTRY_JAM_HOLD)
+    }
+
+    fn clear_seating(&mut self) -> Option<([u64; 2], ClipChoice)> {
+        self.pending = None;
+        self.pending_since = None;
+        self.seated_key = None;
+        self.seated_since = None;
+        self.interrupted_until = None;
+        self.active.take().map(|a| (a.ped, a.clip))
     }
 
     fn next_u32(&mut self) -> u32 {
@@ -386,9 +420,7 @@ pub fn check_exit_fast() {
     if !sitting {
         {
             let mut st = STATE.lock().unwrap_or_else(|p| p.into_inner());
-            st.active = None;
-            st.pending = None;
-            st.seated_since = None;
+            st.clear_seating();
         }
         stop_anim_on_script_thread(ped, clip, FAST_BLEND_OUT);
     }
@@ -399,22 +431,40 @@ pub fn check_exit_fast() {
 pub fn tick(active: bool, ped: Option<[u64; 2]>, veh: Option<[u64; 2]>) {
     let style = crate::custom_radio::jam_style();
     let active = active && style != JamStyle::None;
-    let seat = if active && !crate::custom_radio::is_gameplay_paused() {
-        ped.zip(veh)
-            .filter(|&(_, v)| vehicle_eligible(v))
-            .and_then(|(p, v)| seated_front_seat(p, v))
-    } else {
-        None
-    };
+    let paused = active && crate::custom_radio::is_gameplay_paused();
+    let seated = ped
+        .zip(veh)
+        .filter(|&(_, v)| vehicle_eligible(v))
+        .and_then(|(p, v)| seated_front_seat(p, v));
+    let seat = if active && !paused { seated } else { None };
 
     let pad_action = crate::padmenu::take_vehicle_action(seat.is_some());
+    let now = Instant::now();
+
+    // Track the seated ped+vehicle even while paused or audio is inactive so
+    // the 5 s entry hold starts on entering the car, not on radio resume.
+    let (fresh_stop, holding_off) = match (seated, ped, veh) {
+        (Some(_), Some(p), Some(v)) => {
+            let mut st = STATE.lock().unwrap_or_else(|p| p.into_inner());
+            st.note_seating([p[0], p[1]], [v[0], v[1]], now)
+        }
+        _ => (None, false),
+    };
+    if let Some((old_ped, old_clip)) = fresh_stop {
+        stop_anim_on_script_thread(old_ped, old_clip, FAST_BLEND_OUT);
+    }
+
     let Some(seat) = seat else {
         let to_stop = {
             let mut st = STATE.lock().unwrap_or_else(|p| p.into_inner());
-            st.pending = None;
-            st.seated_since = None;
-            st.interrupted_until = None;
-            st.active.take().map(|a| (a.ped, a.clip))
+            if seated.is_none() {
+                st.clear_seating()
+            } else {
+                st.pending = None;
+                st.pending_since = None;
+                st.interrupted_until = None;
+                st.active.take().map(|a| (a.ped, a.clip))
+            }
         };
         if let Some((old_ped, old_clip)) = to_stop {
             stop_anim_on_script_thread(old_ped, old_clip, FAST_BLEND_OUT);
@@ -423,7 +473,6 @@ pub fn tick(active: bool, ped: Option<[u64; 2]>, veh: Option<[u64; 2]>) {
     };
 
     let ped = ped.unwrap();
-    let now = Instant::now();
 
     // A queued interaction may never interrupt the infinite secondary loop.
     // Yield only our clip, including while its replacement is streaming.
@@ -441,66 +490,54 @@ pub fn tick(active: bool, ped: Option<[u64; 2]>, veh: Option<[u64; 2]>) {
         return;
     }
 
-    let (need_pick, old_to_stop, pending_choice) = {
+    if holding_off {
         let mut st = STATE.lock().unwrap_or_else(|p| p.into_inner());
-        let ped_changed = st.active.as_ref().is_some_and(|a| a.ped != ped);
-        if ped_changed {
-            let old = st.active.take().map(|a| (a.ped, a.clip));
-            st.pending = None;
-            st.seated_since = Some(now);
-            st.interrupted_until = None;
-            (false, old, None)
-        } else {
-            let since = *st.seated_since.get_or_insert(now);
-            if now.saturating_duration_since(since) < SEATED_SETTLE {
-                st.pending = None;
-                return;
-            }
-            if st.interrupted_until.is_some_and(|u| now < u) {
-                return;
-            }
-            if let Some(pending) = st.pending {
-                if pending.0 != seat {
-                    st.pending = None;
-                    (true, None, None)
-                } else {
-                    (false, None, Some(pending.1))
-                }
-            } else if let Some(cur) = st.active.as_mut() {
-                let seat_changed = cur.seat != seat;
-                let rotate_due = now >= cur.next_rotate_at;
-                let grace_elapsed = now.saturating_duration_since(cur.started_at) >= Duration::from_millis(500);
-                let playing = is_playing_anim(ped, cur.clip);
-                if playing {
-                    cur.confirmed = true;
-                }
-                let interrupted = grace_elapsed && !playing;
-                if interrupted && !seat_changed {
-                    let never_played = !cur.confirmed;
-                    let clip = cur.clip;
-                    st.active = None;
-                    st.pending = None;
-                    if never_played {
-                        // Clip missing from the dict: blacklist and repick now.
-                        if !st.bad_clips.contains(&clip) {
-                            st.bad_clips.push(clip);
-                        }
-                    } else {
-                        st.interrupted_until = Some(now + INTERRUPT_COOLDOWN);
-                    }
-                    return;
-                }
-                (seat_changed || rotate_due, None, None)
-            } else {
-                (true, None, None)
-            }
-        }
-    };
-
-    if let Some((old_ped, old_clip)) = old_to_stop {
-        stop_anim_on_script_thread(old_ped, old_clip, FAST_BLEND_OUT);
+        st.pending = None;
+        st.pending_since = None;
         return;
     }
+
+    let (need_pick, pending_choice) = {
+        let mut st = STATE.lock().unwrap_or_else(|p| p.into_inner());
+        if st.interrupted_until.is_some_and(|u| now < u) {
+            return;
+        }
+        if let Some(pending) = st.pending {
+            if pending.0 != seat {
+                st.pending = None;
+                (true, None)
+            } else {
+                (false, Some(pending.1))
+            }
+        } else if let Some(cur) = st.active.as_mut() {
+            let seat_changed = cur.seat != seat;
+            let rotate_due = now >= cur.next_rotate_at;
+            let grace_elapsed = now.saturating_duration_since(cur.started_at) >= Duration::from_millis(500);
+            let playing = is_playing_anim(ped, cur.clip);
+            if playing {
+                cur.confirmed = true;
+            }
+            let interrupted = grace_elapsed && !playing;
+            if interrupted && !seat_changed {
+                let never_played = !cur.confirmed;
+                let clip = cur.clip;
+                st.active = None;
+                st.pending = None;
+                if never_played {
+                    // Clip missing from the dict: blacklist and repick now.
+                    if !st.bad_clips.contains(&clip) {
+                        st.bad_clips.push(clip);
+                    }
+                } else {
+                    st.interrupted_until = Some(now + INTERRUPT_COOLDOWN);
+                }
+                return;
+            }
+            (seat_changed || rotate_due, None)
+        } else {
+            (true, None)
+        }
+    };
 
     if !need_pick && pending_choice.is_none() {
         return;
@@ -591,7 +628,7 @@ pub fn stop() {
         let mut st = STATE.lock().unwrap_or_else(|p| p.into_inner());
         st.pending = None;
         st.pending_since = None;
-        st.seated_since = None;
+        // Keep seated_key/seated_since so a stop/restart is not a fresh entry.
         st.interrupted_until = None;
         st.logged_once = false;
         let active = st.active.take().map(|a| (a.ped, a.clip));
@@ -613,8 +650,9 @@ pub fn stop() {
 
 #[cfg(test)]
 mod tests {
-    use super::ScriptedAnimArgs;
+    use super::{ENTRY_JAM_HOLD, HeadbangState, ScriptedAnimArgs};
     use std::mem::{offset_of, size_of};
+    use std::time::{Duration, Instant};
 
     #[test]
     fn scripted_anim_args_layout_matches_engine() {
@@ -626,6 +664,40 @@ mod tests {
         assert_eq!(offset_of!(ScriptedAnimArgs, anim_flags), 0x38);
         assert_eq!(offset_of!(ScriptedAnimArgs, secondary_flags), 0x40);
         assert_eq!(offset_of!(ScriptedAnimArgs, blend_out_2), 0x50);
+    }
+
+    #[test]
+    fn entry_hold_delays_jam_after_fresh_vehicle_entry() {
+        let mut st = HeadbangState::new();
+        let start = Instant::now();
+        let ped = [1, 0];
+        let veh_a = [2, 0];
+        let veh_b = [3, 0];
+
+        let (_, hold) = st.note_seating(ped, veh_a, start);
+        assert!(hold);
+        let (_, hold) = st.note_seating(ped, veh_a, start + Duration::from_millis(4_999));
+        assert!(hold);
+        let (_, hold) = st.note_seating(ped, veh_a, start + ENTRY_JAM_HOLD);
+        assert!(!hold);
+
+        // Staying in the same car does not restart the hold (pause/radio gap).
+        let later = start + ENTRY_JAM_HOLD + Duration::from_secs(30);
+        let (_, hold) = st.note_seating(ped, veh_a, later);
+        assert!(!hold);
+
+        // A different vehicle is a fresh entry.
+        let (_, hold) = st.note_seating(ped, veh_b, later);
+        assert!(hold);
+        let (_, hold) = st.note_seating(ped, veh_b, later + Duration::from_millis(4_999));
+        assert!(hold);
+        let (_, hold) = st.note_seating(ped, veh_b, later + ENTRY_JAM_HOLD);
+        assert!(!hold);
+
+        // Leaving and re-entering the same vehicle restarts the hold.
+        let _ = st.clear_seating();
+        let (_, hold) = st.note_seating(ped, veh_b, later + ENTRY_JAM_HOLD + Duration::from_secs(10));
+        assert!(hold);
     }
 }
 

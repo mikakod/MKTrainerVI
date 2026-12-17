@@ -101,7 +101,7 @@ pub fn spawn(g: &Game) {
         }
         return;
     };
-    let Some(model) = crate::spawn::model_by_hash(g, hash) else { return log!("props: {name}: model {hash:#x} not in this build") };
+    let Some(model) = world_model(g, hash) else { return log!("props: {name}: model {hash:#x} not in this build") };
     let (Ok(ped), Some(mi)) = (player_ped(g), crate::spawn::model_info(g, model)) else { return };
     let (Some(me), Some(rot)) = (world_position(ped), read::<[[f32; 4]; 3]>(ped + 0x40)) else { return };
     if !me.iter().all(|x| x.is_finite()) || !rot[1][0].is_finite() || !rot[1][1].is_finite() {
@@ -153,6 +153,8 @@ impl WorldModel {
 }
 
 struct HarvestStore {
+    // Session-local hints only. Streaming can recycle a slot at any time.
+    slots: HashMap<u64, u32>,
     props: HashMap<u64, WorldModel>,
     buildings: HashMap<u64, WorldModel>,
     loaded: bool,
@@ -160,11 +162,46 @@ struct HarvestStore {
 
 static HARVEST: LazyLock<Mutex<HarvestStore>> = LazyLock::new(|| {
     Mutex::new(HarvestStore {
+        slots: HashMap::new(),
         props: HashMap::new(),
         buildings: HashMap::new(),
         loaded: false,
     })
 });
+
+fn resolve_slot(hash: u64, hint: Option<u32>, lookup: impl FnOnce() -> Option<u32>,
+    current: impl Fn(u32) -> Option<u64>) -> Option<u32> {
+    if hash == 0 { return None; }
+    let matches = |&slot: &u32| current(slot) == Some(hash);
+    hint.filter(matches).or_else(|| lookup().filter(matches))
+}
+
+pub(crate) fn world_model(g: &Game, hash: u64) -> Option<u32> {
+    let hint = HARVEST.lock().unwrap_or_else(|p| p.into_inner()).slots.get(&hash).copied();
+    let model = resolve_slot(hash, hint, || crate::spawn::model_by_hash(g, hash), |slot| {
+        read::<u64>(crate::spawn::model_info(g, slot)? + 0x60)
+    });
+    if model.is_none() {
+        log!("props: model lookup failed for {hash:016x} (slot {hint:?})");
+    }
+    model
+}
+
+// Cached objects may be registered without a nearby instance in an entity pool.
+pub(crate) fn index_cached_models(g: &Game) {
+    let wanted: HashSet<_> = {
+        let store = HARVEST.lock().unwrap_or_else(|p| p.into_inner());
+        store.props.keys().chain(store.buildings.keys()).copied().collect()
+    };
+    if wanted.is_empty() { return; }
+    let mut slots = HashMap::new();
+    crate::spawn::for_each_model(g, |slot, mi| {
+        if let Some(hash) = read::<u64>(mi + 0x60).filter(|h| wanted.contains(h)) {
+            slots.insert(hash, slot);
+        }
+    });
+    HARVEST.lock().unwrap_or_else(|p| p.into_inner()).slots.extend(slots);
+}
 
 fn parse_dims(s: &str) -> Option<[f32; 3]> {
     let mut it = s.split('x').filter_map(|x| x.trim().parse::<f32>().ok());
@@ -428,6 +465,7 @@ fn collect_pool_archetypes(g: &Game, pool_idx: u64, out: &mut HashSet<u64>) {
 
 fn inspect_archetypes(
     archs: &HashSet<u64>,
+    slots: &mut HashMap<u64, u32>,
     weapon_vt: u64,
     known_peds: &HashSet<u64>,
     min_size: f32,
@@ -471,6 +509,10 @@ fn inspect_archetypes(
         if size <= min_size || size > max_size || dims[2] <= min_h || dims[2] > max_size {
             continue;
         }
+        let slot = u32::from_le_bytes(b[0x5c..0x60].try_into().unwrap()) & 0x3f_ffff;
+        if slot != 0x3f_ffff {
+            slots.insert(hash, slot);
+        }
         let name = world_name(hash);
         out.push(WorldModel {
             hash,
@@ -502,14 +544,16 @@ pub fn harvest_world(g: &Game) -> (Option<Vec<WorldModel>>, Option<Vec<WorldMode
     let weapon_vt = g.base + g.build.offsets.weapon_model_vt;
     let known_peds: HashSet<u64> = crate::people::models().into_iter().map(|(h, _)| h).collect();
 
-    let found_props = inspect_archetypes(&prop_archs, weapon_vt, &known_peds, 0.05, 120.0, 0.02);
-    let found_bldgs = inspect_archetypes(&bldg_archs, weapon_vt, &known_peds, 0.5, 150.0, 0.5);
+    let mut slots = HashMap::new();
+    let found_props = inspect_archetypes(&prop_archs, &mut slots, weapon_vt, &known_peds, 0.05, 120.0, 0.02);
+    let found_bldgs = inspect_archetypes(&bldg_archs, &mut slots, weapon_vt, &known_peds, 0.5, 150.0, 0.5);
     if crate::stopping() {
         return (None, None);
     }
 
     let (added_p, added_b, out_p, out_b) = {
         let mut store = HARVEST.lock().unwrap_or_else(|p| p.into_inner());
+        store.slots.extend(slots);
         let ap = merge_into(&mut store.props, found_props);
         let ab = merge_into(&mut store.buildings, found_bldgs);
         let op = if ap > 0 {
@@ -551,6 +595,16 @@ pub fn harvest_world(g: &Game) -> (Option<Vec<WorldModel>>, Option<Vec<WorldMode
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn world_spawn_checks_full_id_and_recovers_from_recycled_slots() {
+        let hash = 0x1010e9db870a051c;
+        let current = |slot| match slot { 1 => Some(hash + 1), 2 => Some(hash), _ => None };
+        assert_eq!(resolve_slot(hash, Some(2), || panic!("already registered"), current), Some(2));
+        assert_eq!(resolve_slot(hash, Some(1), || Some(2), current), Some(2));
+        assert_eq!(resolve_slot(hash, None, || Some(1), current), None);
+        assert_eq!(resolve_slot(hash, Some(3), || None, current), None);
+    }
 
     #[test]
     fn cache_roundtrip_and_merge() {

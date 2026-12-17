@@ -1,5 +1,13 @@
 MKTrainerVI
 
+0.1.2
+- Fitness & Stats (Experimental): edit Strength, Cardio and Focus levels, points and workouts under Character, review changes and confirm twice. Includes Physical Attributes, five named level presets per character (saved in trainer settings), temporary snapshots with undo, Compare Characters, and optional Prevent Decay, Lock Level or Freeze Progress controls. Changing weight leaves training progress intact and Body uses the same muscle rules. Back up your save first.
+- Criminal Profile (Experimental): choose Jason's or Lucia's profile, preview a target tier or score, apply it once, clear Irredeemable, block future locks or hold the current tier. Natural stops controls and keeps current values. Previous saved profile overrides are ignored. Back up your save first.
+- Weapon List: browse and search stock weapons plus 130 experimental unique variants under Weapons. Selecting a weapon keeps your other weapons; pressing Right twice allows replacing one when the wheel is full. Saved loadouts now store base weapons you carry only.
+- Crowd Outfits: under NPCs, change clothing on nearby adult NPCs inside a chosen Clothing Range (default 20 m). Remove all clothes, remove one more piece at a time, or restore removed items while those NPCs are still loaded. The player and mission or story characters are excluded.
+- Paint Studio: Load Current Vehicle starts on the fitted paint colour, keeps unknown colours selectable, and reports how many colours and finishes are available. Many more vehicle part and livery names are included.
+- Fixes: Custom Radio headbanging waits a few seconds after entering a vehicle before starting, and its volume row adjusts both ways with Left / Right. Restore All Clothes never starts a removal; removing, restoring or applying saved clothes checks the result, keeps recovery available if a restore only partly succeeds, and saves the replacement before removing old layers. Reset Everything restores removed clothes. Props and Buildings spawns are more reliable when the world streams, recycles objects or uses cached models. Improved compatibility with ViceHook and other script hooks, with safer cleanup on unload or reload. Garage > Claim Vehicle has been removed for now because it needs more work before it can work reliably.
+
 0.1.1
 - The trainer DLL is about 5.7 MB smaller and still includes all 186,847 world model names. No extra downloads are needed.
 

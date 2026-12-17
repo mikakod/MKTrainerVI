@@ -4,6 +4,11 @@ use crate::lang::tr;
 use crate::locate::Game;
 use crate::log;
 use crate::mem::read;
+#[path = "profile_menu.rs"]
+mod profile_menu;
+use profile_menu::Item as ProfileItem;
+#[path = "training_menu.rs"]
+mod training_menu;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread::JoinHandle;
@@ -367,6 +372,24 @@ pub(crate) enum Kind {
     Person,
     Song,
     Place,
+    Weapon,
+}
+
+const CATALOG_COUNT: usize = Kind::Weapon as usize + 1;
+const WEAPON_LIST: usize = 288;
+
+impl Kind {
+    fn action(self) -> usize {
+        match self {
+            Self::Prop => 0,
+            Self::Building => 1,
+            Self::Vehicle => 2,
+            Self::Person => 45,
+            Self::Song => 125,
+            Self::Place => 212,
+            Self::Weapon => WEAPON_LIST,
+        }
+    }
 }
 
 struct Entry {
@@ -386,7 +409,9 @@ enum Row {
     VarGroup(&'static str, usize),
     Car(usize),
     Section(usize),
-    Pick(usize, usize),
+    Bond(usize),
+    Profile(usize, ProfileItem),
+    Training(training_menu::Item),
     Search,
     Slot(usize),
     Build(usize, usize),
@@ -507,6 +532,12 @@ fn build_index(m: &Menu) -> Vec<Found> {
     let mk = |section: Option<usize>, row: Row| {
         let words = || {
             let mut label = row_view(row_label(m, &row)).0.to_lowercase();
+            if matches!(row, Row::Action(289 | 290)) {
+                label.push_str(" training strength cardio focus workouts gym points multiplier presets");
+            }
+            if matches!(row, Row::Action(291)) {
+                label.push_str(" fitness dashboard progress controls");
+            }
             if matches!(row, Row::Action(141)) {
                 label.push(' ');
                 label.push_str(&tr("No Rain").to_lowercase());
@@ -566,7 +597,7 @@ const OLD_SECTIONS: [(&str, &str, &[usize]); 28] = [
     ("Movement", "Noclip, Fly Speed, Return to Noclip Start, Fly (Jetpack)", &[TOGGLE + 23, 43, 100, TOGGLE + 39]),
     ("Camera & HUD", "First Person, Free Camera, Hide HUD, Ghost Mode, Ghost Observer, Remove Letterbox, Vignette", &[TOGGLE + 29, TOGGLE + 35, TOGGLE + 36, TOGGLE + 33, 162, TOGGLE + 42, TOGGLE + 43]),
     ("Special Ammo", "Incendiary Ammo, Explosive Ammo", &[TOGGLE + 37, TOGGLE + 10]),
-    ("Garage", "Summon Personal Vehicle, Claim, Call from Garage, Copy, Remove Owned Car, Remove Tracker, Autopilot to Waypoint", &[71, 22, 34, 20, 21, 32, 72]),
+    ("Garage", "Summon Personal Vehicle, Call from Garage, Copy, Remove Owned Car, Remove Tracker, Autopilot to Waypoint", &[71, 34, 20, 21, 32, 72]),
     ("Tuning & Repair", "Max Out Upgrades, Boost Forward, Refuel, Infinite Fuel, Invincible, Auto-Repair, Unlimited Nitrous", &[33, 37, 38, TOGGLE + 21, TOGGLE + 11, TOGGLE + 12, TOGGLE + 7]),
     ("Customization", "Auto-Clean, Max Dirt, Randomize Looks, Paint & Finish, Unique Look, Variants & Upgrades, Dirt Colour", &[TOGGLE + 13, 39, 19, 14, 15, 18, 16, 17, 12]),
     ("Controls", "Toggle Engine, Lights, Toggle All Doors, Hazard Lights, Speedometer", &[67, 68, 69, 70, TOGGLE + 31]),
@@ -592,24 +623,24 @@ const OLD_RADIO: [(&str, &str, &[usize]); 3] = [
 
 // Page IDs are saved in Favourites. Change display order without renumbering pages.
 const MAIN_ORDER: [usize; TOP] = [0, 8, 1, 3, 4, 2, 5, 6, 7, 9, 10];
-const SECTIONS: [(&str, &str, &[usize]); 60] = [
+const SECTIONS: [(&str, &str, &[usize]); 62] = [
     // 0..10: main pages in stable ID order
     ("Player", "Manage health, abilities, movement and player protections.", &[26, 29, 51, TOGGLE + 16, 28, TOGGLE + 3, 148, TOGGLE + 38, TOGGLE + 1, SUB + 11, SUB + 12, SUB + 13]),
     ("Vehicles", "Spawn, repair and customize vehicles or manage your garage.", &[30, 36, 2, 229, 3, 10, 40, SUB + 14, SUB + 16, SUB + 15, SUB + 49, SUB + 17, SUB + 52]),
     ("Police", "Control wanted levels, police behaviour and pursuits.", &[23, 24, 87, 25, 133, 137, SUB + 57, SUB + 58]),
     ("Teleport", "Travel to a waypoint, objective or saved location.", &[9, 53, SUB + 32, 7, 232, 231, 5, 279, 6, 74]),
-    ("Weapons", "Choose a loadout and adjust ammo and reload settings.", &[49, SUB + 29, 27, TOGGLE, TOGGLE + 37, TOGGLE + 10, TOGGLE + 24]),
+    ("Weapons", "Choose a loadout and adjust ammo and reload settings.", &[WEAPON_LIST, 49, SUB + 29, 27, TOGGLE, TOGGLE + 37, TOGGLE + 10, TOGGLE + 24]),
     ("Money", "Check your balance or change your cash and bank funds.", &[85, 13, TOGGLE + 30, 281, 282, 35, 86]),
     ("World", "Change the weather, manage crowds and build scenes.", &[SUB + 26, SUB + 21, SUB + 53, SUB + 23, SUB + 44, 0, 1, SUB + 22, 161]),
-    ("NPCs", "Spawn NPCs, manage bodyguards and direct nearby characters.", &[64, 45, 46, 44, 63, 89, 88, SUB + 30, 54, SUB + 59, SUB + 35, SUB + 31, 99]),
-    ("Character", "Switch characters and edit appearance or identity.", &[76, 77, 78, SUB + 18, SUB + 19, SUB + 20, SUB + 25, SUB + 51]),
+    ("NPCs", "Spawn NPCs, manage bodyguards and direct nearby characters.", &[64, 45, 46, 44, 63, 89, 88, SUB + 30, 54, SUB + 59, SUB + 61, SUB + 35, SUB + 31, 99]),
+    ("Character", "Switch characters and edit appearance or identity.", &[76, 77, 78, SUB + 18, SUB + 19, SUB + 20, SUB + 60, SUB + 25, SUB + 51]),
     ("Radio", "Find songs, control playback and manage your music library.", &[117, 120, 151, 125, SUB + 27, SUB + 34, SUB + 28, SUB + 43, 128, 286]),
     ("Settings", "Configure controls, appearance, language and shortcuts.", &[98, SUB + 54, SUB + 55, SUB + 24, SUB + 56, SUB + 42, 80, 91]),
     // 11..20: player, vehicle and character tools
     ("Protections", "Bulletproof, Fireproof, Explosion-Proof, No Knockdown, No Fall Damage", &[TOGGLE + 19, TOGGLE + 20, TOGGLE + 4, TOGGLE + 18, TOGGLE + 2]),
     ("Movement", "Adjust ground speed, fly with Noclip or use the jetpack.", &[164, TOGGLE + 23, 43, 100, TOGGLE + 39]),
     ("Camera & HUD", "First Person, First Person in Vehicles, Free Camera, Hide HUD, Ghost Mode, Ghost Observer, Remove Letterbox, Vignette", &[TOGGLE + 29, TOGGLE + 44, TOGGLE + 35, TOGGLE + 36, TOGGLE + 33, 162, TOGGLE + 42, TOGGLE + 43]),
-    ("Garage", "Summon Personal Vehicle, Claim, Call from Garage, Copy, Remove Owned Car, Remove Tracker", &[71, 22, 34, 20, 21, 32]),
+    ("Garage", "Summon Personal Vehicle, Call from Garage, Copy, Remove Owned Car, Remove Tracker", &[71, 34, 20, 21, 32]),
     ("Performance & Repair", "Max Out Upgrades, Refuel, Infinite Fuel, Invincible, Auto-Repair, Unlimited Nitrous", &[33, 38, TOGGLE + 21, TOGGLE + 11, TOGGLE + 12, TOGGLE + 7]),
     ("Customization", "Parts, liveries, paint, finishes, dirt and alternate looks", &[SUB + 47, SUB + 48, 14, 15, 19, 18, 12, TOGGLE + 13, 39, 16, 17]),
     ("Vehicle Controls", "Autopilot to Waypoint, Toggle Engine, Lights, Toggle All Doors, Hazard Lights, Speedometer", &[72, 67, 68, 69, 70, TOGGLE + 31]),
@@ -665,6 +696,8 @@ const SECTIONS: [(&str, &str, &[usize]); 60] = [
     ("Police Behaviour", "Adjust pursuit difficulty, random patrols and who ignores you.", &[135, 136, TOGGLE + 9, TOGGLE + 17]),
     ("Suspect Settings", "Set or lock suspect stars and frame the nearest NPC.", &[52, TOGGLE + 26, 134]),
     ("Nearby Outfits", "Targets the last NPC spawned within 10 m, otherwise the closest within 3 m.", &[57, 58, 59]),
+    ("Fitness & Stats", "Review strength, cardio and focus for both characters. Keep a separate save before editing.", &[289, 290, 291]),
+    ("Crowd Outfits", "Change clothing for nearby adult NPCs. Mission and story characters are excluded.", &[292, 293, 294, 295]),
 ];
 
 fn parent(k: usize) -> Option<usize> {
@@ -697,8 +730,8 @@ fn var_group(v: &(String, u32, bool)) -> &'static str {
     }
 }
 
-  const ROOT: [&str; 288] = [
-    "Props", "Buildings", "Spawn Vehicle", "Bring Nearest Vehicle", "Delete Last Spawned Vehicle", "Teleport Forward", "Teleport Up 20m", "Saved Positions", "(retired: Go to saved position)", "Teleport to Waypoint", "Warp Into Last Spawn", "Delete All Spawned Vehicles", "Dirt Colour", "Fill Wallet", "Next Paint Colour", "Next Paint Finish", "Respawn as Next Variant", "Respawn with Next Upgrade", "Next Unique Look", "Randomize Looks", "Copy Owned Car to Free Garage", "Remove Owned Car", "Claim Vehicle", "Clear Wanted Level & Heat", "Wanted Level +1", "Never Wanted",
+const ROOT: [&str; 297] = [
+    "Props", "Buildings", "Spawn Vehicle", "Bring Nearest Vehicle", "Delete Last Spawned Vehicle", "Teleport Forward", "Teleport Up 20m", "Saved Positions", "(retired: Go to saved position)", "Teleport to Waypoint", "Warp Into Last Spawn", "Delete All Spawned Vehicles", "Dirt Colour", "Fill Wallet", "Next Paint Colour", "Next Paint Finish", "Respawn as Next Variant", "Respawn with Next Upgrade", "Next Unique Look", "Randomize Looks", "Copy Owned Car to Free Garage", "Remove Owned Car", "(retired: Claim Vehicle)", "Clear Wanted Level & Heat", "Wanted Level +1", "Never Wanted",
     "God Mode", "Infinite Ammo", "Infinite Stamina", "Heal", "Repair Vehicle", "Time of Day",
     "Remove Tracker", "Max Out Upgrades", "Call Vehicle from Garage", "Fill Bank",
     "Flip Upright", "Boost Forward", "Refuel", "Max Dirt",
@@ -786,6 +819,10 @@ fn var_group(v: &(String, u32, bool)) -> &'static str {
     "Ignite Nearby NPCs", "Ignition Range", "Ignite Nearby NPCs",
     "Radio with Engine Off",
     "Button Icons",
+    "Weapon List",
+    "Jason's Training", "Lucia's Training", "Compare Characters",
+    "Clothing Range", "Remove All Clothes", "Remove Next Piece", "Restore All Clothes",
+    "(retired)",
 ];
 
 const PROMPT_STYLES: [&str; 4] = ["Auto", "PC", "PlayStation", "Xbox"];
@@ -804,6 +841,19 @@ fn step_prompt_style(next: bool) -> String {
     let index = step1(PROMPT_STYLE.load(Ordering::Relaxed) + 1, PROMPT_STYLES.len(), next) - 1;
     PROMPT_STYLE.store(index, Ordering::Relaxed);
     format!("{}: {}", tr(ROOT[287]), tr(PROMPT_STYLES[index]))
+}
+
+static CLOTHING_RANGE: AtomicUsize = AtomicUsize::new(3);
+const CLOTHING_STEPS: usize = 20;
+
+fn clothing_metres() -> usize {
+    (CLOTHING_RANGE.load(Ordering::Relaxed) + 1) * 5
+}
+
+fn step_clothing_range(next: bool) -> String {
+    let index = step1(CLOTHING_RANGE.load(Ordering::Relaxed) + 1, CLOTHING_STEPS, next) - 1;
+    CLOTHING_RANGE.store(index, Ordering::Relaxed);
+    format!("{}: {} m", tr(ROOT[292]), clothing_metres())
 }
 
 const IGNITE_RANGES: [usize; 5] = [5, 10, 25, 50, 100];
@@ -1100,10 +1150,11 @@ struct Menu {
     scroll: Vec<usize>,
     search_first: usize,
     rows: Vec<Row>,
-    cats: [Vec<Entry>; 6],
+    cats: [Vec<Entry>; CATALOG_COUNT],
     slots: bool,
     book: usize,
     confirm_build: Option<(usize, usize, bool, std::time::Instant)>,
+    confirm_weapon: Option<(usize, std::time::Instant)>,
     status: String,
     keys: [bool; 6],
     quick_down: bool,
@@ -1114,10 +1165,12 @@ struct Menu {
     cars: Option<(usize, Vec<(u64, String)>)>,
     section: Option<usize>,
     pick: Option<usize>,
+    profile: profile_menu::Editor,
+    training: training_menu::Editor,
     index: Vec<Found>,
     search: Option<Search>,
     saved: bool,
-    recent: [Vec<usize>; 6],
+    recent: [Vec<usize>; CATALOG_COUNT],
     in_recent: bool,
     renaming: Option<(usize, String)>,
     capturing: Option<usize>,
@@ -1237,6 +1290,7 @@ pub(crate) fn preload_world_models(g: &Game) {
         crate::guard("world model harvest", || {
             let (p, b) = crate::props::harvest_world(&g_copy);
             apply_world_models(p, b);
+            crate::props::index_cached_models(&g_copy);
         });
         WORLD_SCANNING.store(false, Ordering::SeqCst);
     });
@@ -1517,7 +1571,7 @@ fn vehicle_catalog(kept: Option<Vec<Entry>>) -> (Vec<Entry>, bool) {
     crate::vehicles::load_cache().map(|c| (vehicle_entries(c), true)).unwrap_or((Vec::new(), false))
 }
 
-fn load_catalogs() -> [Vec<Entry>; 6] {
+fn load_catalogs() -> [Vec<Entry>; CATALOG_COUNT] {
     let no_parts = |n: &str| !["_lod", "slod", "proxy", "_shad", "decal", "gi_"].iter().any(|k| n.contains(k));
     let mut props = load("names.txt", Kind::Prop, |n, s| no_parts(n) && s > 0.05);
     let mut buildings = load("names2.txt", Kind::Building, |n, s| no_parts(n) && s > 0.5);
@@ -1537,6 +1591,7 @@ fn load_catalogs() -> [Vec<Entry>; 6] {
         people(),
         song_entries(),
         place_entries(),
+        weapon_entries(),
     ];
     log!(
         "menu: {} props, {} buildings, {} vehicles, {} people, {} songs, {} locations",
@@ -1548,6 +1603,20 @@ fn load_catalogs() -> [Vec<Entry>; 6] {
         cats[5].len()
     );
     cats
+}
+
+fn weapon_entries() -> Vec<Entry> {
+    crate::loadouts::WEAPONS.iter().enumerate().map(|(i, w)| {
+        let mut path = match w.group {
+            Some(group) => vec![tr("Unique Weapons").into(), tr(group).into()],
+            None => Vec::new(),
+        };
+        if w.group.is_none() || w.group == Some("Named Weapons") {
+            path.push(tr(w.category).into());
+        }
+        path.push(w.name.into());
+        Entry { name: w.name.into(), hash: i as u64, size: 0.0, path }
+    }).collect()
 }
 
 fn place_entries() -> Vec<Entry> {
@@ -1654,7 +1723,7 @@ fn open_quick(m: &mut Menu) {
 }
 
 fn opens_page(row: &Row) -> bool {
-    matches!(row, Row::Section(_) | Row::Action(0..=2 | 236 | 237 | 7 | 45 | 125 | 127 | 212 | 20 | 21 | 34 | 50 | 65 | 79 | 89 | CARS | OUTFITS | HISTORY | FAVOURITES))
+    matches!(row, Row::Section(_) | Row::Action(0..=2 | 236 | 237 | 7 | 45 | 125 | 127 | 212 | WEAPON_LIST | 20 | 21 | 34 | 50 | 65 | 79 | 89 | 289..=291 | CARS | OUTFITS | HISTORY | FAVOURITES))
 }
 
 fn rebuild(m: &mut Menu) {
@@ -1662,7 +1731,13 @@ fn rebuild(m: &mut Menu) {
         MONEY_DIRTY.store(true, Ordering::Relaxed);
     }
     if let Some(w) = m.pick {
-        m.rows = (0..5).map(|k| Row::Pick(w, k)).collect();
+        m.rows = if w == 0 {
+            (0..=crate::character::STATES.len()).map(Row::Bond).collect()
+        } else if w >= 3 {
+            m.training.rows()
+        } else {
+            profile_menu::ROWS.into_iter().map(|item| Row::Profile(w - 1, item)).collect()
+        };
         return;
     }
     if m.slots {
@@ -1786,16 +1861,20 @@ fn row_label(m: &Menu, r: &Row) -> String {
             format!("{}: {} / {pages}", tr("Page"), m.track_page % pages + 1)
         }
         Row::Car(k) => m.cars.as_ref().and_then(|c| c.1.get(*k)).map_or(String::new(), |c| c.1.clone()),
-        Row::Pick(w, k) => {
+        Row::Profile(_, item) => item.name().into(),
+        Row::Training(item) => item.name().into(),
+        Row::Bond(k) => {
             let h = *HERE.lock().unwrap_or_else(|p| p.into_inner());
-            let (name, active) = match (*w, k.checked_sub(1)) {
-                (_, None) => (tr("Natural (game decides)"), if *w == 0 { crate::character::BOND.load(Ordering::Relaxed) } else { crate::character::TEMPER[*w - 1].load(Ordering::Relaxed) } == 0),
-                (0, Some(s)) => (if s == 1 && h.partners { "Partners in Crime" } else { crate::character::STATES[s] }, crate::character::BOND.load(Ordering::Relaxed) == *k),
-                (_, Some(t)) => (crate::character::TEMPERS[t], crate::character::TEMPER[*w - 1].load(Ordering::Relaxed) == *k),
+            let active = crate::character::BOND.load(Ordering::Relaxed) == *k;
+            let name = match k.checked_sub(1) {
+                None => tr("Natural (game decides)"),
+                Some(1) if h.partners => "Partners in Crime",
+                Some(s) => crate::character::STATES[s],
             };
             if active { format!("{name}: on") } else { name.into() }
         }
         Row::Action(i) => match *i {
+            292 => format!("{}: {} m", tr(ROOT[*i]), clothing_metres()),
             283 | 284 => format!("{}: {} m", tr(ROOT[*i]), ignite_metres()),
             5 | 279 => format!("{}: {} m", tr(ROOT[*i]), forward_metres()),
             280 => pause_label(),
@@ -1820,9 +1899,13 @@ fn row_label(m: &Menu, r: &Row) -> String {
             },
             125 => format!("{}  \u{25b8}  ({})", tr(ROOT[125]), m.cats[Kind::Song as usize].len()),
             212 => format!("{}  \u{25b8}  ({})", tr(ROOT[212]), m.cats[Kind::Place as usize].len()),
+            WEAPON_LIST => format!("{}  \u{25b8}  ({})", tr(ROOT[WEAPON_LIST]), m.cats[Kind::Weapon as usize].len()),
             CARS | OUTFITS | HISTORY | FAVOURITES | 7 | 20 | 21 | 34 | 89 | 127 => format!("{}  \u{25b8}", tr(ROOT[*i])),
             50 => format!("{}: {}  \u{25b8}", tr(ROOT[50]), HERE.lock().unwrap_or_else(|p| p.into_inner()).bond),
-            65 | 79 => format!("{}: {}  \u{25b8}", tr(ROOT[*i]), HERE.lock().unwrap_or_else(|p| p.into_inner()).tempers[usize::from(*i == 79)]),
+            65 | 79 => {
+                let live = HERE.lock().unwrap_or_else(|p| p.into_inner()).tempers[usize::from(*i == 79)];
+                format!("{}: {}  \u{25b8}", tr(ROOT[*i]), live.map_or(tr("Unavailable"), crate::profile::Live::label))
+            }
             25 => format!("{}: {}", tr(ROOT[25]), if crate::wanted::NEVER.load(std::sync::atomic::Ordering::Relaxed) { tr("on") } else { tr("off") }),
             26..=28 => {
                 let f = [&crate::player::GOD, &crate::player::AMMO, &crate::player::STAMINA][*i - 26];
@@ -1839,7 +1922,8 @@ fn row_label(m: &Menu, r: &Row) -> String {
             90 => tr("Restore All Clothes").into(),
             83 => crate::jiggle::label(0),
             84 => crate::jiggle::label(1),
-            94..=96 => crate::body::label(*i - 94),
+            289 | 290 => format!("{}: {}  ▸", tr(ROOT[*i]), training_menu::lead_label(*i - 289)),
+            291 => format!("{}  ▸", tr(ROOT[*i])),
             i if key_bind(i).is_some() => {
                 let val = if m.capturing == Some(i) {
                     tr("Press key...").to_string()
@@ -2032,12 +2116,22 @@ fn spawn_configured(g: &Game, kind: Kind, name: &str, hash: u64, size: f32, opti
 fn spawn_target(g: &Game, kind: Kind, name: &str, hash: u64, size: f32, options: Option<crate::spawn::VehicleOptions>) -> SpawnOutcome {
     use SpawnOutcome::{Drivable, Message};
     let Some((_, p, f)) = me(g) else { return Message("no player".into()) };
-    let Some(model) = crate::spawn::model_by_hash(g, hash) else { return Message(format!("{name}: not in this build")) };
+    let model = match kind {
+        Kind::Prop | Kind::Building => crate::props::world_model(g, hash),
+        _ => crate::spawn::model_by_hash(g, hash),
+    };
+    let Some(model) = model else {
+        return Message(if matches!(kind, Kind::Prop | Kind::Building) {
+            format!("{name}: model unavailable")
+        } else {
+            format!("{name}: not in this build")
+        });
+    };
     let ahead = match kind {
         Kind::Prop => 1.5 + size / 2.0,
         Kind::Building => 6.0 + size / 2.0,
         Kind::Vehicle | Kind::Person => 2.5 + size / 2.0,
-        Kind::Song | Kind::Place => 0.0,
+        Kind::Song | Kind::Place | Kind::Weapon => 0.0,
     };
     let centre = [p[0] + f[0] * ahead, p[1] + f[1] * ahead];
     if kind == Kind::Vehicle {
@@ -2125,7 +2219,8 @@ fn drain_radio() {
     }
 }
 
-fn start_clothes(g: &Game) -> String {
+fn start_clothes(g: &Game, restore_only: bool) -> String {
+    let request = crate::outfit::clothes_request(restore_only);
     {
         let mut j = CLOTHES_JOB.lock().unwrap_or_else(|p| p.into_inner());
         if j.busy {
@@ -2136,7 +2231,7 @@ fn start_clothes(g: &Game) -> String {
     }
     let g = *g;
     let t = std::thread::spawn(move || {
-        let s = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::outfit::toggle(&g))).unwrap_or_else(|_| "clothes change failed".into());
+        let s = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::outfit::change_clothes(&g, request))).unwrap_or_else(|_| "clothes change failed".into());
         log!("menu: {s}");
         let mut j = CLOTHES_JOB.lock().unwrap_or_else(|p| p.into_inner());
         j.busy = false;
@@ -2233,12 +2328,20 @@ fn menu_feedback_is_delayed_and_replaced_by_newer_actions() {
 }
 
 pub(crate) fn run_action(g: &Game, i: usize) -> String {
-    run_action_inner(g, i, false)
+    run_action_inner(g, i, false, None)
 }
 
-fn run_action_inner(g: &Game, i: usize, defer: bool) -> String {
+fn run_action_inner(g: &Game, i: usize, defer: bool, section: Option<usize>) -> String {
     if i == 287 {
         return step_prompt_style(true);
+    }
+    if i == 292 {
+        return step_clothing_range(true);
+    }
+    if (293..=295).contains(&i) {
+        use crate::outfit::CrowdAction::*;
+        let action = match i { 293 => All, 294 => Next, _ => Restore };
+        return crate::outfit::crowd(g, clothing_metres() as f32, action);
     }
     if i == 284 {
         return step_ignite(true);
@@ -2255,7 +2358,7 @@ fn run_action_inner(g: &Game, i: usize, defer: bool) -> String {
             start_variants(g, &mut MENU.lock().unwrap_or_else(|p| p.into_inner()));
             return tr("Scanning parts, try again shortly").into();
         }
-        return crate::workshop::run(g, i);
+        return crate::workshop::run(g, i, section == Some(48));
     }
     if i == 91 {
         static ARMED: Mutex<Option<std::time::Instant>> = Mutex::new(None);
@@ -2272,6 +2375,9 @@ fn run_action_inner(g: &Game, i: usize, defer: bool) -> String {
     }
     if i == 187 {
         return step_theme(true);
+    }
+    if i == 222 {
+        return crate::custom_radio::step_volume(true);
     }
     if i == 114 {
         let on = !crate::padmenu::enabled();
@@ -2388,8 +2494,7 @@ fn run_action_inner(g: &Game, i: usize, defer: bool) -> String {
         43 => crate::toggles::cycle_fly(),
         83 => crate::jiggle::cycle(g, 0),
         84 => crate::jiggle::cycle(g, 1),
-        94..=96 => crate::body::step(i - 94, true),
-        97 => crate::body::apply(g),
+        94..=97 | 289..=291 => tr("Open the editor to review changes.").into(),
         85 => {
             crate::wallet::refresh(g);
             crate::wallet::BALANCES.lock().unwrap_or_else(|p| p.into_inner()).clone()
@@ -2438,7 +2543,6 @@ fn run_action_inner(g: &Game, i: usize, defer: bool) -> String {
         219 => open_url(GITHUB_URL, "GitHub"),
         220 => open_url(KOFI_URL, "Ko-fi"),
         221 => crate::custom_radio::step_mode(true),
-        222 => crate::custom_radio::step_volume(true),
         223 => crate::custom_radio::toggle_shuffle(),
         224 => crate::custom_radio::toggle_subfolders(),
         225 => crate::custom_radio::toggle_spatial(),
@@ -2469,7 +2573,7 @@ fn run_action_inner(g: &Game, i: usize, defer: bool) -> String {
         57 => crate::outfit::next_outfit(g),
         58 => crate::outfit::remove_piece(g),
         59 => crate::outfit::put_back(g),
-        60 => start_clothes(g),
+        60 => start_clothes(g, false),
         61 => crate::outfit::toggle_guards(g),
         46 => crate::people::cycle_count(),
         47 => crate::people::bodyguards(g),
@@ -2540,10 +2644,6 @@ fn run_action_inner(g: &Game, i: usize, defer: bool) -> String {
             },
             None => "get in or next to a car first".into(),
         },
-        22 => match crate::spawn::nearest_vehicle(g, 3.0) {
-            Some(veh) => crate::garage::make_active(g, ped, veh).unwrap_or_else(|e| format!("not made yours: {e}")),
-            None => "get in a car first".into(),
-        },
         4 => if crate::spawn::delete_last_vehicle(g) { "removed last spawned vehicle".into() } else { "no spawned vehicle to remove".into() },
         5 | 6 => {
             let (e, car) = carried(g, ped);
@@ -2581,8 +2681,7 @@ fn run_action_inner(g: &Game, i: usize, defer: bool) -> String {
             if crate::spawn::give_cash(g, ped, n) { format!("wallet: +${n}") } else { "the wallet is already full".into() }
         }
         64 => quick_pick(true),
-        90 if !crate::outfit::active() => "you are dressed".into(),
-        90 => start_clothes(g),
+        90 => start_clothes(g, true),
         36..=39 => {
             if !crate::toggles::in_vehicle() {
                 return "get in a car first".into();
@@ -2741,6 +2840,7 @@ fn slider(i: usize) -> Option<(Option<usize>, usize)> {
     let at1 = |v: usize, n: usize| Some((v.checked_sub(1), n));
     match i {
         281 => at(BANK_PICK.load(Ordering::Relaxed), BANK_AMOUNTS.len()),
+        292 => at(CLOTHING_RANGE.load(Ordering::Relaxed), CLOTHING_STEPS),
         284 => at(IGNITE_PICK.load(Ordering::Relaxed), IGNITE_RANGES.len()),
         287 => at(PROMPT_STYLE.load(Ordering::Relaxed), PROMPT_STYLES.len()),
         279 => at(DISTANCE.load(Ordering::Relaxed), DISTANCES.len()),
@@ -2765,6 +2865,7 @@ fn slider(i: usize) -> Option<(Option<usize>, usize)> {
         177 => Some(crate::clothes::cat_slider()),
         178 => at(crate::clothes::item_index(), crate::clothes::item_count().max(1)),
         179 => at(crate::clothes::GENDER.load(Ordering::Relaxed), crate::clothes::GENDERS.len()),
+        222 => at(crate::custom_radio::VOLUME.load(Ordering::Relaxed) as usize, 101),
         228 => at(crate::custom_radio::JAM_STYLE.load(Ordering::Relaxed) as usize, crate::custom_radio::headbang::JamStyle::COUNT),
         t if t == TOGGLE + 5 || t == TOGGLE + 6 => at(toggles::LEVEL[t - TOGGLE - 5].load(Ordering::Relaxed) as usize, toggles::LEVELS.len()),
         t if t == TOGGLE + 43 => at(toggles::VIGNETTE.load(Ordering::Relaxed) as usize, toggles::VIGNETTES.len()),
@@ -2779,7 +2880,6 @@ fn slider(i: usize) -> Option<(Option<usize>, usize)> {
         46 => at(people::COUNT.load(Ordering::Relaxed), people::COUNTS.len()),
         66 => at(people::GUARD_COUNT.load(Ordering::Relaxed), people::GUARD_SIZES.len()),
         83 | 84 => at(jiggle::LEVEL[i - 83].load(Ordering::Relaxed), jiggle::LEVELS[i - 83]),
-        94..=96 => Some(crate::body::slider(i - 94)),
         42 => at(CORNER.load(Ordering::Relaxed), CORNERS.len()),
         187 => at(THEME.load(Ordering::Relaxed), THEMES.len()),
         98 => Some((Some(crate::lang::slider().0), crate::lang::slider().1)),
@@ -2817,6 +2917,7 @@ fn slide_back(g: &Game, i: usize) -> String {
     match i {
         281 => step_bank(false),
         279 => step_distance(false),
+        292 => step_clothing_range(false),
         284 => step_ignite(false),
         287 => step_prompt_style(false),
         268 | 269 | 272 | 274 | 276 => crate::workshop::step(i, false),
@@ -2840,6 +2941,7 @@ fn slide_back(g: &Game, i: usize) -> String {
         177 => crate::clothes::step_cat(false),
         178 => crate::clothes::step_item(false),
         179 => crate::clothes::step_gender(false),
+        222 => crate::custom_radio::step_volume(false),
         228 => crate::custom_radio::step_jam(false),
         t if t == TOGGLE + 5 || t == TOGGLE + 6 => toggles::prev_level(t - TOGGLE - 5),
         t if t == TOGGLE + 43 => toggles::step_vignette(false),
@@ -2854,7 +2956,6 @@ fn slide_back(g: &Game, i: usize) -> String {
         46 => people::prev_count(),
         66 => people::prev_guard_count(),
         83 | 84 => jiggle::prev(g, i - 83),
-        94..=96 => crate::body::step(i - 94, false),
         42 => {
             let c = (CORNER.load(Ordering::Relaxed) + CORNERS.len() - 1) % CORNERS.len();
             CORNER.store(c, Ordering::Relaxed);
@@ -2945,12 +3046,12 @@ struct Here {
     inside: bool,
     bond: &'static str,
     partners: bool,
-    tempers: [&'static str; 2],
+    tempers: [Option<crate::profile::Live>; 2],
     crime: usize,
     waypoint: bool,
     route: bool,
 }
-static HERE: Mutex<Here> = Mutex::new(Here { car: false, damaged: false, flipped: false, wanted: false, hurt: false, locked: false, inside: false, bond: "", partners: false, tempers: ["", ""], crime: 0, waypoint: false, route: false });
+static HERE: Mutex<Here> = Mutex::new(Here { car: false, damaged: false, flipped: false, wanted: false, hurt: false, locked: false, inside: false, bond: "", partners: false, tempers: [None; 2], crime: 0, waypoint: false, route: false });
 
 fn sense(g: &Game) -> Here {
     let near = crate::spawn::nearest_vehicle(g, 3.0);
@@ -2983,7 +3084,7 @@ fn sense(g: &Game) -> Here {
             inside: inside.is_some(),
             bond: crate::character::bond_label(),
             partners: crate::character::partners(),
-            tempers: [crate::character::temper_label(0), crate::character::temper_label(1)],
+            tempers: std::array::from_fn(|c| crate::profile::read(c, p)),
             crime: crate::wanted::crime_tier(p),
             waypoint: native(crate::scriptthread::IS_WAYPOINT_ACTIVE, &[]).is_some_and(|r| r[0] & 0xff != 0),
             route: crate::spawn::MISSION_GPS_SLOTS.iter().any(|&s| native(0xA622_71C0_366E_CBA9, &[s]).is_some_and(|r| r[0] & 0xff != 0)),
@@ -3251,6 +3352,12 @@ fn activation_key(m: &Menu, press: Option<Key>) -> Option<Key> {
     let row = m.sel.last().and_then(|&i| m.rows.get(i));
     if m.search.is_some() || m.renaming.is_some() { return None; }
     match row {
+        Some(Row::Action(WEAPON_LIST)) => None,
+        _ if m.at == Some(Kind::Weapon) => None,
+        Some(Row::Profile(_, ProfileItem::Score)) if k == 4 => Some(Key::Move(k)),
+        Some(Row::Profile(..)) => None,
+        Some(Row::Training(item)) if k == 4 && item.repeats() => Some(Key::Move(k)),
+        Some(Row::Training(_) | Row::Action(94..=97 | 289..=291)) => None,
         Some(Row::Action(4 | 11 | 35 | 74 | 86 | 99 | 161 | 281 | 282) | Row::Section(52)) => None,
         Some(Row::Action(238 | 246..=254 | 257 | 258)) => Some(Key::Move(k)),
         Some(Row::Action(267 | 270 | 271 | 273 | 275 | 277 | 278) | Row::Section(47..=49)) => None,
@@ -3261,6 +3368,15 @@ fn activation_key(m: &Menu, press: Option<Key>) -> Option<Key> {
 }
 
 pub fn tick(g: &Game) {
+    {
+        let m = MENU.lock().unwrap_or_else(|p| p.into_inner());
+        crate::training::show(m.open && (matches!(m.section, Some(20 | 60))
+            || matches!(m.pick, Some(3..=5)) || m.rows.iter().any(|r| matches!(r, Row::Action(94..=97 | 289..=291)))));
+    }
+    if let Some(msg) = crate::training::warning() {
+        publish_status(msg.into());
+        *TOAST_CLOSED.lock().unwrap_or_else(|p| p.into_inner()) = Some((msg.into(), std::time::Instant::now()));
+    }
     if is_open() {
         let visible = matches!(MENU.lock().unwrap_or_else(|p| p.into_inner()).section, Some(44..=46));
         crate::scene::show(visible);
@@ -3319,6 +3435,13 @@ pub fn tick(g: &Game) {
     {
         let mut m = MENU.lock().unwrap_or_else(|p| p.into_inner());
         let press = activation_key(&m, press);
+        if !matches!(press, None | Some(Key::Move(4))) {
+            m.confirm_weapon = None;
+        }
+        if !matches!(press, None | Some(Key::Move(5))) {
+            m.profile.confirm = None;
+            m.training.cancel();
+        }
         let mut edge: [bool; 6] = std::array::from_fn(|k| now[k] && !m.keys[k]);
         let back_key = matches!(press, Some(Key::Move(6) | Key::Bksp));
         if let Some(Key::Move(k)) = press
@@ -3331,8 +3454,10 @@ pub fn tick(g: &Game) {
         let shortcut = quick && !m.quick_down;
         m.quick_down = quick;
         if shortcut || edge[0] {
+            m.training.clear();
             m.open = if shortcut { !(m.open && m.slots && m.book == FAVOURITES) } else { !m.open };
             m.confirm_build = None;
+            m.profile = profile_menu::Editor::default();
             OPEN.store(m.open, Ordering::Relaxed);
             end_search(&mut m);
             KEYS.lock().unwrap_or_else(|p| p.into_inner()).clear();
@@ -3500,7 +3625,13 @@ pub fn tick(g: &Game) {
                     _ => None,
                 };
                 let on_track_page = matches!(m.rows.get(m.sel[level]), Some(Row::TrackPage));
-                if edge[2 + 1] && on_track_page {
+                if edge[3] && let Some(Row::Training(item)) = selected && item.adjustable() {
+                    job = training_menu::activate(&mut m, item, false, false, false);
+                } else if edge[3] && let Some(Row::Action(i @ 94..=96)) = selected {
+                    job = training_menu::activate(&mut m, training_menu::body_item(i), false, false, true);
+                } else if edge[3] && let Some(Row::Profile(who, item @ (ProfileItem::Preset | ProfileItem::Score))) = selected {
+                    job = profile_menu::activate(&mut m, who, item, false);
+                } else if edge[2 + 1] && on_track_page {
                     step_track_page(&mut m, false);
                 } else if edge[2 + 1] && let Some(i) = on_slider {
                     let g = *g;
@@ -3580,6 +3711,13 @@ fn back_or_close(m: &mut Menu) {
 }
 
 fn go_back(m: &mut Menu) {
+    if matches!(m.pick, Some(3..=5)) && let Some(parent) = m.training.back() {
+        rebuild(m);
+        if let Some(sel) = m.sel.last_mut() { *sel = parent; }
+        return;
+    }
+    m.training = training_menu::Editor::default();
+    m.confirm_weapon = None;
     // Search-from-Radio (Tab → Find Song) used to set `m.at = Song` without
     // pushing sel; one Back then left sel.len()==1 with section still Radio,
     // and further Backs no-op'd — stuck in the radio menu.
@@ -3680,6 +3818,7 @@ fn start_song_search(m: &mut Menu) {
 }
 
 fn start_search(m: &mut Menu) {
+    m.confirm_weapon = None;
     let cat = if m.var.is_none() && m.cars.is_none() && !m.slots && !m.saved && !m.tracks && m.pick.is_none() { m.at } else { None };
     if cat.is_none() {
         m.index = build_index(m);
@@ -3690,6 +3829,7 @@ fn start_search(m: &mut Menu) {
 }
 
 fn end_search(m: &mut Menu) {
+    m.confirm_weapon = None;
     m.search = None;
     m.renaming = None;
     m.capturing = None;
@@ -3719,6 +3859,14 @@ fn bank_key(m: &mut Menu, press: Option<Key>) -> Option<i64> {
 
 fn rename_target(m: &Menu, row: Option<&Row>) -> Option<usize> {
     match *row? {
+        Row::Training(training_menu::Item::LevelSlot) => {
+            let who = m.pick?.checked_sub(3)?;
+            crate::training_presets::get(who,m.training.level_slot).map(|_| m.training.level_slot)
+        }
+        Row::Training(training_menu::Item::Slot) => {
+            let who = m.pick?.checked_sub(3)?;
+            crate::training::views().get(who)?.slots[m.training.slot].map(|_| m.training.slot)
+        }
         Row::Action(258) => crate::scene::rename_slot(),
         Row::Build(page, k) if collection::has(page, k) => Some(k),
         Row::Slot(k) if m.slots && crate::positions::has_slot(k) => Some(k),
@@ -3745,6 +3893,14 @@ fn rename_key(g: &Game, m: &mut Menu, press: Option<Key>) {
         Some(Key::Move(4 | 5)) => {
             TYPING.store(false, Ordering::Relaxed);
             m.status = match m.sel.last().and_then(|&i| m.rows.get(i)) {
+                Some(Row::Training(training_menu::Item::LevelSlot)) => match m.pick {
+                    Some(w @ 3..=4) => crate::training_presets::rename(w-3,slot,text).into(),
+                    _ => tr("Record unavailable").into(),
+                },
+                Some(Row::Training(training_menu::Item::Slot)) => match m.pick {
+                    Some(w @ 3..=4) => crate::training::rename(w - 3, slot, text).into(),
+                    _ => tr("Record unavailable").into(),
+                },
                 Some(Row::Action(258)) => crate::scene::submit(g, crate::scene::Command::Name(slot, text)),
                 Some(Row::Build(page, _)) => collection::rename(*page, slot, &text),
                 _ => crate::positions::rename(slot, &text),
@@ -3769,6 +3925,7 @@ fn search_lowercase(dst: &mut String, src: &str) {
 }
 
 fn set_search(m: &mut Menu, text: String) {
+    m.confirm_weapon = None;
     let cat = m.search.as_ref().and_then(|s| s.cat);
     let hits = if let Some(kind) = cat {
         let entries = &m.cats[kind as usize];
@@ -3797,6 +3954,13 @@ fn set_search(m: &mut Menu, text: String) {
                 } else if let Some(category) = e.path.first() {
                     search_lowercase(&mut group, category);
                     extra.clear();
+                    if kind == Kind::Weapon && let Some(w) = crate::loadouts::WEAPONS.get(e.hash as usize) {
+                        let base = crate::loadouts::WEAPONS.iter().find(|b| b.base == w.base && b.preset == 0);
+                        extra = format!("{} {} {}", w.category, w.group.unwrap_or(""), base.map_or("", |b| b.name)).to_lowercase();
+                        if w.preset != 0 {
+                            extra.push_str(" legendary");
+                        }
+                    }
                     if kind == Kind::Place && let Some((d, c)) = crate::places::search_meta(e.hash as usize) {
                         search_lowercase(&mut extra, d);
                         extra.push(' ');
@@ -3827,6 +3991,7 @@ fn set_search(m: &mut Menu, text: String) {
 }
 
 fn go_to(m: &mut Menu, section: Option<usize>, row: Row) {
+    m.training = training_menu::Editor::default();
     m.scroll.clear();
     m.variant_pending = None;
     (m.at, m.var, m.var_group, m.cars, m.pick, m.slots, m.saved, m.tracks, m.in_recent, m.renaming) = (None, None, None, None, None, false, false, false, false, None);
@@ -3891,6 +4056,10 @@ fn search_key(g: &Game, m: &mut Menu, press: Option<Key>) -> Option<Box<dyn FnOn
         Key::Move(k @ (4 | 5)) => {
             if let Some(kind) = s.cat {
                 let idx = *s.hits.get(s.sel)?;
+                // Keep the result selected for a second pick or a confirmed swap.
+                if kind == Kind::Weapon && m.at == Some(kind) {
+                    return activate(g, m, Row::Leaf(idx), k == 4);
+                }
                 // Tab-in-Radio opens song search without entering Find Song
                 // (`at` was None). Keep that — do not leave `at = Song` after
                 // play, or Back burns the only sel level and traps in Radio.
@@ -3928,6 +4097,7 @@ fn confirm_build(m: &mut Menu, page: usize, k: usize, delete: bool) -> bool {
 }
 
 fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnOnce() -> String>> {
+    let pending_weapon = m.confirm_weapon.take();
     let mut job: Option<Box<dyn FnOnce() -> String>> = None;
     if matches!(row, Row::Build(OUTFITS, _) | Row::Action(235))
         && CLOTHES_JOB.lock().unwrap_or_else(|p| p.into_inner()).busy {
@@ -3976,7 +4146,7 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
             let g = *g;
             job = Some(Box::new(move || crate::scene::submit(&g, crate::scene::Command::Action(i, true))));
         }
-        Row::Action(i) if i < 3 || matches!(i, 45 | 125 | 212 | 236 | 237) => {
+        Row::Action(i) if i < 3 || matches!(i, 45 | 125 | 212 | 236 | 237 | WEAPON_LIST) => {
             let i = match i { 45 => 3, 236 | 237 => i - 236, _ => i };
             if i == 125 {
                 let entries = song_entries();
@@ -4032,6 +4202,7 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
             m.at = Some(match i {
                 125 => Kind::Song,
                 212 => Kind::Place,
+                WEAPON_LIST => Kind::Weapon,
                 _ => [Kind::Prop, Kind::Building, Kind::Vehicle, Kind::Person][i],
             });
             m.in_recent = false;
@@ -4040,6 +4211,7 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
             rebuild(m);
         }
         Row::Section(k) => {
+            m.training.clear();
             m.section = Some(k);
             m.sel.push(0);
             rebuild(m);
@@ -4058,6 +4230,16 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
             let kind = m.at.unwrap_or(Kind::Prop);
             let Some(e) = m.cats[kind as usize].get(i) else { return None };
             let (name, hash, size) = (e.name.clone(), e.hash, e.size);
+            if kind == Kind::Weapon {
+                let weapon = *crate::loadouts::WEAPONS.get(hash as usize)?;
+                if right && !pending_weapon.is_some_and(|(idx, time)| idx == i && time.elapsed().as_secs() < 3) {
+                    m.confirm_weapon = Some((i, std::time::Instant::now()));
+                    m.status = format!("{name} · {}", tr("Right again to replace a weapon if full"));
+                    return None;
+                }
+                let g = *g;
+                return Some(Box::new(move || crate::loadouts::pick(&g, weapon, right)));
+            }
             if m.section == Some(44) && matches!(kind, Kind::Prop | Kind::Building) {
                 go_to(m, Some(44), Row::Section(45));
                 let g = *g;
@@ -4121,7 +4303,16 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
                 rebuild(m);
             }
         }
+        Row::Action(i @ 289..=291) => {
+            m.training.open(i == 291);
+            m.pick = Some(i - 289 + 3);
+            m.sel.push(0);
+            rebuild(m);
+        }
+        Row::Action(i @ 94..=97) => job = training_menu::activate(m, training_menu::body_item(i), true, right, true),
+        Row::Training(item) => job = training_menu::activate(m, item, true, right, false),
         Row::Action(i @ (50 | 65 | 79)) => {
+            m.profile = profile_menu::Editor::default();
             m.pick = Some(match i { 50 => 0, 65 => 1, _ => 2 });
             m.sel.push(0);
             rebuild(m);
@@ -4163,7 +4354,12 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
             let g = *g;
             job = Some(Box::new(move || crate::people::saved_activate(&g, k, right)));
         }
-        Row::Pick(w, k) => job = Some(Box::new(move || if w == 0 { crate::character::pick_bond(k) } else { crate::character::pick_temper_for(w - 1, k) })),
+        Row::Bond(k) => job = Some(Box::new(move || crate::character::pick_bond(k))),
+        Row::Profile(_, item) if right && !matches!(item, ProfileItem::Score | ProfileItem::Preset) => {
+            m.profile.confirm = None;
+            m.status = tr("Use Enter or the select button to confirm.").into();
+        }
+        Row::Profile(who, item) => job = profile_menu::activate(m, who, item, true),
         Row::Car(k) => {
             if let Some((what, l)) = &m.cars
                 && let Some((root, label)) = l.get(k).cloned()
@@ -4194,7 +4390,7 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
                 rebuild(m);
             }
         }
-        Row::Action(267 | 270 | 271 | 273 | 275 | 277 | 278 | 283) if right => {}
+        Row::Action(267 | 270 | 271 | 273 | 275 | 277 | 278 | 283 | 293..=295) if right => {}
         Row::Action(54) if right => job = Some(Box::new(crate::people::cycle_near)),
         Row::Action(165) if right => job = Some(Box::new(|| crate::loadouts::step(true))),
         Row::Action(167) if right => job = Some(Box::new(|| crate::loadouts::step_saved(true))),
@@ -4236,7 +4432,8 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
         }
         Row::Action(i) => {
             let g = *g;
-            job = Some(Box::new(move || run_action_inner(&g, i, true)));
+            let section = m.section;
+            job = Some(Box::new(move || run_action_inner(&g, i, true, section)));
         }
     }
     job
@@ -4249,7 +4446,10 @@ const FLY_KEYS: [(usize, &str); 3] = [
 ];
 
 fn close_menu(m: &mut Menu) {
+    m.training.clear();
+    m.confirm_weapon = None;
     m.open = false;
+    m.profile = profile_menu::Editor::default();
     OPEN.store(false, Ordering::Relaxed);
     end_search(m);
     KEYS.lock().unwrap_or_else(|p| p.into_inner()).clear();
@@ -4273,6 +4473,7 @@ fn help(m: &Menu, r: &Row) -> &'static str {
 
 fn help_en(m: &Menu, r: &Row) -> &'static str {
     match r {
+        Row::Leaf(_) if m.at == Some(Kind::Weapon) => "Enter keeps other weapons. Right twice allows replacement if full.",
         Row::Section(k) => SECTIONS[*k].1,
         Row::Action(i) => match *i {
             t if t == TOGGLE + 43 => "Left / Right: the game's own, off, or a black, red, pink, cyan or orange edge (saved)",
@@ -4327,7 +4528,6 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             3 => "Brings the closest car to you",
             4 => "Deletes the last vehicle you spawned",
             11 => "Deletes every vehicle spawned with MKTrainerVI",
-            22 => "The car you sit in becomes your active car",
             34 => "Delivers one of your garage cars to you",
             20 => "Duplicates an owned car into a free garage spot",
             21 => "Deletes an owned car for good",
@@ -4381,6 +4581,10 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             69 => "Opens every door, hood and trunk, or shuts them",
             70 => "Both indicators blinking",
             71 => "Your active car, parked in front of you",
+            292 => "Set the radius around you for both crowd removal actions.",
+            293 => "Remove all clothing from each eligible NPC in range.",
+            294 => "Remove one more piece from each eligible NPC in range.",
+            295 => "Restore clothing removed by Crowd Outfits, even outside the range. NPCs must still be loaded.",
             284 => "Set the range for Ignite Nearby NPCs and its hotkey",
             285 => "Enter: bind any key/combo (Bksp: Off); Left / Right: F1-F12 for Ignite Nearby NPCs",
             283 => "Set pedestrians within the selected range on fire once. Fire can spread.",
@@ -4403,6 +4607,7 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             174 => "Left / Right: map region",
             175 => "Left / Right: place in that region; PgUp / PgDn jumps 10; Enter: teleport (approx. positions from gtadb)",
             212 => "Search or browse all named locations by name, region, or district; Enter teleports you there (approx. positions from gtadb)",
+            WEAPON_LIST => "Browse stock weapons and experimental unique variants. Tab searches the list.",
             176 => "Left / Right: look for the selected NPC or you; PgUp / PgDn jumps; Enter applies that model look",
             177 => "Left / Right: clothing category from the shipped catalog",
             178 => "Choose an item with Left / Right or jump ten with PgUp / PgDn. Enter dresses the selected NPC or a nearby NPC.",
@@ -4427,8 +4632,8 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             48 => "Sends the bodyguards away",
             49 => "A full set of guns, ammo full",
             50 => "Jason & Lucia: pick a status, held until Natural",
-            65 => "Choose Jason's criminal profile. Select Natural to let the game decide.",
-            79 => "Choose Lucia's criminal profile. Select Natural to let the game decide.",
+            65 => "Edit Jason's criminal profile or clear Irredeemable.",
+            79 => "Edit Lucia's criminal profile or clear Irredeemable.",
             51 => "Puts a vest on if you have none and fills it",
             52 => "How the law knows you (suspect stars): Left / Right",
             31 => "Game, morning, noon, evening, midnight: Left / Right",
@@ -4445,9 +4650,11 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             234 => "Bind a shortcut to open or close Favourites directly",
             92 => "Enter: bind any key/combo; Left / Right: F1-F12 to open and close the menu (saved)",
             94 => "Body fat level of the character you play: Left / Right, then Apply Body Shape",
-            95 => "Muscle level of the character you play: Left / Right, then Apply Body Shape",
-            96 => "The game's 17 body types (each sets its weight and muscle): Left / Right, then Apply Body Shape",
-            97 => "Dresses the body now, as waking up does (in a mission: once it lets go)",
+            95 => "Muscle changes Strength, progress and maximum health. Review before applying.",
+            96 => "Preview a body type with its strength and weight. Only Lucia has type 16.",
+            97 => "Confirm twice. Body changes can persist in saves. Appearance may update after sleep.",
+            289 | 290 => "Strength, cardio and focus in that order. Edit levels, progress, controls and snapshots.",
+            291 => "Compare levels, points, workouts, physical attributes and active controls.",
             93 => "Enter: bind any key/combo; Left / Right: F1-F12 for doing what a prompt offers (saved)",
             98 => "Menu language: Left / Right (saved). Translations are made by players: see the project page",
             89 => "Enter spawns a saved NPC or saves the closest NPC in an empty slot. Right overwrites a slot.",
@@ -4558,8 +4765,10 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
         Row::Saved(_) => "Enter: spawn this person 3 m ahead (empty: save the closest); Right: save the closest over it",
         Row::Track(_) => "Enter tunes to the song's station and plays it (empty: saves what is playing); Right saves what is playing over it",
         Row::TrackPage => "Left / Right: which page of 10 Saved Tracks slots (50 total)",
-        Row::Pick(_, 0) => "The game decides again: what it had is put back",
-        Row::Pick(..) => "Forced now and put back whenever it drifts (saved)",
+        Row::Bond(0) => "The game decides again: what it had is put back",
+        Row::Bond(..) => "Forced now and put back whenever it drifts (saved)",
+        Row::Profile(_, item) => item.help(),
+        Row::Training(item) => item.help(),
         _ if m.at.is_some() => "",
         _ => "",
     }
@@ -5106,6 +5315,9 @@ fn group_dividers(m: &Menu, first: usize, win: usize) -> u16 {
             (Some(7), Row::Section(30)) |
             (Some(7), Row::Action(99)) |
             (Some(8), Row::Section(19)) |
+            (Some(60), Row::Training(training_menu::Item::Attributes | training_menu::Item::Preset
+                | training_menu::Item::Snapshots | training_menu::Item::Review | training_menu::Item::Commit
+                | training_menu::Item::Change(3 | 5 | 9))) |
             (Some(9), Row::Action(125 | 128)) |
             (Some(10), Row::Action(80)) |       // Reset and unload
             (Some(26), Row::Action(31 | 141)) |
@@ -5141,6 +5353,7 @@ fn prepare_menu_frame(client_h: i32) -> MenuFrame {
                         Some(Kind::Prop) => tr("type a prop name, e.g. chair, barrel"),
                         Some(Kind::Building) => tr("type a building name, e.g. house, dock"),
                         Some(Kind::Place) => tr("type a location or region, e.g. beach, airfield"),
+                        Some(Kind::Weapon) => tr("type a weapon, variant or category"),
                         None => tr("type to find anything, e.g. wanted"),
                     }
                     .to_string(),
@@ -5168,6 +5381,20 @@ fn prepare_menu_frame(client_h: i32) -> MenuFrame {
                     let value = line.strip_prefix(name).and_then(|s| s.strip_prefix(": ")).unwrap_or("");
                     (is_sel, name.to_string(), Tail::Aside(value.into()), false, false)
                 }
+                &Row::Training(training_menu::Item::Slot | training_menu::Item::LevelSlot) if m.renaming.is_some() =>
+                    (is_sel, m.renaming.as_ref().unwrap().1.clone(), Tail::Field(true), false, false),
+                &Row::Training(item) => {
+                    let (tail, dim) = training_menu::view(&m, item, false);
+                    (is_sel, item.name().into(), tail, false, dim)
+                }
+                &Row::Action(i @ 94..=97) => {
+                    let (tail, dim) = training_menu::view(&m, training_menu::body_item(i), true);
+                    (is_sel, tr(ROOT[i]).into(), tail, false, dim)
+                }
+                &Row::Profile(who, item) => {
+                    let (tail, dim) = item.view(&m.profile, who, here_now.tempers[who]);
+                    (is_sel, item.name().into(), tail, false, dim)
+                }
                 &Row::Action(287) => {
                     let value = tr(prompt_style());
                     let choice = if is_sel { format!("‹ {value} ›") } else { value.into() };
@@ -5180,6 +5407,12 @@ fn prepare_menu_frame(client_h: i32) -> MenuFrame {
                         None => (l, String::new()),
                     };
                     (is_sel, name, Tail::Slider(value, at, n), false, false)
+                }
+                // A single shared colour still gets a swatch, without enabling slider input.
+                &Row::Action(272) => {
+                    let value = crate::workshop::colour_value();
+                    let tail = if value.starts_with('#') { Tail::Slider(value, Some(0), 1) } else { Tail::Aside(value) };
+                    (is_sel, tr(ROOT[272]).into(), tail, false, false)
                 }
                 &Row::TrackPage => {
                     let pages = crate::radio::SAVED_PAGES.max(1);
@@ -5238,6 +5471,11 @@ fn prepare_menu_frame(client_h: i32) -> MenuFrame {
                             tr("No songs match"),
                             tr("Type a song or artist name; Enter plays it on the radio"),
                         ),
+                        Kind::Weapon => (
+                            tr("Search Weapons"),
+                            tr("No weapons match"),
+                            tr("Enter keeps other weapons. Right twice allows replacement if full."),
+                        ),
                         Kind::Person => (
                             tr("Search NPCs"),
                             tr("No people match"),
@@ -5290,6 +5528,7 @@ fn prepare_menu_frame(client_h: i32) -> MenuFrame {
                         let pages = crate::radio::SAVED_PAGES.max(1);
                         format!("{}  {} / {pages}", tr(ROOT[127]), m.track_page % pages + 1)
                     }
+                    _ if matches!(m.pick, Some(3..=5)) => m.training.title(m.pick.unwrap() - 3),
                     _ if m.pick.is_some() => match m.pick.unwrap_or(0) % 3 { 0 => tr(ROOT[50]).to_string(), w => format!("{}: {}", tr("Criminal status"), ["Jason", "Lucia"][w - 1]) },
                     _ if m.cars.is_some() => {
                         let what = m.cars.as_ref().unwrap().0;
@@ -5304,11 +5543,11 @@ fn prepare_menu_frame(client_h: i32) -> MenuFrame {
                         }
                     }
                     (Some(k), _) if m.in_recent => {
-                        let root_idx = match k { Kind::Prop => 0, Kind::Building => 1, Kind::Vehicle => 2, Kind::Person => 45, Kind::Song => 125, Kind::Place => 212 };
+                        let root_idx = k.action();
                         format!("{}  /  {}", tr(ROOT[root_idx]), tr("Recent"))
                     }
                     (Some(k), _) => {
-                        let root_idx = match k { Kind::Prop => 0, Kind::Building => 1, Kind::Vehicle => 2, Kind::Person => 45, Kind::Song => 125, Kind::Place => 212 };
+                        let root_idx = k.action();
                         let heading = if m.section == Some(44) && root_idx < 2 { 236 + root_idx } else { root_idx };
                         // Keep the category visible beside the count at 1080p.
                         let label = if k == Kind::Vehicle && !m.path.is_empty() { SECTIONS[1].0 } else { ROOT[heading] };
@@ -5648,9 +5887,9 @@ unsafe fn paint_menu_into(screen: HDC, frame: &MenuFrame, client_w: i32, corner:
                         }
                         continue;
                     }
-                    Tail::Slider(v, ..) => {
+                    Tail::Slider(v, _, n) => {
                         let vr = rect(right - s(SLIDER_VALUE), y, right, y + rh);
-                        if *is_sel {
+                        if *is_sel && *n > 1 {
                             text(&format!("\u{2039} {v} \u{203a}"), vr, pal.text_hi, f_small, DT_RIGHT);
                         } else {
                             text(v, vr, pal.accent, f_small, DT_RIGHT);
@@ -6465,6 +6704,8 @@ pub fn remote(what: &str) -> String {
         "open" | "close" => {
             let mut m = MENU.lock().unwrap_or_else(|p| p.into_inner());
             m.open = what == "open";
+            m.training.clear();
+            m.profile = profile_menu::Editor::default();
             OPEN.store(m.open, Ordering::Relaxed);
             end_search(&mut m);
             if m.open && !m.loaded {
@@ -6835,6 +7076,23 @@ mod tests {
     pub(super) static STATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
+    fn custom_radio_volume_slides_both_ways_and_stops_at_limits() {
+        use crate::custom_radio::VOLUME;
+        let _guard = STATE.lock().unwrap_or_else(|p| p.into_inner());
+        let g = Game { base: 0, build: &crate::build::BUILDS[0] };
+        let original = VOLUME.swap(100, Ordering::Relaxed);
+        for percent in (0..=100).rev().step_by(5) {
+            assert_eq!(slider(222), Some((Some(percent), 101)));
+            slide_back(&g, 222);
+        }
+        for percent in (0..=100).step_by(5) {
+            assert_eq!(slider(222), Some((Some(percent), 101)));
+            run_action(&g, 222);
+        }
+        assert_eq!(VOLUME.swap(original, Ordering::Relaxed), 100);
+    }
+
+    #[test]
     fn controller_prompt_settings_cycle_and_override_detection() {
         use crate::padmenu::Family::*;
         let _guard = STATE.lock().unwrap_or_else(|p| p.into_inner());
@@ -6951,7 +7209,7 @@ mod tests {
             inside: true,
             bond: "Partners in Crime",
             partners: true,
-            tempers: ["Balanced", "Cautious"],
+            tempers: [None; 2],
             crime: 2,
             waypoint: true,
             route: false,
@@ -7205,6 +7463,31 @@ mod tests {
     }
 
     #[test]
+    fn weapon_list_browses_and_searches_unique_presets() {
+        let g = Game { base: 0, build: &crate::build::BUILDS[0] };
+        let mut m = Menu { open: true, ..Default::default() };
+        m.cats[Kind::Weapon as usize] = weapon_entries();
+        go_to(&mut m, Some(4), Row::Action(WEAPON_LIST));
+        assert!(opens_page(&m.rows[*m.sel.last().unwrap()]));
+        assert!(activate(&g, &mut m, Row::Action(WEAPON_LIST), false).is_none());
+        assert!(matches!(m.rows.get(1), Some(Row::Group(label, 130)) if label == "Unique Weapons"));
+        let unique = m.rows[1].clone();
+        assert!(activate(&g, &mut m, unique, false).is_none());
+        assert!(matches!(m.rows.as_slice(), [Row::Group(_, 28), Row::Group(_, 2), Row::Group(_, 100)]));
+        assert_eq!(remote_results(&mut m, "legendary bushcraft cursed"), "> Cursed Knife");
+        assert_eq!(remote_results(&mut m, "shop duke 1922"), "> The Silver 1922");
+        assert!(search_key(&g, &mut m, Some(Key::Move(4))).is_none());
+        assert_eq!(activation_key(&m, Some(Key::RunRepeat(4))), None);
+        assert!(search_key(&g, &mut m, Some(Key::Move(4))).is_some());
+        assert!(m.confirm_weapon.is_none());
+        assert!(search_key(&g, &mut m, Some(Key::Move(5))).is_some());
+        end_search(&mut m);
+        go_back(&mut m);
+        go_back(&mut m);
+        assert!(m.at.is_none() && m.section == Some(4));
+    }
+
+    #[test]
     fn place_search_matches_name_and_region() {
         let mut m = Menu { open: true, at: Some(Kind::Place), ..Menu::default() };
         m.cats[Kind::Place as usize] = vec![
@@ -7318,12 +7601,32 @@ mod tests {
         assert!(!valid_pin(usize::MAX));
         assert!(!valid_pin(SUB + SECTIONS.len()));
         assert!(!valid_pin(FAVOURITES));
-        for id in [152, 180, 184, 185, 186, 226] {
+        for id in [152, 180, 184, 185, 186, 226, 296] {
             assert_eq!(valid_pin(id), !ROOT[id].starts_with("(retired"));
         }
         assert!(pin_id(&Row::Action(FAVOURITES)).is_none());
         assert!(matches!(key_of(0x51, true), Some(Key::Char('q'))));
         assert!(matches!(key_of(0x51, false), Some(Key::Pin)));
+    }
+
+    #[test]
+    fn profile_controls_need_fresh_presses_for_each_character() {
+        let mut m = Menu { sel: vec![0], ..Menu::default() };
+        for who in 0..2 {
+            m.pick = Some(who + 1);
+            rebuild(&mut m);
+            assert_eq!(m.rows.len(), profile_menu::ROWS.len());
+            for (i, item) in profile_menu::ROWS.into_iter().enumerate() {
+                m.sel[0] = i;
+                assert!(matches!(m.rows[i], Row::Profile(c, it) if c == who && it == item));
+                assert_eq!(activation_key(&m, Some(Key::RunRepeat(5))), None);
+                assert_eq!(activation_key(&m, Some(Key::RunRepeat(4))).is_some(), item == ProfileItem::Score);
+            }
+        }
+        m.pick = Some(0);
+        rebuild(&mut m);
+        assert_eq!(m.rows.len(), 5);
+        assert!(m.rows.iter().all(|r| matches!(r, Row::Bond(_))));
     }
 
     #[test]
@@ -7339,6 +7642,21 @@ mod tests {
         }
         m.rows = vec![Row::Action(249)];
         assert!(matches!(activation_key(&m, Some(Key::RunRepeat(4))), Some(Key::Move(4))));
+    }
+
+    #[test]
+    fn unnamed_world_entries_keep_their_full_spawn_id() {
+        let g = Game { base: 0, build: &crate::build::BUILDS[0] };
+        for kind in [Kind::Prop, Kind::Building] {
+            let mut m = Menu { section: Some(6), at: Some(kind), sel: vec![0], ..Default::default() };
+            let hash = 0x1122_3344_5566_7788;
+            let model = crate::props::WorldModel { hash, name: String::new(), dims: [1., 2., 3.], named: false };
+            m.cats[kind as usize] = world_entries(vec![model], kind == Kind::Building);
+            rebuild(&mut m);
+            assert!(matches!(m.rows.last(), Some(Row::Leaf(0))));
+            assert_eq!(m.cats[kind as usize][0].hash, hash);
+            assert!(activate(&g, &mut m, Row::Leaf(0), false).is_some());
+        }
     }
 
     #[test]
@@ -7360,6 +7678,35 @@ mod tests {
     }
 
     #[test]
+    fn fitness_pages_preserve_character_and_back_navigation() {
+        let g = Game { base: 0, build: &crate::build::BUILDS[0] };
+        let mut m = Menu::default();
+        for i in 289..=291 {
+            go_to(&mut m, Some(60), Row::Action(i));
+            let depth = m.sel.len();
+            assert_eq!(chain(60), [8,60]);
+            assert!(activate(&g, &mut m, Row::Action(i), false).is_none());
+            assert_eq!(m.pick,Some(i-289+3));
+            assert_eq!(m.sel.len(),depth+1);
+            if i != 291 {
+                for n in [1,2,3,5,8] {
+                    *m.sel.last_mut().unwrap() = n;
+                    let row = m.rows[n].clone();
+                    assert!(activate(&g, &mut m, row, true).is_none());
+                    assert_eq!(*m.sel.last().unwrap(),0);
+                    go_back(&mut m);
+                    assert_eq!(*m.sel.last().unwrap(),n);
+                    assert_eq!(m.pick, Some(i-289+3));
+                }
+            }
+            go_back(&mut m);
+            assert_eq!(m.sel.len(),depth);
+            assert!(m.pick.is_none());
+            assert_eq!(pin_id(&m.rows[*m.sel.last().unwrap()]),Some(i));
+        }
+    }
+
+    #[test]
     fn regrouped_pages_preserve_search_pins_and_back_navigation() {
         let mut m = Menu::default();
         let index = build_index(&m);
@@ -7367,6 +7714,7 @@ mod tests {
             ("settings theme", 54, 187), ("people clothes gender", 33, 179),
             ("fix vehicle", 1, 30), ("player run speed", 12, 164),
             ("world reveal map", 6, 161), ("character relationship", 51, 50),
+            ("jason cardio", 60, 289), ("lucia workouts", 60, 290), ("compare characters", 60, 291),
         ] {
             assert!(index.iter().any(|f| f.section == Some(page) && matches!(f.row, Row::Action(i) if i == action)
                 && rank(&f.hay, &f.sec, query).is_some()), "{query}");
@@ -7401,7 +7749,7 @@ mod tests {
 
     #[test]
     fn sections_nest_and_keep_every_row() {
-        let old = [26, 29, 51, 28, TOGGLE + 3, TOGGLE + 16, 164, TOGGLE + 33, TOGGLE + 29, TOGGLE + 35, TOGGLE + 36, TOGGLE + 23, 43, 83, 84, 76, 77, 78, TOGGLE + 38, TOGGLE + 39, 81, 82, 50, 65, 79, TOGGLE + 19, TOGGLE + 20, TOGGLE + 4, TOGGLE + 1, TOGGLE + 18, TOGGLE + 2, 49, 27, TOGGLE, TOGGLE + 10, TOGGLE + 37, TOGGLE + 24, 23, 24, 25, TOGGLE + 9, TOGGLE + 17, 52, TOGGLE + 26, 64, 45, 46, 44, 63, 47, 66, 48, 61, 57, 58, 59, 54, 2, 10, 3, 40, 67, 68, 69, 70, TOGGLE + 31, 4, 11, 71, 72, 22, 34, 20, 21, 32, 30, 36, 37, 38, TOGGLE + 21, TOGGLE + 11, TOGGLE + 12, TOGGLE + 7, TOGGLE + 13, 39, 19, 33, 14, 15, 18, 16, 17, 12, 55, 56, 41, TOGGLE + 22, 31, TOGGLE + 15, TOGGLE + 14, TOGGLE + 5, TOGGLE + 6, TOGGLE + 34, 75, 73, 74, 0, 1, 53, 62, TOGGLE + 28, TOGGLE + 27, 9, 5, 6, 7, 13, TOGGLE + 30, 35, 60];
+        let old = [26, 29, 51, 28, TOGGLE + 3, TOGGLE + 16, 164, TOGGLE + 33, TOGGLE + 29, TOGGLE + 35, TOGGLE + 36, TOGGLE + 23, 43, 83, 84, 76, 77, 78, TOGGLE + 38, TOGGLE + 39, 81, 82, 50, 65, 79, TOGGLE + 19, TOGGLE + 20, TOGGLE + 4, TOGGLE + 1, TOGGLE + 18, TOGGLE + 2, 49, 27, TOGGLE, TOGGLE + 10, TOGGLE + 37, TOGGLE + 24, 23, 24, 25, TOGGLE + 9, TOGGLE + 17, 52, TOGGLE + 26, 64, 45, 46, 44, 63, 47, 66, 48, 61, 57, 58, 59, 54, 2, 10, 3, 40, 67, 68, 69, 70, TOGGLE + 31, 4, 11, 71, 72, 34, 20, 21, 32, 30, 36, 37, 38, TOGGLE + 21, TOGGLE + 11, TOGGLE + 12, TOGGLE + 7, TOGGLE + 13, 39, 19, 33, 14, 15, 18, 16, 17, 12, 55, 56, 41, TOGGLE + 22, 31, TOGGLE + 15, TOGGLE + 14, TOGGLE + 5, TOGGLE + 6, TOGGLE + 34, 75, 73, 74, 0, 1, 53, 62, TOGGLE + 28, TOGGLE + 27, 9, 5, 6, 7, 13, TOGGLE + 30, 35, 60];
         let all: Vec<usize> = SECTIONS.iter().flat_map(|x| x.2.iter().copied()).collect();
         assert!([85, 86, 87, 88, 89, 92, 93, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 111, 112, 113, 114, 115, 116, 183, 187, 161, 162, 163, 164, TOGGLE + 40, TOGGLE + 41].iter().all(|i| all.contains(i)));
         assert!(old.iter().all(|i| *i == TOGGLE + crate::toggles::NO_RAIN || all.contains(i)));
@@ -7459,6 +7807,10 @@ mod tests {
         assert!(SECTIONS[12].2.contains(&164) && SECTIONS[0].2.contains(&148));
         assert_eq!(SECTIONS[6].2.last(), Some(&161));
         assert_eq!(SECTIONS[59].2, [57, 58, 59]);
+        assert_eq!(chain(61), [7, 61]);
+        assert_eq!(SECTIONS[61].2, [292, 293, 294, 295]);
+        assert_eq!(slider(292).unwrap().1, 20);
+        assert!((293..=295).all(|i| slider(i).is_none()));
         assert!([47, 54, 168, 169].iter().all(|&i| slider(i).is_some()));
         assert!([43, TOGGLE + 5, TOGGLE + 6, TOGGLE + 43, 41, 55, 56, 46, 66, 83, 84, 52, 31, 12, 64].iter().all(|i| all.contains(i) || *i == 42));
         assert_eq!(chain(51), [8, 51]);
@@ -7597,6 +7949,10 @@ mod tests {
         v.extend(THEMES.iter().map(|t| t.name));
         v.extend(inspector::ACTIONS.iter().copied());
         v.extend(["Assault", "Close Quarters", "Marksman", "Heavy"]);
+        for w in crate::loadouts::WEAPONS.iter() {
+            v.push(w.category);
+            v.extend(w.group);
+        }
         v.extend(["no car", "fine", "upright", "spawned car", "in car", "full", "no waypoint", "no route"]);
         v.extend(crate::clothes::GENDERS.iter().copied());
         v.extend(scenarios::GROUPS.iter().copied().filter(|g| !["Jason", "Lucia", "Vehicles"].contains(g)));
@@ -7625,7 +7981,8 @@ mod tests {
         {
             let m = MENU.lock().unwrap();
             let rows = (0..SECTIONS.len()).map(Row::Section).chain((0..TOGGLE + toggles::NAMES.len()).map(Row::Action));
-            for r in rows.chain([Row::Search, Row::Slot(0), Row::Saved(0), Row::Track(0), Row::TrackPage, Row::Pick(0, 0), Row::Pick(0, 1)]) {
+            v.extend(profile_menu::ROWS.map(ProfileItem::help));
+            for r in rows.chain([Row::Search, Row::Slot(0), Row::Saved(0), Row::Track(0), Row::TrackPage, Row::Bond(0), Row::Bond(1)]) {
                 v.push(help_en(&m, &r));
             }
             TRACKED.store(true, Ordering::Relaxed);

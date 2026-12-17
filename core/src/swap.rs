@@ -48,7 +48,7 @@ fn switch_job<R: Send + 'static>(
     state.1.take()
 }
 
-fn switch_call<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> Option<R> {
+pub(crate) fn switch_call<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> Option<R> {
     switch_job(f, |job| { crate::scriptthread::call(job); })
 }
 

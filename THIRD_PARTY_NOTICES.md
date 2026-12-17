@@ -35,7 +35,8 @@ screen.
 
 MKTrainerVI also builds on Kerosene by **ACDevkit** and the Kerosene
 contributors, using its research, native information, and catalog data. The
-shipped scenario and clothes catalogs are generated from Kerosene data.
+shipped scenario and clothes catalogs use Kerosene data. The weapon list uses
+names, categories and item IDs from Kerosene's `src/weapons_catalog.inc`.
 
 - Source: <https://github.com/ACDevkit/Kerosene>
 - Project page: <https://kerosene.gg>

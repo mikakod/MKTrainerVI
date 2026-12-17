@@ -15,6 +15,36 @@ const SET_PED_AMMO_BY_TYPE: u64 = 0xEE18_9281_A02E_1E0F;
 const REMOVE_PED_WEAPONS_OF_TYPE: u64 = 0xEA2B_B989_24C1_1E6C;
 const DOES_ENTITY_EXIST: u64 = 0xD1F0_E988_2BD4_2914;
 const GET_BEST_PED_WEAPON: u64 = 0x7477_751D_7B7C_1671;
+const IS_WEAPON_VALID: u64 = 0xA30C_CB4C_6C83_8EE9;
+const IS_PED_CARRYING_WEAPON: u64 = 0x2BD7_4AAD_0D65_E791;
+const GET_CURRENT_PED_WEAPON: u64 = 0x465F_E2AB_C578_1BB4;
+
+#[derive(Clone, Copy)]
+pub struct Weapon {
+    pub base: u32,
+    pub preset: u32,
+    pub category: &'static str,
+    pub group: Option<&'static str>,
+    pub name: &'static str,
+}
+
+// The upper word of give_one is a complete loadout preset (worldsmith by
+// worldsmithh). Passing the catalog's unique part ID there would be incorrect.
+pub static WEAPONS: std::sync::LazyLock<Vec<Weapon>> = std::sync::LazyLock::new(|| {
+    include_str!("../../resources/shipped/weapons.tsv")
+        .lines()
+        .filter(|line| !line.starts_with('#') && !line.is_empty())
+        .map(|line| {
+            let mut fields = line.split('\t');
+            let base = u32::from_str_radix(fields.next().unwrap(), 16).unwrap();
+            let preset = u32::from_str_radix(fields.next().unwrap(), 16).unwrap();
+            let category = fields.next().unwrap();
+            let group = fields.next().filter(|&s| s != "-");
+            let name = fields.next().unwrap();
+            Weapon { base, preset, category, group, name }
+        })
+        .collect()
+});
 
 /// Built-in presets (hashes from the game's weapon table; missing ones are skipped).
 const PRESETS: [(&str, &[u32]); 4] = [
@@ -60,6 +90,63 @@ fn fill_ammo(p: [u64; 2], w: u32) {
     if ty != 0 && max as u32 as i32 > 0 {
         native(SET_PED_AMMO_BY_TYPE, &[p[0], p[1], ty, max & 0xffff_ffff, 0x4EB1_D11A]);
     }
+}
+
+fn carried(p: [u64; 2], w: u32) -> Option<bool> {
+    native(IS_PED_CARRYING_WEAPON, &[p[0], p[1], u64::from(w)]).map(|r| r[0] & 0xff != 0)
+}
+
+/// A single pick leaves other slots alone. Only an explicit, confirmed swap
+/// allows the game's remove-on-full behaviour. Never use the drop mode.
+pub fn pick(g: &Game, weapon: Weapon, swap: bool) -> String {
+    use crate::scriptthread::call;
+    use std::time::Duration;
+    let Weapon { base, preset, name, .. } = weapon;
+    let Some((p, valid, already)) = call(move || {
+        let p = me()?;
+        let valid = native(IS_WEAPON_VALID, &[u64::from(base)])?[0] & 0xff != 0;
+        Some((p, valid, valid && carried(p, base)?))
+    }).flatten() else {
+        return tr("Player inventory unavailable").into();
+    };
+    if !valid {
+        return format!("{name} · {}", tr("Weapon unavailable"));
+    }
+    // Checking only the base would skip every variant of an owned weapon.
+    if !already || preset != 0 {
+        let landing = if swap { 2 << 32 } else { 0 };
+        if !crate::people::give_one(g, base, preset, landing).is_some_and(|r| r != 0) {
+            return format!("{name} · {}", tr("Request refused or slot full"));
+        }
+    }
+    // The async grant can finish a few frames before the wheel updates.
+    for _ in 0..30 {
+        let Some(on_wheel) = call(move || (me()? == p).then(|| carried(p, base)).flatten()).flatten() else {
+            return tr("Player inventory unavailable").into();
+        };
+        if on_wheel {
+            call(move || {
+                if me() == Some(p) {
+                    fill_ammo(p, base);
+                }
+            });
+            crate::people::equip(base);
+            // A current-weapon hash identifies the base only, never its preset.
+            if preset != 0 {
+                return format!("{name} · {}", tr("Base carried, variant unverified"));
+            }
+            let held = call(move || {
+                let mut out = [0u64; 4];
+                me() == Some(p) && native(GET_CURRENT_PED_WEAPON, &[p[0], p[1], out.as_mut_ptr() as u64, 0, 0])
+                    .is_some_and(|_| out[0] as u32 == base)
+            }).unwrap_or(false);
+            return format!("{name} · {}", if held { tr("Equipped") } else { tr("On weapon wheel") });
+        }
+        if !crate::nap(Duration::from_millis(16)) {
+            break;
+        }
+    }
+    format!("{name} · {}", tr("Weapon wheel change unconfirmed"))
 }
 
 /// Clear long / handgun / melee carry places (classes 1–3), waiting briefly between.
@@ -168,12 +255,10 @@ fn write_saved() {
     }
 }
 
-/// Snapshot carried weapons: presets + Give Weapons tables, plus whatever
-/// GET_BEST_PED_WEAPON reports (covers guns outside the known lists).
+/// Saved loadouts store base IDs only. Ownership alone can include locker items.
 fn snapshot_weapons() -> Vec<u32> {
     let mut known: Vec<u32> = PRESETS.iter().flat_map(|(_, w)| w.iter().copied()).chain(crate::people::known_weapon_hashes()).collect();
-    // Extra hashes that show up in presets / tables but may not be in WEAPONS/LONG.
-    for w in [0x298D_4E30u32, 0xA96D_4140, 0x4969_611C, 0x2E40_179C, 0x9B87_7501, 0xED6E_6008, 0x82AC_E2D4, 0xD188_2243, 0x40C2_BFB8, 0x027D_F103, 0x25EA_E03C, 0x5875_B5DC] {
+    for w in WEAPONS.iter().filter(|w| w.preset == 0).map(|w| w.base) {
         if !known.contains(&w) {
             known.push(w);
         }
@@ -190,7 +275,7 @@ fn snapshot_weapons() -> Vec<u32> {
             push(&mut out, w);
         }
         for w in known {
-            if owns(p, w) {
+            if carried(p, w).unwrap_or_else(|| owns(p, w)) {
                 push(&mut out, w);
             }
         }
@@ -246,6 +331,31 @@ pub fn apply_saved(g: &Game) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn unique_presets_have_distinct_ids_and_matching_base_items() {
+        use super::WEAPONS;
+        use std::collections::HashSet;
+        let mut bases = HashSet::new();
+        let mut presets = HashSet::new();
+        let mut variants = HashSet::new();
+        let mut names = HashSet::new();
+        for w in WEAPONS.iter() {
+            assert_ne!(w.base, 0);
+            assert!(!w.name.is_empty() && names.insert(w.name));
+            assert_eq!(w.group.is_some(), w.preset != 0);
+            if w.preset == 0 {
+                assert!(bases.insert(w.base));
+            } else {
+                assert!(presets.insert(w.preset));
+                variants.insert(w.base);
+                assert!(WEAPONS.iter().any(|b| b.preset == 0 && b.base == w.base && b.category == w.category));
+            }
+        }
+        assert_eq!((bases.len(), variants.len(), presets.len()), (113, 51, 130));
+        let silver = WEAPONS.iter().find(|w| w.name == "The Silver 1922").unwrap();
+        assert_eq!((silver.base, silver.preset), (0x6370_1876, 0xF780_CD54));
+    }
+
     #[test]
     fn presets_are_nonempty() {
         assert!(super::PRESETS.iter().all(|(_, w)| !w.is_empty()));

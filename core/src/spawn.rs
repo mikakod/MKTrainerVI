@@ -1576,31 +1576,66 @@ pub fn randomize(g: &Game, veh: u64, full: bool) -> String {
 }
 
 fn random_respray(g: &Game, car: VehicleId, vs: u64) -> Option<u32> {
-    let all = palette(g, car.ptr, vs);
+    let all = palette(g, car.ptr, vs, PaletteScope::First).hashes;
     (0..8).find_map(|_| {
         let &c = all.get((random() % all.len().max(1) as u64) as usize)?;
         respray_checked(g, car.ptr, car.generation, vs, Some(c), false)
     })
 }
 
-pub fn palette(g: &Game, veh: u64, vs: u64) -> Vec<u32> {
-    if !is_live_vehicle(g, veh) || vs == 0 {
-        return Vec::new();
+#[derive(Default)]
+pub(crate) struct PaintPalette {
+    pub hashes: Vec<u32>,
+    pub fitted: Option<u32>,
+}
+
+impl PaintPalette {
+    fn first_panel(mut hashes: Vec<u32>, fitted: Option<u32>) -> Self {
+        let mut seen = std::collections::HashSet::new();
+        hashes.retain(|&h| h != 0 && seen.insert(h));
+        Self { hashes, fitted: fitted.filter(|&h| h != 0) }
+    }
+
+    fn include_panel(&mut self, fitted: Option<u32>, new_table: Option<Vec<u32>>) {
+        if self.fitted != fitted {
+            self.fitted = None;
+        }
+        if let Some(hashes) = new_table {
+            let available: std::collections::HashSet<_> = hashes.into_iter().collect();
+            self.hashes.retain(|h| available.contains(h));
+        }
+    }
+}
+
+enum PaletteScope {
+    First, // Randomize Looks allows partial resprays.
+    Shared { generation: u32 },
+}
+
+pub(crate) fn workshop_palette(g: &Game, veh: u64, generation: u32, vs: u64) -> PaintPalette {
+    palette(g, veh, vs, PaletteScope::Shared { generation })
+}
+
+fn palette(g: &Game, veh: u64, vs: u64, scope: PaletteScope) -> PaintPalette {
+    if !is_live_vehicle(g, veh) || !matches!(vs, 0x20 | 0x38) {
+        return PaintPalette::default();
     }
     let g = *g;
     crate::gamethread::call(move || unsafe {
-        if !is_live_vehicle(&g, veh) {
-            return Vec::new();
+        if !is_live_vehicle(&g, veh)
+            || matches!(scope, PaletteScope::Shared { generation } if entity_generation(&g, 2, veh) != Some(generation))
+        {
+            return PaintPalette::default();
         }
-        let Some(id) = read::<u32>(veh + 0x9c) else { return Vec::new() };
+        let Some(id) = read::<u32>(veh + 0x9c) else { return PaintPalette::default() };
         let comp_of: unsafe extern "system" fn(u32) -> u64 = std::mem::transmute(g.base + 0x04e6_8150);
         let comp = comp_of(id);
         if !ptr_ok(comp) {
-            return Vec::new();
+            return PaintPalette::default();
         }
         let (n, list) = (read::<u32>(comp + 0x304).unwrap_or(0), read::<u64>(comp + 0x308).unwrap_or(0));
         if !ptr_ok(list) {
-            return Vec::new();
+            return PaintPalette::default();
         }
         let value_of = |d: u64, j: u64| read::<u64>(d + 0x30).filter(|&s| ptr_ok(s)).and_then(|s| read::<u64>(s + 8 * j)).filter(|&it| ptr_ok(it)).and_then(|it| read::<u64>(it + 0x10)).filter(|&v| ptr_ok(v));
         let same = |x: u64, v: u64| {
@@ -1608,10 +1643,16 @@ pub fn palette(g: &Game, veh: u64, vs: u64) -> Vec<u32> {
                 && matches!((read::<u64>(x), read::<u64>(v)), (Some(a), Some(b)) if a == b)
                 && matches!((read::<u32>(x + 0x10), read::<u32>(v + 0x10)), (Some(a), Some(b)) if a == b)
         };
+        // Match respray_checked's first eligible value per entry. Repeated
+        // pointers share both the table and fitted hash on this game tick.
+        let mut shared: Option<PaintPalette> = None;
+        let mut values = std::collections::HashSet::new();
+        let mut tables = std::collections::HashSet::new();
         for i in 0..u64::from(n.min(512)) {
             let Some(d) = read::<u64>(list + 8 * i).filter(|&d| ptr_ok(d)) else { continue };
             for j in 0..u64::from(read::<u32>(d + 0x2c).unwrap_or(0).min(8)) {
                 let Some(v) = value_of(d, j) else { continue };
+                if values.contains(&v) { break; }
                 if !matches!(read::<u32>(v + 0x10), Some(0xa161_30b6 | 0x7ed7_6b9f | 0x4c44_0679)) {
                     continue;
                 }
@@ -1619,12 +1660,24 @@ pub fn palette(g: &Game, veh: u64, vs: u64) -> Vec<u32> {
                 while v - lo < vs * 4096 && lo >= vs && same(lo - vs, v) { lo -= vs; }
                 let mut hi = v;
                 while hi - v < vs * 4096 && same(hi + vs, v) { hi += vs; }
-                if hi - lo >= vs * 16 {
-                    return (0..=(hi - lo) / vs).filter_map(|k| read::<u32>(lo + k * vs + 0x14)).collect();
+                if hi - lo < vs * 16 { continue; }
+                let hashes = || (0..=(hi - lo) / vs).filter_map(|k| read::<u32>(lo + k * vs + 0x14)).collect();
+                if matches!(scope, PaletteScope::First) {
+                    return PaintPalette { hashes: hashes(), fitted: None };
                 }
+                values.insert(v);
+                let new_table = tables.insert((lo, hi));
+                let fitted = read::<u32>(v + 0x14);
+                if let Some(p) = &mut shared {
+                    p.include_panel(fitted, new_table.then(hashes));
+                    if p.hashes.is_empty() { return PaintPalette::default(); }
+                } else {
+                    shared = Some(PaintPalette::first_panel(hashes(), fitted));
+                }
+                break;
             }
         }
-        Vec::new()
+        shared.unwrap_or_default()
     })
     .unwrap_or_default()
 }
@@ -1945,13 +1998,8 @@ pub fn paint_colours(g: &Game) -> Vec<(u16, u32, [u8; 3])> {
             all.push((i as u16, h, [c[0], c[1], c[2]]));
         }
     }
-    let mut out: Vec<(u16, u32, [u8; 3])> = Vec::new();
-    for x in &all {
-        if !out.iter().any(|y| y.2 == x.2) {
-            out.push(*x);
-        }
-    }
-    out
+    // Different paint hashes can have the same RGB. Keep every lookup key.
+    all
 }
 
 fn paint_defs_by_colour(g: &Game, rgba: [u8; 4]) -> Vec<u32> {
@@ -2267,6 +2315,29 @@ pub fn nearest_vehicle(g: &Game, r: f32) -> Option<u64> {
 #[cfg(test)]
 mod stability_tests {
     use super::*;
+
+    #[test]
+    fn paint_palette_keeps_only_shared_options_in_vehicle_order() {
+        let mut p = PaintPalette::first_panel(vec![0, 7, 3, 7, 2, 1], Some(2));
+        p.include_panel(Some(2), Some(vec![2, 7, 4, 1, 0]));
+        p.include_panel(Some(2), Some(vec![2, 7]));
+        assert_eq!(p.hashes, [7, 2]);
+        assert_eq!(p.fitted, Some(2));
+        p.include_panel(Some(5), Some(vec![5]));
+        assert!(p.hashes.is_empty());
+        assert_eq!(p.fitted, None);
+    }
+
+    #[test]
+    fn paint_panels_sharing_a_table_can_have_different_fitted_values() {
+        for other in [Some(1), None] {
+            let mut p = PaintPalette::first_panel(vec![1, 2], Some(2));
+            p.include_panel(other, None);
+            p.include_panel(Some(2), None);
+            assert_eq!(p.hashes, [1, 2]);
+            assert_eq!(p.fitted, None);
+        }
+    }
 
     #[test]
     fn release_history_uses_only_the_latest_live_record_in_this_process() {

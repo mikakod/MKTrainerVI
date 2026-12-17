@@ -57,7 +57,7 @@
 | **Scene Editor (Experimental)** | Place props and buildings with the camera, undo edits and save up to ten scenes. Reload them in place or at the crosshair. |
 | **Vehicle Customization (Experimental)** | Browse illustrated previews, fit parts and liveries, and save your Paint Studio builds in ten vehicle slots. Some paint and parts may differ when reloaded. |
 | **Glassmorphic Command UI & 7 Themes** | Two-zone floating command card (`420 px` width) with anti-aliased rounded borders, soft drop shadows, capsule switches, inline sliders, a theme-matched header emblem, and **7 live color palettes** under **Settings > Appearance > Theme**. |
-| **Cold-Start Shipped Catalogs** | Release DLLs intentionally embed catalogs from `resources/shipped/` — vehicles, peds, weapon loadouts, named locations, scenario animations, clothes catalog, and a playable radio song cache — so **Spawn Vehicle**, **NPC Model**, **Known Locations**, and **Find Song** open ready without farming caches first. Player-side files in the settings folder override or extend embedded lists; runtime validation hides models rejected by the game. |
+| **Cold-Start Shipped Catalogs** | Release DLLs intentionally embed catalogs from `resources/shipped/` — vehicles, peds, weapons and loadouts, named locations, scenario animations, clothes catalog, and a playable radio song cache — so **Spawn Vehicle**, **NPC Model**, **Weapon List**, **Known Locations**, and **Find Song** open ready without farming caches first. Player-side files in the settings folder override or extend embedded lists; runtime validation hides models rejected by the game. |
 | **Tri-Stack Gamepad Engine** | Cooperating **GameInput**, **XInput**, and **read-only Direct HID** input layers with native raw-report parsers for Sony DualSense / DualSense Edge (`0x01` & enhanced `0x31` BT), DualShock 4 (`0x01` & `0x11` BT), and Nintendo Switch Pro / 8BitDo Switch mode (`0x30` / `0x21` / `0x31` / `0x3F`), plus generic HID descriptor decoding and Linux/Wine/Proton support — masks menu navigation buttons via GameInput while the pad drives the menu (so D-pad Up never opens the in-game phone) and never interferes with rumble, light bar, or adaptive triggers. |
 | **Customizable Tactical ESP** | **`World > ESP`** supports target filters (`People`, `Vehicles`, `People & vehicles`, `Loot`, `Everything`), range (`50 m`–`400 m`), box styles (`Corners`, `Glow corners`, `Full box`, `Minimal`), loot styles (`Gold emission` through walls, `Category glow`, `Beacon`, `Minimal`), palettes (`Tactical`, `Soft pastel`, `High contrast`), proportions (`Tall`, `Slim`, `Natural`), and labels (`Full`, `Compact`, `Off`). |
 | **Loadouts, Director & Wardrobe** | Clear-then-give weapon presets (no Give All) plus custom saved loadouts; **NPC Inspector** director tools on any selected ped (**Play As** safely refuses mission/story cast); scenario animations; `gtadb.org` named teleports by region; and **Character Look** / **NPCs > NPC Inspector > NPC Clothes Catalog** with gender filtering. |
@@ -150,14 +150,14 @@ Switch palettes live in-game under **Settings > Appearance > Theme** (saved auto
 | :--- | :--- |
 | **Favourites** | Pin up to 32 actions, pages and saved slots with **Q** or **X / Square**. Bind **Quick Menu** to open them directly. |
 | **Player** | God Mode · Heal · Armor · Fast Health Regen · Infinite Stamina · Infinite Focus · Infinite Breath · Super Strength · No Ragdoll · **Protections** (Bulletproof, Fireproof, Explosion-Proof, No Knockdown, No Fall Damage) · **Movement** (Run Speed up to 5× on the ground, Noclip, `Fly Speed`, `Return to Noclip Start`, Fly / Jetpack [Experimental]) · **Camera & HUD** (First Person, First Person in Vehicles, Free Camera, Hide HUD, Ghost Mode, Ghost Observer, Remove Letterbox, Vignette) |
-| **Character** | Switch Jason / Lucia · Play as Nearest NPC · Restore Original Character · **Character Models** (`Vicki`, `Mandy`) · **Wardrobe** (Saved Outfits, Character Look, Remove All Clothes, Restore All Clothes) · **Body** (Chest & Butt Physics, Muscle, Weight, Body Type, Apply Body Shape) · **Condition** (Sweat, Soak, Facial Mood, Clean Up) · **Identity & Profiles** (Relationship Status, Jason and Lucia criminal profiles). *(Jason and Lucia already have body detail under clothes; playing as another character such as Mandy adds that detail when clothes come off and removes it when restored.)* |
-| **Vehicles** | Repair Vehicle · Flip Upright · Spawn Vehicle + Recents + illustrated previews · Saved Vehicles · Bring Nearest Vehicle · Warp Into Last Spawn · Lock · **Garage** (Summon Personal Vehicle, Claim, Call from Garage, Copy Owned Car to Free Garage, Remove Owned Car, Remove Tracker) · **Performance & Repair** (Max Out Upgrades, Refuel, Infinite Fuel, Invincible, Auto-Repair, Unlimited Nitrous) · **Speed Controls** (Set Forward Speed, Instant Brake, Boost Forward) · **Customization** (Parts & Liveries, Paint Studio, Auto-Clean, Max Dirt, Randomize Looks, Paint & Finish, Unique Look, Variants & Upgrades, Dirt Colour) · **Vehicle Controls** (Autopilot to Waypoint, Toggle Engine, Lights, Toggle All Doors, Hazard Lights, Speedometer) · **Spawned Vehicles** (delete last or all) |
+| **Character** | Switch Jason / Lucia · Play as Nearest NPC · Restore Original Character · **Character Models** (`Vicki`, `Mandy`) · **Wardrobe** (Saved Outfits, Character Look, Remove All Clothes, Restore All Clothes) · **Body** (Chest & Butt Physics, Muscle, Weight, Body Type, Apply Body Shape) · **Fitness & Stats** (Training, Physical Attributes, Snapshots, Compare Characters) · **Condition** (Sweat, Soak, Facial Mood, Clean Up) · **Identity & Profiles** (Relationship Status, Jason and Lucia criminal profiles). *(Jason and Lucia already have body detail under clothes; playing as another character such as Mandy adds that detail when clothes come off and removes it when restored.)* |
+| **Vehicles** | Repair Vehicle · Flip Upright · Spawn Vehicle + Recents + illustrated previews · Saved Vehicles · Bring Nearest Vehicle · Warp Into Last Spawn · Lock · **Garage** (Summon Personal Vehicle, Call from Garage, Copy Owned Car to Free Garage, Remove Owned Car, Remove Tracker) · **Performance & Repair** (Max Out Upgrades, Refuel, Infinite Fuel, Invincible, Auto-Repair, Unlimited Nitrous) · **Speed Controls** (Set Forward Speed, Instant Brake, Boost Forward) · **Customization** (Parts & Liveries, Paint Studio, Auto-Clean, Max Dirt, Randomize Looks, Paint & Finish, Unique Look, Variants & Upgrades, Dirt Colour) · **Vehicle Controls** (Autopilot to Waypoint, Toggle Engine, Lights, Toggle All Doors, Hazard Lights, Speedometer) · **Spawned Vehicles** (delete last or all) |
 | **Teleport** | Teleport to Waypoint · Teleport to Objective · **Known Locations** (`Find Location` search + `Recent` + named places by region; `Tab` opens search, `PgUp`/`PgDn` jumps 10 places) · 10 Saved Positions · Teleport History · Undo Last Teleport · Teleport Forward · Forward Distance · Teleport Up 20m · Nuke Waypoint |
-| **Weapons** | Give Weapons · **Loadouts** (built-in presets + Save What I Carry; clear-then-give) · Infinite Ammo · No Reload · Incendiary Ammo · Explosive Ammo · Weapons Anywhere |
+| **Weapons** | **Weapon List** (searchable; Enter keeps other weapons, Right twice replaces one if full; 130 experimental unique variants) · Give Weapons · **Loadouts** (built-in presets + Save What I Carry, base weapons you carry only) · Infinite Ammo · No Reload · Incendiary Ammo · Explosive Ammo · Weapons Anywhere |
 | **Police** | Clear Wanted Level & Heat · Wanted Level +1 · Max Wanted Level · Never Wanted · Instant Escape · Heat · **Police Behaviour** (Wanted Difficulty, Random Cops, Police Ignore, Ignored by Everyone) · **Suspect Settings** (Suspect Stars, Lock Suspect Stars, Frame Nearest NPC) |
 | **Money** | Wallet & Bank · Fill Wallet · No Wallet Limit · Add to Bank / Add Exact Amount to Bank (Experimental) · Fill Bank · Empty Bank |
 | **World** | **ESP** (`Mode`, `ESP Range`, `ESP Box Style`, `Loot Style`, `ESP Colours`, `Box Proportions`, `ESP Labels`) · **Weather & Time** (Weather, Time of Day, Date, Time Flow, Rain, Sea State, Lightning, Freeze Time, Slow Motion) · **Population** (People & Traffic density, Aggressive Traffic) · **Chaos** (Riot, Killable Story NPCs, Kill Nearby NPCs, Ignite Nearby NPCs, Ignition Range, Clear Area) · **Scene Editor (Experimental)** (camera placement, transforms, undo/redo and saved scenes) · Props & Buildings (auto-harvested, searchable, with Recents) · **Story & Missions** (Skip Checkpoint, Auto-Skip Checkpoint on Fail, Skip Cutscenes) · Reveal Map (permanent, confirm twice) |
-| **NPCs** | Quick Pick · NPC Model · Spawn NPC (`Spawn Count` 1 / 10 / 20) + Recents · Spawn Enemies · 10 Saved NPC slots · Copy Nearest NPC · **Nearby Outfits** (cycle outfits or remove and restore items) · **Bodyguards** (Bodyguard Count 1 / 2 / 3 / 5, Spawn, Dismiss, Bare Outfits) · Nearby NPCs · **NPC Inspector** (select a nearby NPC; freeze / flee / attack / play as / clone / delete / redress — Play As refuses mission & story cast) · **NPC Clothes Catalog** inside NPC Inspector (Gender Filter, Category, Clothing Item) · **Scenarios** (shipped scenario anims on you or selected NPC; `PgUp`/`PgDn` jumps 10) · Delete Spawned NPCs. Release builds ship embedded ped catalogs; a player-side `peds.cache.txt` in the settings folder overrides or extends them. |
+| **NPCs** | Quick Pick · NPC Model · Spawn NPC (`Spawn Count` 1 / 10 / 20) + Recents · Spawn Enemies · 10 Saved NPC slots · Copy Nearest NPC · **Nearby Outfits** (cycle outfits or remove and restore items) · **Crowd Outfits** (change clothing for nearby adult NPCs in a chosen range; remove all, remove next piece or restore) · **Bodyguards** (Bodyguard Count 1 / 2 / 3 / 5, Spawn, Dismiss, Bare Outfits) · Nearby NPCs · **NPC Inspector** (select a nearby NPC; freeze / flee / attack / play as / clone / delete / redress — Play As refuses mission & story cast) · **NPC Clothes Catalog** inside NPC Inspector (Gender Filter, Category, Clothing Item) · **Scenarios** (shipped scenario anims on you or selected NPC; `PgUp`/`PgDn` jumps 10) · Delete Spawned NPCs. Release builds ship embedded ped catalogs; a player-side `peds.cache.txt` in the settings folder overrides or extends them. |
 | **Radio** | Station · Now Playing · Duration · **Custom Radio (Experimental)** (Local Folder, Spotify Desktop, 3D Exterior Audio, Jam Style) · Radio with Engine Off · Find Song · **Playback** (Next / Previous Song, Restart Track, Back / Forward 15s, Repeat) · **Stations** (Next / Previous Station, Skip Station 30s, Freeze Station, Nearest Car Radio) · **Music Library** (Saved Tracks, Save Current Track) · Radio On / Off |
 | **Settings** | Language (17 built-in, auto-detected) · **Appearance** (Theme, Menu Position, Button Icons) · **Input & Controls** (Controller, Use Controller Now, Alt + Mouse, Gameplay Prompts) · **Hotkeys** (42 bindings in total) · **Recording & Privacy** (Streamer Mode, Clean Recording Mode) · **About** (Version, Author, License, Launcher, Build, Credits, interactive GitHub & Ko-fi links) · Reset Everything · Unload MKTrainerVI |
 
@@ -243,7 +243,7 @@ Route Spotify to a separate output so you only hear the in-game audio through yo
 
 1. Open the **Spotify desktop app** and play a song on this PC so Spotify appears in the Windows volume mixer.
 2. In Windows 11, open **Settings > System > Sound > Volume mixer**. Under **Apps**, expand **Spotify** and change its **Output device** to an unused monitor audio output or a virtual audio cable. You can also use **EarTrumpet**. Leave your usual speakers or headphones as the Windows default.
-3. If you hear music from the monitor, mute the monitor or set its volume to **0%**. Keep Spotify unmuted and set its **in-app volume to 80–100% roughly**.
+3. If you hear music from the monitor, mute the monitor or set its volume to **0%**. Keep Spotify unmuted and set its **in-app volume to roughly 80-100%**.
 4. In **Radio > Custom Radio**, set **Source** to **Spotify** and tune the in-game radio to **WKTT**.
 
 To listen normally outside the game, switch Spotify's **Output device** back to **Default**.
@@ -264,7 +264,7 @@ To use an existing music library, close the game and set `custom_radio_folder=D:
 
 Highlight a vehicle in **Spawn Vehicle** to see a 2D illustration where available. It shows the base shape. Paint, liveries and optional parts are not reflected in the preview.
 
-In **Vehicles > Customization**, choose **Parts & Liveries** or **Paint Studio** and select **Load Current Vehicle**. Available choices depend on the vehicle. Some slots and parts still have generic or incomplete names.
+In **Vehicles > Customization**, choose **Parts & Liveries** or **Paint Studio** and select **Load Current Vehicle**. Available choices depend on the vehicle. Paint Studio starts on the fitted paint colour, keeps unknown colours selectable and reports how many colours and finishes are available. Some slots and parts still have generic or incomplete names.
 
 ### Radio and parked cars
 
@@ -273,6 +273,39 @@ In **Vehicles > Customization**, choose **Parts & Liveries** or **Paint Studio**
 ### Chaos
 
 **World > Chaos > Ignite Nearby NPCs** uses the saved **Ignition Range** (5, 10, 25, 50 or 100 m, default 50 m). The optional hotkey uses the same range. Fire can spread beyond it.
+
+### Fitness & Stats (Experimental)
+
+**Keep a separate save before editing.** Changes to training and body shape can carry into autosaves. A session snapshot covers only fitness values. It cannot replace a save backup.
+
+Open **Character > Fitness & Stats** in free roam. The numbers beside each name show Strength, Cardio and Focus in that order. **Compare Characters** shows levels, points, workout counts, controls and physical attributes for Jason on the left and Lucia on the right. **Consistency Check** lists the records used for each lead. Wait for pending updates to settle before editing. Wait for the game to load the character's record before editing.
+
+1. Select a character. Use Left / Right to preview a level, points or completed workouts. **Add One Workout** previews a session credit and advances one regular level on the third credit. These controls edit progress directly. They do not run the game's workout activity.
+2. **Training Preset** replaces the preview. **Max Regular Training** takes all three skills to level four and preserves Lucia's special fifth Strength tier. Changing a level resets progress in that skill. Each regular Strength or Cardio step adjusts maximum health or stamina by ten. Focus edits cover level and points only.
+3. **Physical Attributes** shows current ranks, capacities and appearance. **Use Training Values** estimates capacities from the starting values in this session. Body shape and Strength share the same muscle grade. **Character > Body** also uses these rules. Changing weight alone leaves training progress intact.
+4. Open **Review Changes**, check the values and select **Apply Changes** twice. In Body, select **Apply Body Shape** twice. Appearance can take until the next sleep to update. Check the phone, both characters and a separate save after reloading with the trainer disabled. If an edit is reported as partial, avoid saving and reload a known good save.
+
+**Prevent Decay** allows gains, **Lock Level** allows progress within a tier, and **Freeze Progress** holds the exact values. Confirm the chosen control twice. **Natural** releases one skill and **Resume Natural Training** releases all three for that character. Manual edits release controls on changed skills.
+
+**Level Presets** keeps five slots per character in trainer settings. Choose a slot, confirm **Save Levels** twice and press Tab on the slot to name it. Only Strength, Cardio and Focus levels from your preview are stored. **Preview Levels** calculates changes from your current character. Loading the trainer never applies a preset.
+
+To measure a workout, select the active character in Natural mode. Open **Strength** or **Cardio**, choose **Effort Multiplier** and confirm **Track New Points** twice. Only one skill is tracked at a time.
+
+- **1×** observes a workout without adding points. **Last Workout** shows real time since an observed credit or promotion. The game controls recovery and cooldowns.
+- **2×, 5× and 10×** let you preview a bonus on new points. Train, then choose **Review Bonus** before completing the workout. Verify you earned the points yourself. The trainer cannot identify other sources. The total stops one point below the next workout threshold. Applying the bonus ends tracking.
+- Select **Track New Points** again to stop. A counter reset, level change, manual edit or conflicting progress ends the measurement. No bonus applies automatically.
+
+**Snapshots & Restore** has three temporary slots per character. Select a slot, confirm **Capture Live Values** twice and press Tab on the slot to name it. Preview all values, one skill or just weight. **Edit History** shows the last five verified manual edits. Select an edit and scope, then choose **Preview Undo**. Changed progress can make an undo unavailable. Switching characters, loading, entering restricted game states, Reset Everything or unloading can clear snapshots and controls. Reset Everything leaves applied fitness changes in place.
+
+### Criminal Profile (Experimental)
+
+Open **Character > Identity & Profiles** and choose **Jason's Profile** or **Lucia's Profile**. The first two rows show the current rating and the score underneath it. Irredeemable can override any score.
+
+- Use Left / Right on **Target profile** or **Target score** to preview a change. Higher scores move toward Professional. Select **Apply once** twice to set the score, clear any overriding condition and end a tier hold.
+- **Clear Irredeemable** removes the lock and keeps the exact score. A low score can still leave you at Psycho.
+- **Block Irredeemable** clears future locks while allowing the score to change. **Hold current tier** keeps your current rating. Choose **Natural** to stop either control and keep the current values. Controls can stop during a transition or player change. Previous saved profile overrides are ignored.
+
+Back up your save first. The editor checks the live result. Save manually in a separate slot and reload with the trainer disabled to check persistence. Recovery of Focus bonuses is unverified.
 
 ### Add to Bank (Experimental)
 
@@ -296,6 +329,8 @@ Open **World > Scene Editor**. Use **Add Prop** or **Add Building** and press Ta
 Use **NPCs > NPC Inspector > NPC Clothes Catalog** to dress the selected NPC. With no selection, it tries a nearby NPC. Press PgUp or PgDn to jump ten items.
 
 **NPCs > Nearby Outfits** uses a separate target. It tries the last spawned NPC within 10 m, then the closest NPC within 3 m. For your own saved outfits, go to **Character > Wardrobe**.
+
+**NPCs > Crowd Outfits** changes clothing on nearby adult NPCs inside the chosen **Clothing Range** (5–100 m, default 20 m). **Remove All Clothes** strips each one, **Remove Next Piece** removes one more item at a time, and **Restore All Clothes** puts removed items back even if the NPC is now outside the range, as long as they are still loaded. The player and mission or story characters are excluded.
 
 ### Favourites and saved slots
 
@@ -396,7 +431,7 @@ cargo build --release
 
 Outputs `target\release\mktrainervi.dll` (loader) and `target\release\mktrainervi_core.dll` (core).
 
-To build a single self-contained release DLL with the core and `resources/shipped/` catalogs embedded (vehicles, peds, locations, clothes, scenarios, radio songs — raw game assets are never packaged):
+To build a single self-contained release DLL with the core and `resources/shipped/` catalogs embedded (vehicles, peds, weapons, locations, clothes, scenarios, radio songs — raw game assets are never packaged):
 
 ```powershell
 python tools\package.py

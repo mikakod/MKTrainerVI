@@ -1,7 +1,7 @@
 Shipped display catalogs for MKTrainerVI (feature `shipped`).
 
 These files ship with the DLL and with the source release. Cold start should
-already offer spawn/find paths for vehicles, people, places, clothes,
+already offer spawn/find paths for vehicles, people, weapons, places, clothes,
 scenarios, and radio songs — players should not have to discover everything
 before the lists fill.
 
@@ -14,7 +14,14 @@ with a u32 count and sorted (u64 model ID, u32 body offset) records. See
 core/src/preview_card.rs for path decoding and the catalog coverage test.
 
 world-models.tsv maps model hashes to searchable prop and building names.
-workshop.tsv supplies vehicle part and livery labels for the customization menu.
+weapons.tsv maps a base weapon item and optional loadout preset ID to
+category, group and display name for Weapon List. It stores display and
+preset IDs only.
+workshop.tsv maps a slot ID and an item ID to a workshop label. Item zero
+names the slot. Use the item ID from the vehicle part record for lookup.
+The model name hash identifies the visual component and can differ from
+the item ID. Label numbers follow the component variant where available,
+independently of the menu position. Paint entries use palette RGB values.
 Both tables contain display data only.
 
 ## Sources
@@ -24,6 +31,8 @@ Most static lists come from Kerosene (MIT, ACDevkit) and are solid as-is:
 - vehicles.cache.txt — named vehicle catalog (runtime-validated)
 - vehicles.names.txt — model TAB display (joaat overlay for scan caches)
 - peds.cache.txt / ped-models.tsv — ped display names (MurmurHash3_x64_128 lo64)
+- weapons.tsv — Weapon List names, categories and item IDs (from Kerosene
+  src/weapons_catalog.inc, MIT)
 - locations.txt — named places (CC BY 4.0: GTA VI Landmarks Data by gtadb.org;
   reformatted from Kerosene's copy). Teleport > Locations.
 - scenarios.txt — scenario animation hashes (from Kerosene animations_data, MIT)

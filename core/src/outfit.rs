@@ -61,8 +61,13 @@ fn garments(g: &Game, e: u64) -> Vec<(u32, u32)> {
 }
 
 fn worn(g: &Game, e: u64, all: bool) -> Vec<(u32, u32, u32)> {
+    read_worn(g, e, all, false).unwrap_or_default()
+}
+
+// Browsing can tolerate a missing entry. A recovery snapshot cannot.
+fn read_worn(g: &Game, e: u64, all: bool, strict: bool) -> Option<Vec<(u32, u32, u32)>> {
     if !crate::people::valid_ped_ptr(e) {
-        return Vec::new();
+        return None;
     }
     let base = g.base;
     crate::gamethread::call(move || {
@@ -74,25 +79,107 @@ fn worn(g: &Game, e: u64, all: bool) -> Vec<(u32, u32, u32)> {
         if !crate::mem::ptr_ok(comp) {
             return None;
         }
-        let n = read::<i32>(comp + 0x160)?.clamp(0, 256) as u64;
-        Some(
-            (0..n)
-                .filter_map(|i| {
-                    let chunk = read::<u64>(comp + 0x168 + (i / 3) * 8).filter(|&c| crate::mem::ptr_ok(c))?;
-                    let it = read::<u64>(chunk + (i % 3) * 40 + 8).filter(|&c| crate::mem::ptr_ok(c))?;
-                    let (kit, var) = (read::<u32>(it)?, read::<u32>(it + 4)?);
-                    let d = f(KIT_DEF, 0, u64::from(kit));
-                    if !crate::mem::ptr_ok(d) {
-                        return None;
-                    }
-                    let (item, tag) = (read::<u32>(d + 0x24)?, read::<u32>(d + 0x1c)?);
-                    (all || (item != 0 && tag != BODY_PART)).then_some((kit, var, item))
-                })
-                .collect(),
-        )
-    })
-    .flatten()
-    .unwrap_or_default()
+        let count = read::<i32>(comp + 0x160)?;
+        if strict && !(0..=256).contains(&count) {
+            return None;
+        }
+        let entry = |i: u64| {
+            let chunk = read::<u64>(comp + 0x168 + (i / 3) * 8).filter(|&c| crate::mem::ptr_ok(c))?;
+            let it = read::<u64>(chunk + (i % 3) * 40 + 8).filter(|&c| crate::mem::ptr_ok(c))?;
+            let (kit, var) = (read::<u32>(it)?, read::<u32>(it + 4)?);
+            let d = f(KIT_DEF, 0, u64::from(kit));
+            if !crate::mem::ptr_ok(d) {
+                return None;
+            }
+            Some((kit, var, read::<u32>(d + 0x24)?, read::<u32>(d + 0x1c)?))
+        };
+        let mut pieces = Vec::new();
+        for i in 0..count.clamp(0, 256) as u64 {
+            let Some((kit, var, item, tag)) = entry(i) else {
+                if strict { return None; }
+                continue;
+            };
+            if all || (item != 0 && tag != BODY_PART) {
+                if strict && kit == 0 { return None; }
+                pieces.push((kit, var, item));
+            }
+        }
+        Some(pieces)
+    }).flatten()
+}
+
+type Pieces = Vec<(u32, u32)>;
+
+#[derive(Clone, Copy)]
+struct Wearer {
+    e: u64,
+    ped: [u64; 2],
+    model: u64,
+}
+
+impl Wearer {
+    fn player(g: &Game) -> Option<Self> {
+        let (e, ped, _) = target(g, true)?;
+        let model = model_of(e);
+        (model != 0).then_some(Self { e, ped, model })
+    }
+
+    fn current(self, g: &Game) -> bool {
+        target(g, true) == Some((self.e, self.ped, true)) && model_of(self.e) == self.model
+    }
+
+    fn read(self, g: &Game) -> Option<Pieces> {
+        let pieces = read_worn(g, self.e, false, true)?;
+        self.current(g).then(|| pieces.into_iter().map(|(k, v, _)| (k, v)).collect())
+    }
+
+    fn snapshot(self, g: &Game) -> Option<Pieces> {
+        let first = self.read(g)?;
+        if first.is_empty() || !crate::nap(std::time::Duration::from_millis(120)) { return None; }
+        let second = self.read(g)?;
+        same_pieces(&first, &second).then_some(first)
+    }
+
+    fn settled(self, g: &Game, expected: &[(u32, u32)], exact: bool) -> Option<Pieces> {
+        let mut last = None;
+        let result = verify_samples(expected, exact, || {
+            if !crate::nap(std::time::Duration::from_millis(180)) { return None; }
+            last = self.read(g);
+            last.clone()
+        });
+        if result.is_none() {
+            crate::log!("outfit: verification failed, expected {expected:08x?}, last read {last:08x?}");
+        }
+        result
+    }
+}
+
+fn contains_pieces(actual: &[(u32, u32)], expected: &[(u32, u32)]) -> bool {
+    let mut remaining = actual.to_vec();
+    for piece in expected {
+        let Some(i) = remaining.iter().position(|p| p == piece) else { return false };
+        remaining.swap_remove(i);
+    }
+    true
+}
+
+fn same_pieces(actual: &[(u32, u32)], expected: &[(u32, u32)]) -> bool {
+    actual.len() == expected.len() && contains_pieces(actual, expected)
+}
+
+// Allow streaming to converge, then require two consecutive stable samples.
+fn verify_samples(expected: &[(u32, u32)], exact: bool, mut read: impl FnMut() -> Option<Pieces>) -> Option<Pieces> {
+    let mut previous: Option<Pieces> = None;
+    for _ in 0..6 {
+        let now = read()?;
+        if (!exact || now.len() == expected.len()) && contains_pieces(&now, expected) {
+            if previous.as_ref().is_some_and(|p| same_pieces(p, &now)) { return Some(now); }
+            previous = Some(now);
+        } else {
+            previous = None;
+        }
+    }
+    None
 }
 
 fn target(g: &Game, me_only: bool) -> Option<(u64, [u64; 2], bool)> {
@@ -202,6 +289,124 @@ pub fn look_target(g: &Game) -> (String, usize) {
     (name, outfits(g, model).len())
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum CrowdAction { All, Next, Restore }
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct CrowdPed {
+    entity: u64,
+    handle: [u64; 2],
+    model: u64,
+}
+
+impl CrowdPed {
+    // Pool slots can be reused while another NPC's outfit streams in.
+    fn current(self, g: &Game) -> bool {
+        crate::spawn::is_live_ped(g, self.entity)
+            && model_of(self.entity) == self.model
+            && crate::scriptthread::handle_of(g.base, self.entity) == self.handle
+            && ped_exists(self.handle)
+    }
+}
+
+fn crowd_model(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    !name.is_empty() && !name.starts_with("cs_") && !crate::people::is_minor_name(&name)
+}
+
+fn crowd_pieces(worn: &[(u32, u32)], action: CrowdAction) -> Vec<(u32, u32)> {
+    worn.iter().rev().copied().take(if action == CrowdAction::Next { 1 } else { worn.len() }).collect()
+}
+
+pub(crate) fn crowd(g: &Game, radius: f32, action: CrowdAction) -> String {
+    // Keep individual Inspector and bodyguard changes out of the crowd undo list.
+    type History = std::collections::HashMap<CrowdPed, Vec<(u32, u32)>>;
+    static HISTORY: std::sync::LazyLock<Mutex<History>> = std::sync::LazyLock::new(Mutex::default);
+    let Ok(mut history) = HISTORY.try_lock() else { return tr("Crowd Outfits is busy").into() };
+    let game = *g;
+    let mut count = 0;
+    if action == CrowdAction::Restore {
+        history.retain(|&ped, pieces| {
+            if crate::stopping() {
+                return true;
+            }
+            match crate::scriptthread::call(move || ped.current(&game).then(|| crate::world::ambient_human(ped.handle))) {
+                Some(None) => return false,
+                Some(Some(true)) => {}
+                _ => return true,
+            }
+            // A partial request can be retried without reapplying successful kits.
+            let on = garments(g, ped.entity);
+            pieces.retain(|item| !on.contains(item));
+            if dress(g, ped.handle, pieces) == pieces.len() {
+                count += 1;
+                return false;
+            }
+            true
+        });
+        return format!("{}: {count}  {}: {}", tr("NPCs restored"), tr("Restore pending"), history.len());
+    }
+
+    let Ok(me) = crate::game::player_ped(g) else { return "no player".into() };
+    let Some(p) = crate::game::world_position(me) else { return "no player".into() };
+    let names = crate::people::tsv_names();
+    let old: Vec<_> = history.keys().copied().collect();
+    let Some((stale, targets)) = crate::scriptthread::call(move || {
+        let stale: Vec<_> = old.into_iter().filter(|ped| !ped.current(&game)).collect();
+        let targets: Vec<_> = crate::people::peds_near(&game, me, p, radius.next_up()).into_iter().filter_map(|entity| {
+            let q = crate::game::world_position(entity)?;
+            let model = crate::people::ped_model_key(entity)?;
+            if (q[0] - p[0]).hypot(q[1] - p[1]).hypot(q[2] - p[2]) > radius
+                || !crowd_model(names.get(&model)?) || !crate::people::adult(&game, model)
+            {
+                return None;
+            }
+            let handle = crate::scriptthread::handle_of(game.base, entity);
+            crate::world::ambient_human(handle).then_some(CrowdPed { entity, handle, model })
+        }).collect();
+        (stale, targets)
+    }) else { return tr("Crowd Outfits is busy").into() };
+    for ped in stale {
+        history.remove(&ped);
+    }
+    for ped in targets {
+        if crate::stopping() {
+            break;
+        }
+        let pieces = crowd_pieces(&garments(g, ped.entity), action);
+        if pieces.is_empty() {
+            continue;
+        }
+        let Some(removed) = crate::scriptthread::call(move || {
+            if !ped.current(&game) || !crate::world::ambient_human(ped.handle) {
+                return Vec::new();
+            }
+            let [a, b] = ped.handle;
+            pieces.into_iter().filter(|&(kit, _)| native(REMOVE_OUTFIT_KIT_FROM_PED, &[a, b, u64::from(kit)]).is_some()).collect()
+        }) else { continue };
+        if !removed.is_empty() {
+            let saved = history.entry(ped).or_default();
+            for item in removed {
+                if !saved.contains(&item) {
+                    saved.push(item);
+                }
+            }
+            count += 1;
+        }
+    }
+    format!("{}: {count} ({radius:.0} m)", tr("NPCs changed"))
+}
+
+#[test]
+fn crowd_removal_order_and_exclusions() {
+    let worn = [(1, 10), (2, 20), (3, 30)];
+    assert_eq!(crowd_pieces(&worn, CrowdAction::Next), [(3, 30)]);
+    assert_eq!(crowd_pieces(&worn, CrowdAction::All), [(3, 30), (2, 20), (1, 10)]);
+    assert!(crowd_pieces(&[], CrowdAction::Next).is_empty());
+    assert!(crowd_model("a_m_m_tourist"));
+    assert!(["?", "CS_actor", "a_f_Teen", "child"].iter().all(|n| !crowd_model(n)));
+}
+
 pub fn remove_piece(g: &Game) -> String {
     let Some((e, ped, player)) = target(g, false) else { return "nobody".into() };
     if player {
@@ -306,21 +511,25 @@ fn parse_recovery(text: &str) -> Option<Vec<(u32, u32)>> {
         if a.len() != 8 || b.len() != 8 {
             return None;
         }
-        pieces.push((u32::from_str_radix(a, 16).ok()?, u32::from_str_radix(b, 16).ok()?));
+        let kit = u32::from_str_radix(a, 16).ok()?;
+        if kit == 0 || pieces.len() >= 256 { return None; }
+        pieces.push((kit, u32::from_str_radix(b, 16).ok()?));
     }
     (!pieces.is_empty()).then_some(pieces)
 }
 
 fn checkpoint(path: &std::path::Path, pieces: &[(u32, u32)]) -> std::io::Result<()> {
     if pieces.is_empty() {
-        return std::fs::remove_file(path);
+        return Err(std::io::ErrorKind::InvalidInput.into());
     }
-    let text = pieces.iter().map(|(k, v)| format!("{k:08x} {v:08x}\n")).collect::<String>();
+    // Preserve the old removal-order format. dress() replays it in reverse.
+    let text = pieces.iter().rev().map(|(k, v)| format!("{k:08x} {v:08x}\n")).collect::<String>();
     crate::settings::replace_text(path, &text)
 }
 
-fn finish_recovery(path: &std::path::Path, applied: usize, total: usize) -> std::io::Result<bool> {
-    if total == 0 || applied != total {
+fn finish_recovery(path: &std::path::Path, original: &str, applied: usize, verified: bool) -> std::io::Result<bool> {
+    let Some(expected) = parse_recovery(original) else { return Ok(false) };
+    if !verified || applied != expected.len() || std::fs::read_to_string(path)? != original {
         return Ok(false);
     }
     std::fs::remove_file(path)?;
@@ -334,12 +543,18 @@ fn partial_restore_keeps_the_entire_checkpoint() {
     std::fs::create_dir(&dir).unwrap();
     let path = dir.join("recovery.txt");
     let pieces = vec![(1, 10), (2, 20)];
-    checkpoint(&path, &pieces[..1]).unwrap();
     checkpoint(&path, &pieces).unwrap();
-    assert!(!finish_recovery(&path, 0, 0).unwrap());
-    assert!(!finish_recovery(&path, 1, 2).unwrap());
-    assert_eq!(parse_recovery(&std::fs::read_to_string(&path).unwrap()), Some(pieces));
-    assert!(finish_recovery(&path, 2, 2).unwrap());
+    let original = std::fs::read_to_string(&path).unwrap();
+    let mut replay = parse_recovery(&original).unwrap();
+    replay.reverse();
+    assert_eq!(replay, pieces);
+    assert!(!finish_recovery(&path, &original, 1, true).unwrap());
+    assert!(!finish_recovery(&path, &original, 2, false).unwrap());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+    checkpoint(&path, &pieces[..1]).unwrap();
+    assert!(!finish_recovery(&path, &original, 2, true).unwrap());
+    checkpoint(&path, &pieces).unwrap();
+    assert!(finish_recovery(&path, &original, 2, true).unwrap());
     std::fs::remove_dir(dir).unwrap();
 }
 
@@ -420,46 +635,96 @@ fn entity_of(g: &Game, h: [u64; 2]) -> Option<u64> {
     .flatten()
 }
 
-pub fn toggle(g: &Game) -> String {
-    let Some((e, ped, _)) = target(g, true) else { return "no player".into() };
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum ClothesAction {
+    Restore,
+    Remove,
+}
+
+pub(crate) fn clothes_request(restore_only: bool) -> (ClothesAction, u64) {
+    let model = PLAYER_MODEL.load(std::sync::atomic::Ordering::Relaxed);
+    let pending = recovery_file(model).is_some_and(|p| p.exists());
+    (requested_action(restore_only, pending), model)
+}
+
+fn requested_action(restore_only: bool, pending: bool) -> ClothesAction {
+    if restore_only || pending { ClothesAction::Restore } else { ClothesAction::Remove }
+}
+
+#[test]
+fn restoration_never_selects_removal() {
+    assert_eq!(requested_action(true, false), ClothesAction::Restore);
+    assert_eq!(requested_action(true, true), ClothesAction::Restore);
+    assert_eq!(requested_action(false, true), ClothesAction::Restore);
+    assert_eq!(requested_action(false, false), ClothesAction::Remove);
+}
+
+#[test]
+fn recovery_requires_stable_exact_variants() {
+    let want = vec![(1, 10), (2, 20)];
+    let reversed = vec![(2, 20), (1, 10)];
+    for wrong in [vec![(1, 10)], vec![(1, 10), (2, 21)], vec![(1, 10), (2, 20), (3, 30)]] {
+        assert!(verify_samples(&want, true, || Some(wrong.clone())).is_none());
+    }
+    assert!(!same_pieces(&want, &[(1, 10), (1, 10)]));
+    let mut delayed = [vec![], want.clone(), vec![], reversed, want.clone()].into_iter();
+    assert_eq!(verify_samples(&want, true, || delayed.next()), Some(want.clone()));
+    let mut interrupted = [Some(want.clone()), None, Some(want.clone()), Some(want.clone())].into_iter();
+    assert!(verify_samples(&want, true, || interrupted.next().flatten()).is_none());
+    let extra = vec![(1, 10), (2, 20), (3, 30)];
+    assert!(verify_samples(&want, false, || Some(extra.clone())).is_some());
+}
+
+pub(crate) fn change_clothes(g: &Game, request: (ClothesAction, u64)) -> String {
     static BUSY: Mutex<()> = Mutex::new(());
     let Ok(_busy) = BUSY.try_lock() else { return "outfit change in progress".into() };
-    let model = model_of(e);
-    if model == 0 { return "no player model".into() }
-    PLAYER_MODEL.store(model, std::sync::atomic::Ordering::Relaxed);
+    let Some(player) = Wearer::player(g) else { return "no player".into() };
+    let Wearer { e, ped, model } = player;
+    let (action, expected_model) = request;
+    if model != expected_model { return "player changed; try again".into(); }
     let Some(path) = recovery_file(model) else {
         return "outfit recovery unavailable".into();
     };
     match std::fs::read_to_string(&path) {
         Ok(text) => {
+            if action != ClothesAction::Restore { return "recovery pending; restore clothes first".into(); }
             let Some(off) = parse_recovery(&text) else {
                 return "invalid outfit recovery file; kept for recovery".into();
             };
+            if !player.current(g) { return "player changed; recovery kept".into(); }
             remove_detail(ped);
+            if !player.current(g) { return "player changed; recovery kept".into(); }
             let n = dress(g, ped, &off);
-            crate::log!("outfit: restore pieces {n}/{}", off.len());
-            return match finish_recovery(&path, n, off.len()) {
+            let verified = player.settled(g, &off, true).is_some() && player.current(g);
+            crate::log!("outfit: restore pieces {n}/{}, verified={verified}", off.len());
+            return match finish_recovery(&path, &text, n, verified) {
                 Ok(true) => format!("your clothes: {n}/{} pieces back on", off.len()),
-                Ok(false) => format!("your clothes: {n}/{} pieces back on; recovery kept", off.len()),
+                Ok(false) => format!("recovery kept; restore unconfirmed ({n}/{} applied)", off.len()),
                 Err(e) => {
-                    crate::log!("outfit: cannot remove {}: {e}", path.display());
+                    crate::log!("outfit: cannot clear {}: {e}", path.display());
                     "clothes restored; could not clear recovery file".into()
                 }
             };
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if action == ClothesAction::Restore { return "no outfit recovery file; clothes unchanged".into(); }
+        }
         Err(e) => {
             crate::log!("outfit: cannot read {}: {e}", path.display());
             return "could not read outfit recovery file".into();
         }
     }
-    let worn = match strip_me(g, e, ped, Some(&path)) {
-        Ok(worn) => worn,
-        Err(e) => {
-            crate::log!("outfit: cannot save {}: {e}", path.display());
-            return "stopped changing clothes; could not save recovery".into();
-        }
+    let Some(before) = player.snapshot(g) else { return tr("Outfit unavailable").into() };
+    if path.exists() || !player.current(g) { return "outfit changed; try again".into(); }
+    if let Err(e) = checkpoint(&path, &before) {
+        crate::log!("outfit: cannot save {}: {e}", path.display());
+        return "stopped changing clothes; could not save recovery".into();
+    }
+    crate::log!("outfit: recovery baseline {before:08x?}");
+    let Some(worn) = strip_me(g, player) else {
+        return "clothing removal interrupted; recovery kept".into();
     };
+    if !player.current(g) { return "player changed; recovery kept".into(); }
     // Lucia and Jason already wear the detail under the clothes. A borrowed body (Mandy, and the same kind of character) does not: the clothes come off and the detail has to be added.
     if crate::swap::is_borrowed() {
         add_detail(g, e, ped, true);
@@ -479,16 +744,17 @@ fn removed(ped: [u64; 2], kit: u32) -> bool {
     .unwrap_or(false)
 }
 
-fn strip_me(g: &Game, e: u64, ped: [u64; 2], recovery: Option<&std::path::Path>) -> std::io::Result<Vec<(u32, u32)>> {
+fn strip_me(g: &Game, player: Wearer) -> Option<Pieces> {
+    let Wearer { e, ped, .. } = player;
     // One kit per script tick. Taking the whole outfit off in one burst wedges the script thread, and the menu then sits on "working...".
     let mut off: Vec<(u32, u32)> = Vec::new();
     for pass in 0..2 {
         if pass == 1 && !crate::nap(std::time::Duration::from_millis(400)) {
-            break;
+            return None;
         }
         let mut tried: Vec<(u32, u32)> = Vec::new();
         for _ in 0..48 {
-            let worn = garments(g, e);
+            let worn = player.read(g)?;
             if worn.is_empty() {
                 break;
             }
@@ -497,41 +763,30 @@ fn strip_me(g: &Game, e: u64, ped: [u64; 2], recovery: Option<&std::path::Path>)
             }
             let Some(&(kit, var)) = worn.iter().rev().find(|w| !tried.contains(w)) else { break };
             tried.push((kit, var));
-            // Later passes can expose new pieces. Persist each before removal.
-            let new = !off.contains(&(kit, var));
-            if new {
-                off.push((kit, var));
-                if let Some(path) = recovery {
-                    checkpoint(path, &off)?;
-                }
-            }
+            // The baseline stays immutable even if a layer disappears with another.
             if !removed(ped, kit) {
-                if new {
-                    off.pop();
-                    if let Some(path) = recovery {
-                        checkpoint(path, &off)?;
-                    }
-                }
                 crate::log!("outfit: could not remove {kit:08x}, stopped");
-                return Ok(off);
+                return None;
             }
+            if !off.contains(&(kit, var)) { off.push((kit, var)); }
             if !crate::nap(std::time::Duration::from_millis(40)) {
-                return Ok(off);
+                return None;
             }
         }
     }
     let left: Vec<(u32, u32, u32)> = worn(g, e, true).into_iter().filter(|x| x.2 != 0).collect();
-    let left_g = garments(g, e);
+    let left_g = player.read(g)?;
     if !left_g.is_empty() {
         crate::log!("outfit: garments still on you after two passes: {left_g:08x?}");
     }
     crate::log!("outfit: kits with an item left on you (body parts): {left:08x?}");
-    Ok(off)
+    Some(off)
 }
 
 pub fn undress_again(g: &Game) {
-    let Some((e, ped, _)) = target(g, true) else { return };
-    let Ok(worn) = strip_me(g, e, ped, None) else { return };
+    let Some(player) = Wearer::player(g) else { return };
+    let Wearer { e, ped, .. } = player;
+    let Some(worn) = strip_me(g, player) else { return };
     if crate::swap::is_borrowed() {
         add_detail(g, e, ped, true);
     }
@@ -1079,11 +1334,10 @@ fn remove_detail(ped: [u64; 2]) {
 
 // Player only. Never include body parts or modify the inspector target.
 pub(crate) fn snapshot_clothes(g: &Game) -> Option<(u64, Vec<(u32, u32)>)> {
-    let (e, _, _) = target(g, true)?;
-    let model = model_of(e);
-    if active() || model == 0 || !crate::people::adult(g, model) { return None; }
-    let parts = garments(g, e);
-    (!parts.is_empty() && parts.len() <= 256 && model_of(e) == model).then_some((model, parts))
+    let player = Wearer::player(g)?;
+    let model = player.model;
+    if recovery_file(model)?.try_exists().ok()? || !crate::people::adult(g, model) { return None; }
+    Some((model, player.snapshot(g)?))
 }
 
 type SavedClothes = (u64, Vec<(u32, u32)>);
@@ -1095,35 +1349,40 @@ pub(crate) fn restore_original(g: &Game) -> String {
 }
 
 pub(crate) fn apply_clothes(g: &Game, model: u64, parts: &[(u32,u32)]) -> String {
-    let Some((e, ped, _)) = target(g, true) else { return tr("no player").into() };
-    if active() || model_of(e) != model || !crate::people::adult(g, model) {
+    let Some(player) = Wearer::player(g) else { return tr("no player").into() };
+    if player.model != model || !crate::people::adult(g, model)
+        || !recovery_file(model).is_some_and(|p| matches!(p.try_exists(), Ok(false))) {
         return tr("Restore clothes and switch to the saved character first").into();
     }
-    let before = garments(g, e);
-    if before.is_empty() || target(g, true) != Some((e, ped, true)) { return tr("Outfit unavailable").into(); }
+    let Some(before) = player.snapshot(g) else { return tr("Outfit unavailable").into() };
     {
         let mut original = lock(&ORIGINAL);
         if original.as_ref().is_none_or(|(m, _)| *m != model) {
             *original = Some((model, before.clone()));
         }
     }
-    // Equip first. Only remove extra layers after verifying the replacement.
-    dress(g, ped, parts);
-    if target(g, true) != Some((e, ped, true)) || model_of(e) != model { return tr("Outfit unavailable").into(); }
-    let now = garments(g, e);
-    if !parts.iter().all(|p| now.contains(p)) {
-        dress(g, ped, &before);
-        return tr("Outfit incomplete, attempted to restore previous clothes").into();
+    if replace_layers(g, player, &before, parts) {
+        return tr("Outfit applied").into();
     }
-    for (kit, _) in before {
-        if now.iter().any(|p| p.0 == kit) && !parts.iter().any(|p| p.0 == kit) {
-            take_off(ped, kit);
-        }
-    }
-    let after = garments(g, e);
-    if after.len() == parts.len() && parts.iter().all(|p| after.contains(p)) {
-        tr("Outfit applied").into()
+    // Only undo layers involved in this attempt. Never act on a different player.
+    if player.current(g) && replace_layers(g, player, parts, &before) {
+        tr("Outfit incomplete, attempted to restore previous clothes").into()
     } else {
         tr("Some clothing layers could not be matched").into()
     }
+}
+
+fn replace_layers(g: &Game, player: Wearer, old: &[(u32, u32)], desired: &[(u32, u32)]) -> bool {
+    if !player.current(g) { return false; }
+    dress(g, player.ped, desired);
+    // Verify the replacement before removing any obsolete layers.
+    let Some(now) = player.settled(g, desired, false) else { return false };
+    if same_pieces(&now, desired) { return true; }
+    for &(kit, _) in old {
+        if now.iter().any(|p| p.0 == kit) && !desired.iter().any(|p| p.0 == kit) {
+            if !player.current(g) { return false; }
+            take_off(player.ped, kit);
+        }
+    }
+    player.settled(g, desired, true).is_some()
 }

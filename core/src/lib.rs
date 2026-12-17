@@ -14,6 +14,9 @@ pub(crate) fn guard<R: Default>(what: &'static str, f: impl FnOnce() -> R) -> R 
 }
 
 mod body;
+mod physique;
+mod training;
+mod training_presets;
 mod build;
 mod car;
 mod workshop;
@@ -50,6 +53,7 @@ mod people;
 mod places;
 mod player;
 mod positions;
+mod profile;
 mod scene;
 mod collection;
 mod props;
@@ -351,6 +355,8 @@ fn run() {
         });
     }
     guard("unload restore", || {
+        profile::stop_all();
+        training::reset();
         scene::shutdown(&g);
         custom_radio::shutdown();
         toggles::clear_transient();
@@ -379,11 +385,6 @@ fn run() {
         }
         if character::BOND.load(Ordering::Relaxed) != 0 {
             character::pick_bond(0);
-        }
-        for c in 0..2 {
-            if character::TEMPER[c].load(Ordering::Relaxed) != 0 {
-                character::pick_temper_for(c, 0);
-            }
         }
         world::traffic_tick(&g);
         world::chaos_tick(&g);

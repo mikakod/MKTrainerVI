@@ -51,6 +51,19 @@ fn pop_type(h: [u64; 2]) -> u32 {
     native(GET_ENTITY_POPULATION_TYPE, &h).map_or(0, |r| r[0] as u32)
 }
 
+// Called on the script thread before each crowd wardrobe edit.
+pub(crate) fn ambient_human(h: [u64; 2]) -> bool {
+    entity_exists(h)
+        && native(PLAYER_PED_ID, &[]).is_some_and(|r| [r[0], r[1]] != h)
+        && crate::swap::original_ped() != Some(h)
+        && flag_native(IS_PED_HUMAN, h, &[])
+        && !flag_native(IS_PED_A_PLAYER, h, &[])
+        && !flag_native(IS_PED_DEAD_OR_DYING, h, &[1])
+        && !flag_native(IS_ENTITY_A_MISSION_ENTITY, h, &[])
+        && pop_type(h) != POP_MISSION
+        && !story_cast(h)
+}
+
 fn seat_ped(veh: [u64; 2], seat: i32) -> [u64; 2] {
     native(GET_PED_IN_VEHICLE_SEAT, &[veh[0], veh[1], u64::from(seat as u32)])
         .map_or([0, 0], |r| [r[0], r[1]])

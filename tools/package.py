@@ -207,9 +207,9 @@ def readme_body(*, shipped: bool, vehicles: bool) -> str:
     )
     if shipped or vehicles:
         note = (
-            "This build includes vehicle, ped, place, clothes, scenario, and radio song\n"
-            "catalogs. Spawn Vehicle, NPC Model, Known Locations, and Find Song open with those\n"
-            "lists; you do not have to discover everything in-game first.\n\n"
+            "This build includes vehicle, ped, weapon, place, clothes, scenario, and radio song\n"
+            "catalogs. Spawn Vehicle, NPC Model, Weapon List, Known Locations, and Find Song open\n"
+            "with those lists; you do not have to discover everything in-game first.\n\n"
         )
         spawn = "  Start the game and press F11. Spawn / Find Song already include the shipped catalogs."
     return (
@@ -339,9 +339,7 @@ CONTROLS (saved in mods\\mktrainervi\\settings.txt)
 ------------------------------------------------------------------------
 CUSTOM RADIO SETUP (EXPERIMENTAL)
 ------------------------------------------------------------------------
-  Press F11 and open Radio > Custom Radio to choose a source and adjust
-  Volume. Turn on Spatial Audio for 3D exterior audio. When you step out
-  of the car, the music sounds muffled and fades as you walk away.
+  Press F11 and open Radio > Custom Radio to choose a source.
 
   Spotify Desktop
     1. Play a song on this PC in the Spotify desktop app so it appears in
@@ -353,7 +351,7 @@ CUSTOM RADIO SETUP (EXPERIMENTAL)
        Windows default so you only hear the in-game audio through them.
     3. If you hear music from the monitor, mute the monitor or set its
        volume to 0%. Keep Spotify unmuted and set its in-app volume to
-       90-100%.
+       roughly 80-100%.
     4. Set Source to Spotify and tune the in-game radio to WKTT.
 
     To listen normally outside the game, switch Spotify's Output device
@@ -379,7 +377,21 @@ FAVOURITES AND 11 MENU SECTIONS
                  Camera & HUD (First Person, Free Camera, Hide HUD, Ghost)
   - Character    Switch Jason/Lucia, Play as Nearest NPC, Restore Original
                  Character, Character Models, Wardrobe (Saved Outfits and
-                 Character Look), Body, Condition, Identity & Profiles
+                 Character Look), Body, Fitness & Stats, Condition,
+                 Identity & Profiles. Fitness & Stats (experimental) includes
+                 Strength, Cardio, Focus, physical attributes, named level
+                 presets, session controls, snapshots and character comparison.
+                 Edit History keeps five manual edits per lead this session.
+                 Track New Points observes Strength or Cardio. Review Bonus
+                 previews extra points for gains you confirm you earned.
+                 Back up first. Training and Body edits can persist in saves.
+                 Review changes and confirm twice. Reset Everything stops
+                 controls without restoring old progress. If an edit may
+                 be partial, do not save. Reload a known good save.
+                 Criminal Profile (experimental) can change the score once,
+                 clear Irredeemable, block future locks or hold a tier.
+                 Natural stops controls and keeps current values. Back up
+                 first and check a separate save with the trainer disabled.
   - Vehicles     Repair Vehicle, Flip Upright, Spawn Vehicle with previews,
                  Saved Vehicles, Bring, Warp, Lock, Garage, Customization
                  (experimental Parts & Liveries and Paint Studio), Performance
@@ -388,8 +400,10 @@ FAVOURITES AND 11 MENU SECTIONS
   - Teleport     Waypoint, Objective, Known Locations, 10 Saved Positions,
                  Teleport History, Undo Last Teleport, Teleport Forward,
                  Forward Distance, Teleport Up 20m, Nuke Waypoint
-  - Weapons      Give Weapons, Loadouts (presets + save carried), Infinite
-                 Ammo, No Reload, Incendiary & Explosive Ammo, Weapons Anywhere
+  - Weapons      Weapon List (130 experimental unique variants; Enter keeps
+                 other weapons, Right twice replaces if full), Give Weapons,
+                 Loadouts (presets + save carried base weapons), Infinite Ammo,
+                 No Reload, Incendiary & Explosive Ammo, Weapons Anywhere
   - Police       Clear / +1 / Max / Never Wanted, Instant Escape, Heat,
                  Police Behaviour, Suspect Settings
   - Money        Wallet & Bank, Fill Wallet, No Wallet Limit, Add to Bank,
@@ -401,8 +415,8 @@ FAVOURITES AND 11 MENU SECTIONS
                  confirm twice). Some object and part names are incomplete.
   - NPCs         Quick Pick, NPC Model, Spawn Count, Spawn NPC, Spawn Enemies,
                  Saved NPCs, Copy Nearest NPC, NPC Inspector (NPC Clothes
-                 Catalog), Nearby NPCs, Nearby Outfits, Bodyguards, Scenarios,
-                 Delete Spawned NPCs
+                 Catalog), Nearby NPCs, Nearby Outfits, Crowd Outfits,
+                 Bodyguards, Scenarios, Delete Spawned NPCs
   - Radio        Station, Now Playing, Duration, Find Song, Playback, Stations,
                  Music Library (Saved Tracks, Save Current Track), Custom Radio
                  (Experimental), Radio On / Off, Radio with Engine Off (on by

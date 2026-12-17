@@ -1,0 +1,246 @@
+# MKTrainerVI • weapon list. Names, groups and base IDs from Kerosene src/weapons_catalog.inc (MIT).
+# Match each unique part to the sole loadout preset (8D690CCF) with that part in Mods and the same base.
+# Base ID	Preset ID (0 for stock)	Category	Variant group (- for stock)	Display name
+63701876	F780CD54	Pistols	Shop Exclusives	The Silver 1922
+362C337E	26D481DB	Pistols	Shop Exclusives	Sand Storm ES9
+5875B5DC	4C6CF6F6	Pistols	Shop Exclusives	Nite Raptor K17
+9FCAD864	1BBCAF6F	Pistols	Shop Exclusives	Rogue Alpha DRX
+A0F6D6A7	FED39F74	Pistols	Shop Exclusives	Mahi Nipper .38
+63900E61	20B897FC	Revolvers	Shop Exclusives	Honky Tonk Mustang .357
+B0942FB7	41FE1BA4	Revolvers	Shop Exclusives	Jack Sheepe H&L .38
+40C2BFB8	3C03B240	Revolvers	Shop Exclusives	Iron & Oak WCR1
+5EA6E528	D72940C9	SMGs	Shop Exclusives	Spangled Vatra
+3B209582	A93413D9	SMGs	Shop Exclusives	Pocketblast DSG
+42A2194A	4AFD3DE5	SMGs	Shop Exclusives	Dazzler DW-9
+241C85A2	3E28C9C9	SMGs	Shop Exclusives	Moneymaker W-10
+817F229B	2E7ED5BE	SMGs	Shop Exclusives	Neon Sunset Type 9
+298D4E30	F471DCEA	Assault Rifles	Shop Exclusives	Star Spangled 556
+1CDD313E	C9004BAA	Assault Rifles	Shop Exclusives	Vice City Heathen
+01B42DD9	6B482829	Assault Rifles	Shop Exclusives	Little Cuba Hind
+5DD5E66D	BF559146	Assault Rifles	Shop Exclusives	Nightmare KZ-59
+E685E32F	F6880B60	Rifles	Shop Exclusives	Mossy Mediator
+77080F3E	D236FE80	Rifles	Shop Exclusives	Shack Attack W-14
+73C0E6BD	D697D5D2	Shotguns	Shop Exclusives	Basher Gorse 425
+F238661C	1A9954B1	Shotguns	Shop Exclusives	Watcher Pro Moreland 850
+2E40179C	690A02F6	Shotguns	Shop Exclusives	Nitepower AZ1200
+A4C51AAE	181A8492	Shotguns	Shop Exclusives	Bruiser Super400
+6EE185AC	C59FE926	Shotguns	Shop Exclusives	Woodhatch Longshot
+3A7F4DE1	6D931DEE	Shotguns	Shop Exclusives	Darknite Drifter
+F6A49C8C	48AAEC6C	Shotguns	Shop Exclusives	Backdoor Hobo
+13A8DC79	F6D59013	Sniper Rifles	Shop Exclusives	Fincredible Laird 350
+3DB03763	CB9CEB5A	Sniper Rifles	Shop Exclusives	Firebreak SM-69
+362C337E	ED86B37E	Pistols	Story Signatures	Duval Signature ES9
+5875B5DC	247B5F96	Pistols	Story Signatures	Caminos Signature K17
+63701876	0BBE8A7C	Pistols	Named Weapons	Brainwasher 1922
+63701876	ED58CCD8	Pistols	Named Weapons	Brian's 1922
+63701876	C2F21B2D	Pistols	Named Weapons	Deadringer 1922
+63701876	5789ED94	Pistols	Named Weapons	Martha's 1922
+63701876	F487FE58	Pistols	Named Weapons	Money Bag 1922
+63701876	A3BD8111	Pistols	Named Weapons	Monty's 1922
+63701876	B31966C8	Pistols	Named Weapons	Raul's 1922
+63701876	2BA2130F	Pistols	Named Weapons	Russo's 1922
+29EB8AE0	F8B65B0A	Pistols	Named Weapons	Black Eagle Import Kalinga .50
+29EB8AE0	AB9E21E0	Pistols	Named Weapons	Convict Kalinga .50
+29EB8AE0	5A1784BF	Pistols	Named Weapons	Gil's Kalinga .50
+362C337E	B532C3CE	Pistols	Named Weapons	Quarter Mile ES9
+B46F4EFE	4F747AB4	Pistols	Named Weapons	The Guardian ES18
+5875B5DC	5003A479	Pistols	Named Weapons	DWNPLY's K17
+5875B5DC	464CFCF8	Pistols	Named Weapons	EJ's K17
+5875B5DC	C8B956DF	Pistols	Named Weapons	PTT Youngin$ K17
+5875B5DC	65628981	Pistols	Named Weapons	San4San K17
+58A6DAA2	8CBD9970	Pistols	Named Weapons	Dumpster K17 MCD
+58A6DAA2	086FE8E8	Pistols	Named Weapons	Stoner K17 MCD
+9FCAD864	24BF5F19	Pistols	Named Weapons	The Patriarch DRX
+A0F6D6A7	FE5A4687	Pistols	Named Weapons	Assassin Nipper .38
+A0F6D6A7	6FEA4ED1	Pistols	Named Weapons	Low Point Nipper .38
+A0F6D6A7	035E8C34	Pistols	Named Weapons	Turnt Nipper .38
+A0F6D6A7	D4F5910C	Pistols	Named Weapons	Zodiac Nipper .38
+63900E61	97394AC7	Revolvers	Named Weapons	Couch Potato Mustang .357
+B0942FB7	56E3D591	Revolvers	Named Weapons	Cargo H&L .38
+B0942FB7	064F916A	Revolvers	Named Weapons	Donnie's H&L .38
+B0942FB7	48DEE90C	Revolvers	Named Weapons	Lyle's H&L .38
+B0942FB7	6C868A44	Revolvers	Named Weapons	Ride Free H&L .38
+A96D4140	11AC9E7C	Revolvers	Named Weapons	Kingfishers Akulus
+A96D4140	77949B71	Revolvers	Named Weapons	Swamp Bait Akulus
+5EA6E528	B77E6D05	SMGs	Named Weapons	Chronic Vatra
+5EA6E528	2A37D662	SMGs	Named Weapons	Double Cross Vatra
+5EA6E528	497F24E9	SMGs	Named Weapons	Kolt & Associates Vatra
+3B209582	D792AA2E	SMGs	Named Weapons	Eris Fresh DSG
+42A2194A	E01E842B	SMGs	Named Weapons	Furry DW-9
+9B877501	936ADCAA	SMGs	Named Weapons	Crabshack VF5
+9B877501	F85EA641	SMGs	Named Weapons	Guardia Brothers VF5
+9B877501	8D0D9361	SMGs	Named Weapons	Midlife Crisis VF5
+EDDA1BF8	5AE936ED	SMGs	Named Weapons	Scrapper VF5C
+241C85A2	AB0B371E	SMGs	Named Weapons	Bae-Luxe's W-10
+241C85A2	01E9ECB2	SMGs	Named Weapons	Chromium W-10
+241C85A2	1F07EF95	SMGs	Named Weapons	Little Friend W-10
+241C85A2	4EBE7E7E	SMGs	Named Weapons	Roxy's W-10
+241C85A2	44005B96	SMGs	Named Weapons	Tyrone's W-10
+817F229B	2D1CB508	SMGs	Named Weapons	Conspiracist Type 9
+817F229B	E42A42DE	SMGs	Named Weapons	Marabunta Grande Type 9
+D20C3144	145DBBFD	Assault Rifles	Named Weapons	Guardia Brothers FRA
+298D4E30	4A96F2E7	Assault Rifles	Named Weapons	Clunker 556
+298D4E30	B5B9CC40	Assault Rifles	Named Weapons	Cockroach Xtreme 556
+298D4E30	FFCF68FD	Assault Rifles	Named Weapons	Cold War 556
+298D4E30	96AFD369	Assault Rifles	Named Weapons	GRX 556
+298D4E30	4057DE69	Assault Rifles	Named Weapons	Kolt & Associates 556
+298D4E30	87F0B163	Assault Rifles	Named Weapons	Raul's CQB 556
+298D4E30	99BA54F6	Assault Rifles	Named Weapons	Raul's Heist 556
+1CDD313E	BC55CEA8	Assault Rifles	Named Weapons	Kingpin Heathen
+5DD5E66D	803ECAAF	Assault Rifles	Named Weapons	Drug Mule KZ-59
+5DD5E66D	42D8A042	Assault Rifles	Named Weapons	La Polilla Negra KZ-59
+5DD5E66D	161F97BE	Assault Rifles	Named Weapons	Marabunta Grande KZ-59
+5DD5E66D	C7BBF5D1	Assault Rifles	Named Weapons	Pete's KZ-59
+5DD5E66D	7BCFB99B	Assault Rifles	Named Weapons	San4San KZ-59
+B371B958	DE9723E6	Assault Rifles	Named Weapons	La Polilla Negra VF-G1
+CF339C0D	A52E2CBD	Rifles	Named Weapons	Black Eagle Import M306 TMR
+77080F3E	F1C21BB6	Rifles	Named Weapons	Copperheads W-14
+5694B416	EE6E5DFC	Rifles	Named Weapons	Kingfishers W-22
+5694B416	2162C2F9	Rifles	Named Weapons	Redneck W-22
+73C0E6BD	5CA4E5A3	Shotguns	Named Weapons	San4San Gorse 425
+73C0E6BD	4CAF082C	Shotguns	Named Weapons	Smuggler Gorse 425
+F238661C	D2379E5A	Shotguns	Named Weapons	CPD Moreland 850
+F238661C	7AC43CF7	Shotguns	Named Weapons	Gutterball Moreland 850
+A4C51AAE	99DB9747	Shotguns	Named Weapons	Hostile Super400
+218CBD7D	FB7279CF	Shotguns	Named Weapons	Throttler Verro
+8A47693C	DCDB99F2	Shotguns	Named Weapons	Hellspawn Comshot 12
+8A47693C	BFD1BD57	Shotguns	Named Weapons	Unpacked Comshot 12
+62315124	4F5505A0	Shotguns	Named Weapons	Final Chapter KVGA-12
+DD26FA33	AB2C8B63	Shotguns	Named Weapons	Final Chapter Shortstraw
+3A7F4DE1	1A07E589	Shotguns	Named Weapons	Dirty Drifter
+F6A49C8C	FBCB2FA9	Shotguns	Named Weapons	Marabunta Grande Hobo
+F6F083A9	31866B78	Sniper Rifles	Named Weapons	Island Poacher FF-50
+2F824957	DBD0F391	Sniper Rifles	Named Weapons	Internal Affairs FF-SR
+13A8DC79	0A0D255D	Sniper Rifles	Named Weapons	Hunter's Laird 350
+13A8DC79	3C67E586	Sniper Rifles	Named Weapons	Kingfishers Laird 350
+13A8DC79	C5EDF691	Sniper Rifles	Named Weapons	Mister Mangrove Laird 350
+13A8DC79	BCF5D0C6	Sniper Rifles	Named Weapons	Twin's Laird 350
+3DB03763	B4633AC7	Sniper Rifles	Named Weapons	Cruel Huntsman's SM-69
+3DB03763	BA455BCB	Sniper Rifles	Named Weapons	FIB SM-69
+3DB03763	31A41BC4	Sniper Rifles	Named Weapons	Killtelligence SM-69
+C4E9D4ED	215C642B	Sniper Rifles	Named Weapons	Gun Nut SMS-01
+C4E9D4ED	BD93AFA2	Sniper Rifles	Named Weapons	IAA SMS-01
+F2FB85F4	8DCFD363	Machine Guns	Named Weapons	Francisco's LMG 6
+F2FB85F4	4A4D4ED5	Machine Guns	Named Weapons	Mercenary LMG 6
+8D6185FC	BB3CAB5D	Knives & Blades	Named Weapons	Cursed Knife
+8D6185FC	02DAFEAF	Knives & Blades	Named Weapons	Donnie's Knife
+8D6185FC	759D4314	Knives & Blades	Named Weapons	Tallaloko Knife
+4969611C	DDCB9BFA	Knives & Blades	Named Weapons	Soldier's Combat Knife
+EC26DA4A	3EBD451C	Knives & Blades	Named Weapons	Explorer's Knife
+EC26DA4A	EF3ED6F0	Knives & Blades	Named Weapons	Shark Knife
+A856495A	2D41F098	Bats, Clubs & Tools	Named Weapons	Bae-Luxe's Bat
+A856495A	CD0AE84A	Bats, Clubs & Tools	Named Weapons	Buntosaurus Bat
+29E48687	F7D8E3B6	Bats, Clubs & Tools	Named Weapons	Candy Suxxx Bat
+63701876	0	Pistols	-	Duke 1922
+29EB8AE0	0	Pistols	-	Fairview Kalinga .50
+362C337E	0	Pistols	-	Girardi ES9
+B46F4EFE	0	Pistols	-	Girardi ES18
+5875B5DC	0	Pistols	-	Klose K17
+58A6DAA2	0	Pistols	-	Klose K17 MCD
+9FCAD864	0	Pistols	-	Schlamm DRX
+A0F6D6A7	0	Pistols	-	Scorpio Nipper .38
+63900E61	0	Revolvers	-	Duke Mustang .357
+B0942FB7	0	Revolvers	-	Hawk & Little .38
+796A1F2A	0	Revolvers	-	Hawk & Little Morgan
+A96D4140	0	Revolvers	-	Scorpio Akulus
+40C2BFB8	0	Revolvers	-	Wortham WCR1
+78F78BAD	0	SMGs	-	AdB PD-90
+5EA6E528	0	SMGs	-	BZI Vatra
+3B209582	0	SMGs	-	Deever Tech DSG
+42A2194A	0	SMGs	-	Schlamm DW-9
+9B877501	0	SMGs	-	Vom Feuer VF5
+EDDA1BF8	0	SMGs	-	Vom Feuer VF5C
+241C85A2	0	SMGs	-	Wortham W-10
+817F229B	0	SMGs	-	Zhang Wu Type 9
+D20C3144	0	Assault Rifles	-	AdB FRA
+298D4E30	0	Assault Rifles	-	Duke 556
+1CDD313E	0	Assault Rifles	-	Hillinger Heathen
+01B42DD9	0	Assault Rifles	-	Kozlov Hind
+5DD5E66D	0	Assault Rifles	-	Kozlov KZ-59
+B371B958	0	Assault Rifles	-	Vom Feuer VF-G1
+E685E32F	0	Rifles	-	Hawk & Little Mediator
+ACBF3E81	0	Rifles	-	Hillinger M306
+CF339C0D	0	Rifles	-	Hillinger M306 TMR
+77080F3E	0	Rifles	-	Wortham W-14
+5694B416	0	Rifles	-	Wortham W-22
+73C0E6BD	0	Shotguns	-	Fortune & Son Gorse 425
+F238661C	0	Shotguns	-	Fortune & Son Moreland 850
+2E40179C	0	Shotguns	-	Girardi AZ1200
+A4C51AAE	0	Shotguns	-	Girardi Super400
+218CBD7D	0	Shotguns	-	Girardi Verro
+8A47693C	0	Shotguns	-	Goodwin Comshot 12
+62315124	0	Shotguns	-	Kozlov KVGA-12
+6EE185AC	0	Shotguns	-	Mason & Keen Longshot
+DD26FA33	0	Shotguns	-	Mason & Keen Shortstraw
+3A7F4DE1	0	Shotguns	-	Shrewsbury Drifter
+F6A49C8C	0	Shotguns	-	Shrewsbury Hobo
+F6F083A9	0	Sniper Rifles	-	Fairview FF-50
+2F824957	0	Sniper Rifles	-	Fairview FF-SR
+13A8DC79	0	Sniper Rifles	-	Fortune & Son Laird 350
+3DB03763	0	Sniper Rifles	-	Shrewsbury SM-69
+C4E9D4ED	0	Sniper Rifles	-	Shrewsbury SMS-01
+D1882243	0	Machine Guns	-	AdB M350
+F2FB85F4	0	Machine Guns	-	Goodwin LMG 6
+7115D13A	0	Launchers	-	Deever Tech GLR40
+1FEF3CBD	0	Launchers	-	Hauners H-AT
+9A605B86	0	Launchers	-	Hillinger Boomer
+9C7767FE	0	Special Guns	-	Arras Bullhead
+CECD88AB	0	Special Guns	-	Arras Flasher
+F591E1D5	0	Special Guns	-	Coil Shocker
+82ACE2D4	0	Throwables	-	Flash Grenade
+C24E18BF	0	Throwables	-	Frag Grenade
+517AB3F0	0	Throwables	-	Molotov
+25EAE03C	0	Throwables	-	Sticky Bomb
+8D6185FC	0	Knives & Blades	-	Bushcraft Knife
+98E79C22	0	Knives & Blades	-	Chef's Knife
+D5B28DE0	0	Knives & Blades	-	Cleaver
+4969611C	0	Knives & Blades	-	Combat Knife
+EC26DA4A	0	Knives & Blades	-	Diving Knife
+BB98E9A9	0	Knives & Blades	-	EDC Knife
+1F1A340C	0	Knives & Blades	-	Fillet Knife
+6B992EEE	0	Knives & Blades	-	Hunting Knife
+ED6E6008	0	Knives & Blades	-	Machete
+A17B7528	0	Knives & Blades	-	Survival Knife
+3DEF9F33	0	Knives & Blades	-	Switchblade
+8A545EC9	0	Knives & Blades	-	Vegetable Knife
+A856495A	0	Bats, Clubs & Tools	-	Aluminum Bat
+29E48687	0	Bats, Clubs & Tools	-	Baseball Bat
+304358ED	0	Bats, Clubs & Tools	-	Baton
+E9578D10	0	Bats, Clubs & Tools	-	Brass Knuckles
+3BB4EDF6	0	Bats, Clubs & Tools	-	Claw Hammer
+573FE73A	0	Bats, Clubs & Tools	-	Claw Hammer #2
+F59F9D17	0	Bats, Clubs & Tools	-	Claw Hammer #3
+92B24A47	0	Bats, Clubs & Tools	-	Club Hammer
+D39BACD9	0	Bats, Clubs & Tools	-	Crowbar
+72E7B75C	0	Bats, Clubs & Tools	-	Mallet
+2EDAFB4B	0	Bats, Clubs & Tools	-	Pipe
+2ADA4BA0	0	Bats, Clubs & Tools	-	Pipe Wrench
+DC972F17	0	Bats, Clubs & Tools	-	Pipe Wrench #2
+25DCBACC	0	Bats, Clubs & Tools	-	Pool Cue
+FB1F3128	0	Bats, Clubs & Tools	-	Shovel
+57DF654F	0	Bats, Clubs & Tools	-	Shovel #2
+CD41EFD4	0	Bats, Clubs & Tools	-	Shovel #3
+027DF103	0	Bats, Clubs & Tools	-	Sledgehammer
+44B3E022	0	Bats, Clubs & Tools	-	Spade
+C64CC482	0	Bats, Clubs & Tools	-	Torque Wrench
+535741A4	0	Bats, Clubs & Tools	-	Wrench
+6531E559	0	Bats, Clubs & Tools	-	Wrench #2
+665A20B5	0	Sports & Toys	-	Basketball
+B77A8708	0	Sports & Toys	-	Easter Egg
+300AEA9F	0	Sports & Toys	-	Football
+0208AC5F	0	Sports & Toys	-	Golf Club (Driver)
+2B14D923	0	Sports & Toys	-	Golf Club (Iron)
+74FBF8D2	0	Sports & Toys	-	Golf Club (Mini Putter)
+1D1EABBB	0	Sports & Toys	-	Golf Club (Putter)
+6D3C24F6	0	Sports & Toys	-	Golf Club (Wedge)
+9BFBEA47	0	Sports & Toys	-	Mini Football
+7B806ACE	0	Sports & Toys	-	Tennis Racket
+C35C9BF1	0	Sports & Toys	-	Volleyball
+48281305	0	Sports & Toys	-	Wheee Disc
+9B1C613C	0	Gadgets	-	Binoculars
+A120AF7B	0	Gadgets	-	Binoculars #2
+A6023444	0	Gadgets	-	Camera
+CCCA787D	0	Gadgets	-	Fishing Rod
+EBA4BBDE	0	Gadgets	-	Flashlight
+A2FB1CAE	0	Gadgets	-	Gas Can
+D17E2826	0	Gadgets	-	Metal Detector

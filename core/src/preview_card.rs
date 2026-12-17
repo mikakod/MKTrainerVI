@@ -129,6 +129,7 @@ pub(super) fn reset() {
 
 // Sorted index of (model hash, relative offset). The drawing following the
 // model name has six even-odd polygon layers in a 640 x 320 coordinate space.
+
 fn profile(hash: u64) -> Option<(&'static str, &'static [u8])> {
     let count = u32::from_le_bytes(PROFILES.get(..4)?.try_into().ok()?) as usize;
     let (index, body) = PROFILES.get(4..)?.split_at_checked(count * 12)?;
