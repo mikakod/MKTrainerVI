@@ -21,7 +21,7 @@
     <img src="https://img.shields.io/github/downloads/mikakod/MKTrainerVI/total?style=for-the-badge&label=Downloads&labelColor=0e1117&color=2563b8" alt="Total downloads across all GitHub releases" height="32">
   </a>
   &nbsp;
-  <a href="https://fluxer.gg/Qcu0Tp9d">
+  <a href="https://fluxer.gg/9HgAOUcb">
     <img src="https://img.shields.io/badge/FLUXER-JOIN%20COMMUNITY-4641d9?style=for-the-badge&labelColor=0e1117" alt="Join MKTrainerVI on Fluxer" height="32">
   </a>
   &nbsp;
@@ -577,7 +577,7 @@ flowchart LR
 
 ## Community & Support
 
-- Join the **MKTrainerVI** community on **[Fluxer](https://fluxer.gg/Qcu0Tp9d)** for updates, questions, and feedback.
+- Join the **MKTrainerVI** community on **[Fluxer](https://fluxer.gg/9HgAOUcb)** for updates, questions, and feedback.
 - If you'd like to support future updates and more mods like this, you can buy me a coffee on **[Ko-fi](https://ko-fi.com/mikakod)**.
 
 > [!NOTE]
