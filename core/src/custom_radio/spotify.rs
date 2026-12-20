@@ -68,6 +68,7 @@ impl SpotifyTrack {
 }
 
 static LAST_TRACK: Mutex<Option<SpotifyTrack>> = Mutex::new(None);
+static DETECTED: AtomicBool = AtomicBool::new(false);
 static MOD_PAUSED: AtomicBool = AtomicBool::new(false);
 static LAST_ROUTE: Mutex<Option<AudioRoute>> = Mutex::new(None);
 static LOOPBACK: Mutex<Option<SpotifyLoopback>> = Mutex::new(None);
@@ -212,12 +213,23 @@ pub fn parse_window_title(raw: &str) -> SpotifyTrack {
 
 /// Polls Spotify's current track and playback state.
 pub fn poll() -> Option<SpotifyTrack> {
-    let (_, raw) = find_spotify_window()?;
+    let Some((_, raw)) = find_spotify_window() else {
+        DETECTED.store(false, Ordering::Relaxed);
+        if let Ok(mut g) = LAST_TRACK.lock() {
+            *g = None;
+        }
+        return None;
+    };
+    DETECTED.store(true, Ordering::Relaxed);
     let track = parse_window_title(&raw);
     if let Ok(mut g) = LAST_TRACK.lock() {
         *g = Some(track.clone());
     }
     Some(track)
+}
+
+pub fn is_detected() -> bool {
+    DETECTED.load(Ordering::Relaxed)
 }
 
 pub fn cached_track() -> Option<SpotifyTrack> {
@@ -328,6 +340,7 @@ pub fn restore_volume() {
 }
 
 pub fn shutdown() {
+    DETECTED.store(false, Ordering::Relaxed);
     stop_controller();
     restore_volume();
     invalidate_pid_cache();

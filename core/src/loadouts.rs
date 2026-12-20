@@ -125,11 +125,11 @@ pub fn pick(g: &Game, weapon: Weapon, swap: bool) -> String {
             return tr("Player inventory unavailable").into();
         };
         if on_wheel {
-            call(move || {
-                if me() == Some(p) {
-                    fill_ammo(p, base);
-                }
-            });
+            if crate::scriptthread::call_if_pending(move || {
+                if me() != Some(p) { return false; }
+                fill_ammo(p, base);
+                true
+            }) != Some(true) { return tr("Weapon wheel change unconfirmed").into(); }
             crate::people::equip(base);
             // A current-weapon hash identifies the base only, never its preset.
             if preset != 0 {
@@ -150,38 +150,50 @@ pub fn pick(g: &Game, weapon: Weapon, swap: bool) -> String {
 }
 
 /// Clear long / handgun / melee carry places (classes 1–3), waiting briefly between.
-fn clear_places(p: [u64; 2]) {
+fn clear_places(p: [u64; 2]) -> bool {
     for cls in 1u64..=3 {
-        native(REMOVE_PED_WEAPONS_OF_TYPE, &[p[0], p[1], cls]);
-        let _ = crate::nap(std::time::Duration::from_millis(80));
+        if me() != Some(p) || native(REMOVE_PED_WEAPONS_OF_TYPE, &[p[0], p[1], cls]).is_none()
+            || !crate::nap(std::time::Duration::from_millis(80)) {
+            return false;
+        }
     }
+    true
 }
 
 fn apply_list(g: &Game, name: &str, weapons: &[u32]) -> String {
+    let want: Vec<u32> = weapons.iter().copied().filter(|&w| w != 0).collect();
+    if want.is_empty() { return tr("Weapon unavailable").into(); }
     let Some(p) = crate::scriptthread::call(me).flatten() else {
         return tr("no player").into();
     };
-    crate::scriptthread::call(move || clear_places(p));
-    let _ = crate::nap(std::time::Duration::from_millis(200));
-    let want: Vec<u32> = weapons.iter().copied().filter(|&w| w != 0).collect();
+    if crate::scriptthread::call_if_pending(move || clear_places(p)) != Some(true)
+        || !crate::nap(std::time::Duration::from_millis(200)) {
+        return tr("Weapon wheel change unconfirmed").into();
+    }
     let mut given = 0;
     for &w in &want {
-        if crate::scriptthread::call(move || owns(p, w)).unwrap_or(true) {
-            continue;
+        match crate::scriptthread::call(move || (me() == Some(p)).then(|| owns(p, w))).flatten() {
+            Some(true) => continue,
+            Some(false) => {}
+            None => return tr("Weapon wheel change unconfirmed").into(),
         }
         // Fit::Keep (last cell 0): equip only where there's room after the clear.
         if crate::people::give_one(g, w, 0, 0).is_some_and(|r| r != 0) {
             given += 1;
-            let _ = crate::nap(std::time::Duration::from_millis(120));
+            if !crate::nap(std::time::Duration::from_millis(120)) {
+                return tr("Weapon wheel change unconfirmed").into();
+            }
         }
     }
-    crate::scriptthread::call(move || {
+    if crate::scriptthread::call_if_pending(move || {
+        if me() != Some(p) { return false; }
         for &w in &want {
             if owns(p, w) {
                 fill_ammo(p, w);
             }
         }
-    });
+        true
+    }) != Some(true) { return tr("Weapon wheel change unconfirmed").into(); }
     log!("loadouts: applied {name} ({given} given)");
     format!("{name}: {given} {}", tr("weapons equipped"))
 }
@@ -331,6 +343,14 @@ pub fn apply_saved(g: &Game) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn empty_loadouts_stop_before_accessing_the_player_or_clearing_slots() {
+        let g = crate::locate::Game { base: 0, build: &crate::build::BUILDS[0] };
+        for entries in [&[][..], &[0, 0][..]] {
+            assert_eq!(super::apply_list(&g, "empty", entries), super::tr("Weapon unavailable"));
+        }
+    }
+
     #[test]
     fn unique_presets_have_distinct_ids_and_matching_base_items() {
         use super::WEAPONS;

@@ -269,7 +269,7 @@ fn explicit_destination(g: &Game, ped: u64, before: i64) -> Result<(u64, u32), S
     if let Some(ptr) = checking_stack(g.base, inv) {
         return CheckingCash::BankPath(ptr).destination().map_err(Into::into);
     }
-    let all = crate::garage::items(g, ped);
+    let all = crate::garage::checked_items(g, ped)?;
     let accts = accounts(&all);
     let [account] = accts.as_slice() else { return Err("Checking account unavailable".into()) };
     let mut matches = all.iter().filter(|i| i.parent == *account && i.hash == CASH && i.slot == BANK_SLOT);
@@ -384,18 +384,43 @@ pub(crate) fn balances_text(cash: [i64; 2], bank: i64) -> String {
     format!("{} / {} · {} {}", dollars(cash[0]), dollars(cash[1]), crate::lang::tr("bank"), dollars(bank))
 }
 
+fn checking_removals(all: &[crate::garage::Item], balance: i64) -> Option<Vec<crate::garage::ItemSelection>> {
+    let accts = accounts(all);
+    let [account] = accts.as_slice() else { return None };
+    if !(1..=MAX_BANK).contains(&balance) { return None; }
+    let mut remaining = balance;
+    let mut plan = Vec::new();
+    for &item in all.iter().filter(|i| i.hash == CASH && i.slot == BANK_SLOT && i.parent == *account) {
+        let stack = crate::garage::ItemSelection::capture(item)?;
+        if !(1..=remaining).contains(&stack.count) { return None; }
+        remaining -= stack.count;
+        plan.push(stack);
+    }
+    (remaining == 0).then_some(plan)
+}
+
 pub fn empty_bank(g: &Game) -> String {
     let Ok(ped) = crate::game::player_ped(g) else { return "no player".into() };
-    let stacks = bank_stacks(&crate::garage::items(g, ped));
-    if stacks.is_empty() {
-        return "the bank is already empty".into();
+    let Some(total) = live_bank_balance(g) else { return "Bank balance unavailable".into() };
+    if total == 0 { return "the bank is already empty".into(); }
+    let Ok(all) = crate::garage::checked_items(g, ped) else { return "Inventory unavailable".into() };
+    let Some(stacks) = checking_removals(&all, total) else {
+        return "Checking balance could not be verified. No changes made.".into();
+    };
+    for (done, &stack) in stacks.iter().enumerate() {
+        if let Err(why) = crate::garage::remove_item(g, ped, stack) {
+            return format!("{why} ({done}/{} removals submitted). Check the balance.", stacks.len());
+        }
     }
-    let total: i64 = stacks.iter().map(|x| x.1).sum();
-    let failed = stacks.iter().filter(|s| crate::garage::remove_item(g, ped, s.0).is_err()).count();
-    crate::nap(std::time::Duration::from_millis(500));
+    if !crate::nap(std::time::Duration::from_millis(500)) || crate::game::player_ped(g).ok() != Some(ped) {
+        return "Bank check interrupted".into();
+    }
     refresh(g);
-    crate::log!("wallet: bank emptied (${total}, {failed} stacks refused)");
-    if failed == 0 { format!("bank emptied (${total} gone)") } else { format!("{failed} of {} bank stacks refused", stacks.len()) }
+    if live_bank_balance(g) == Some(0) {
+        format!("bank emptied (${total} gone)")
+    } else {
+        "Bank change unconfirmed. Check the balance before retrying.".into()
+    }
 }
 
 #[cfg(test)]
@@ -525,6 +550,31 @@ mod tests {
         assert_eq!(Deposit::Add(1).target(MAX_BANK-1), Ok(MAX_BANK));
         assert_eq!(std::mem::offset_of!(BankVisitor, invoke), 0x50);
     }
+    #[test]
+    fn bank_removal_requires_an_exact_readable_checking_balance() {
+        use crate::garage::Item;
+        let def = [0u64, u64::from(CASH)];
+        let mut row = [0u64, 0, 0, 150, 42, 0, 2, def.as_ptr() as u64, u64::from(BANK_SLOT)];
+        let mut all = vec![
+            Item { ptr: 1, hash: BANKS, parent: 0, slot: 0 },
+            Item { ptr: 2, hash: ACCOUNT, parent: 1, slot: 0 },
+            Item { ptr: row.as_ptr() as u64, hash: CASH, parent: 2, slot: BANK_SLOT },
+            Item { ptr: 3, hash: CASH, parent: 2, slot: 0xCE54_8CF5 },
+        ];
+        let plan = checking_removals(&all, 150).unwrap();
+        assert_eq!(plan.len(), 1);
+        for balance in [-1, 0, 149, 151, i64::MAX] {
+            assert!(checking_removals(&all, balance).is_none());
+        }
+        row[4] = 0;
+        assert!(checking_removals(&all, 150).is_none());
+        row[4] = 43;
+        assert_ne!(checking_removals(&all, 150).unwrap(), plan);
+        all.push(Item { ptr: 4, hash: ACCOUNT, parent: 1, slot: 0 });
+        assert!(checking_removals(&all, 150).is_none());
+        std::hint::black_box((&row, &def));
+    }
+
     #[test]
     fn walks_items() {
         use crate::garage::Item;

@@ -321,13 +321,14 @@ pub fn restore(flow: Option<usize>, rain: Option<usize>, sea: Option<usize>) {
 
 /// Before the hook goes away (or Reset Everything): hand time flow, sea state,
 /// and rain timecycle modifier back to the game.
-pub fn shutdown() {
+pub fn reset_flow() -> String {
     if FLOW.swap(0, Ordering::Relaxed) != 0 {
         let _ = crate::scriptthread::cmd(_RESET_MILLISECONDS_PER_GAME_MINUTE, &[]);
     }
-    if SEA.swap(0, Ordering::Relaxed) != 0 {
-        let _ = crate::scriptthread::cmd(_SET_OVERRIDE_BEAUFORT_SCALE, &[(-1i32) as u32 as u64, 0]);
-    }
+    format!("{}: {}", tr("Time Flow"), tr(FLOWS[0].0))
+}
+
+pub fn reset_rain() -> String {
     let had_rain = RAIN.swap(0, Ordering::Relaxed) != 0 || TC_HASH.load(Ordering::Relaxed) != 0;
     if had_rain {
         let _ = crate::scriptthread::call(move || {
@@ -335,6 +336,20 @@ pub fn shutdown() {
             crate::scriptthread::native(SET_RAIN, &[u64::from((-1.0f32).to_bits())]);
         });
     }
+    format!("{}: {}", tr("Rain"), tr(RAINS[0].0))
+}
+
+pub fn reset_sea() -> String {
+    if SEA.swap(0, Ordering::Relaxed) != 0 {
+        let _ = crate::scriptthread::cmd(_SET_OVERRIDE_BEAUFORT_SCALE, &[(-1i32) as u32 as u64, 0]);
+    }
+    format!("{}: {}", tr("Sea State"), tr(SEAS[0].0))
+}
+
+pub fn shutdown() {
+    let _ = reset_flow();
+    let _ = reset_sea();
+    let _ = reset_rain();
 }
 
 #[cfg(test)]
@@ -356,6 +371,7 @@ mod tests {
 
     #[test]
     fn rain_index_reads_rain_atomic() {
+        let _guard = crate::active_effects::TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         let before = RAIN.swap(RAIN_NONE, Ordering::Relaxed);
         assert_eq!(RAINS[rain_index()].0, "No Rain");
         RAIN.store(0, Ordering::Relaxed);

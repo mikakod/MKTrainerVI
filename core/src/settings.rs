@@ -92,6 +92,7 @@ fn current() -> String {
         u8::from(crate::director::clean_on()),
     ) + &reputation()
         + &format!("controller_prompts={}\n", crate::menu::prompt_style())
+        + &format!("menu_scale={}\nmenu_opacity={}\n", crate::menu::menu_scale_pct(), crate::menu::menu_opacity_pct())
         + &ignite_settings(crate::menu::ignite_metres(), crate::hotkey::KEY_IGNITE.load(Ordering::Relaxed))
         + &format!("forward_metres={}\n", crate::menu::forward_metres())
         + &crate::positions::to_settings()
@@ -132,6 +133,13 @@ fn profile_overrides_are_never_saved_across_games() {
     let text = reputation();
     assert!(text.contains("bond=") && text.contains("bond_orig="));
     assert!(!text.contains("temper"));
+}
+
+#[test]
+fn menu_scale_and_opacity_appear_in_serialized_settings() {
+    let text = current();
+    assert!(text.lines().any(|l| l.starts_with("menu_scale=")));
+    assert!(text.lines().any(|l| l.starts_with("menu_opacity=")));
 }
 
 fn reputation() -> String {
@@ -330,6 +338,8 @@ pub fn load(g: &Game) {
     crate::lang::set_code(saved.unwrap_or_else(|| crate::lang::detect()));
     crate::padmenu::set_enabled(get("pad_on").map(|v| v == "1").unwrap_or(true));
     crate::menu::set_prompt_style(get("controller_prompts").unwrap_or("Auto"));
+    crate::menu::set_menu_scale_pct(get("menu_scale").and_then(|v| v.parse().ok()).unwrap_or(100));
+    crate::menu::set_menu_opacity_pct(get("menu_opacity").and_then(|v| v.parse().ok()).unwrap_or(90));
     crate::menu::set_prompts(get("prompts").map(|v| v == "1").unwrap_or(true));
     crate::menu::set_alt_mouse(get("alt_mouse").map(|v| v == "1").unwrap_or(true));
     crate::menu::set_streamer(get("streamer") == Some("1"));
@@ -448,77 +458,43 @@ pub fn load(g: &Game) {
 
 pub fn reset_all(g: &Game) -> String {
     crate::training::reset();
-    use crate::{car, character, esp, outfit, people, player, toggles, wanted};
+    use crate::{esp, people, toggles};
     crate::profile::stop_all();
     crate::menu::set_forward_metres(50);
     crate::menu::set_ignite_metres(50);
     crate::menu::PAUSED_KEYS.store(false, Ordering::Relaxed);
+    let (_, clothes_note) = crate::active_effects::turn_off_all_cheats(g);
     toggles::set_bits(0);
-    for k in 0..2 {
-        toggles::set_level(k, 0);
-    }
     toggles::set_vignette(0);
     toggles::FLY_SPEED.store(1, Ordering::Relaxed);
-    if toggles::WEATHER.swap(0, Ordering::Relaxed) != 0 {
-        toggles::set_weather(0);
-    }
-    if let Ok(ped) = crate::game::player_ped(g) {
-        for (f, set) in [(&player::GOD, player::set_god as fn(&Game, u64, bool)), (&player::AMMO, player::set_ammo), (&player::STAMINA, player::set_stamina)] {
-            if f.swap(false, Ordering::Relaxed) {
-                set(g, ped, false);
-            }
-        }
-        if wanted::NEVER.load(Ordering::Relaxed) {
-            wanted::set_never(g, ped, false);
-        }
-    }
-    character::pick_bond(0);
     if people::has_guards() {
         people::dismiss(g);
     }
     let people_note = if people::spawned_count() > 0 { people::remove_spawned(g) } else { String::new() };
-    if outfit::guards_bare() {
-        outfit::toggle_guards(g);
-    }
-    let clothes_note = outfit::active().then(|| outfit::change_clothes(g, outfit::clothes_request(true)));
-    if car::AUTOPILOT.load(Ordering::Relaxed) {
-        car::autopilot(g);
-    }
-    if car::HAZARDS.load(Ordering::Relaxed) {
-        car::hazards();
-    }
     people::reset_picks();
-    crate::jiggle::set(g, 0, 2);
-    crate::jiggle::set(g, 1, 2);
-    esp::MODE.store(0, Ordering::Relaxed);
     esp::RANGE.store(1, Ordering::Relaxed);
     esp::BOX_STYLE.store(0, Ordering::Relaxed);
     esp::LOOT_STYLE.store(0, Ordering::Relaxed);
     esp::THEME.store(0, Ordering::Relaxed);
     esp::SHAPE.store(0, Ordering::Relaxed);
     esp::LABELS.store(0, Ordering::Relaxed);
-    wanted::CRIME_LOCK.store(0, Ordering::Relaxed);
-    if crate::law::DIFFICULTY.load(Ordering::Relaxed) != 0 {
-        crate::law::reset_difficulty();
-    }
-    if !crate::law::COPS.load(Ordering::Relaxed) {
-        crate::law::set_cops(true);
-    }
     crate::menu::reset_time(g);
-    crate::worldtime::shutdown();
-    crate::condition::shutdown();
-    crate::worldtime::RAIN.store(0, Ordering::Relaxed);
-    crate::condition::BREATH.store(false, Ordering::Relaxed);
-    crate::condition::SWEAT.store(0, Ordering::Relaxed);
-    crate::condition::SOAK.store(0, Ordering::Relaxed);
     crate::padmenu::set_enabled(true);
     crate::menu::set_prompt_style("Auto");
+    crate::menu::set_menu_scale_pct(100);
+    crate::menu::set_menu_opacity_pct(90);
     crate::menu::set_prompts(true);
     crate::menu::set_alt_mouse(true);
     crate::menu::set_streamer(false);
     save();
-    crate::log!("settings: everything reset");
-    let mut status = clothes_note.unwrap_or_else(|| "Everything reset to the game's defaults".into());
+    let remaining = crate::active_effects::cheat_count();
+    crate::log!("settings: reset, {remaining} cheats still active");
+    let mut status = if remaining == 0 {
+        clothes_note.unwrap_or_else(|| "Everything reset to the game's defaults".into())
+    } else {
+        let warning = crate::lang::tr("Some cheats are still active");
+        clothes_note.map_or_else(|| warning.into(), |note| format!("{warning}. {note}"))
+    };
     if !people_note.is_empty() {
         status.push_str(". ");
         status.push_str(&people_note);

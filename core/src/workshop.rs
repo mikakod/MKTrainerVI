@@ -1,4 +1,4 @@
-//! The menu reads a snapshot. Only explicit actions cross to the game threads.
+//! The menu reads a snapshot. The worker thread syncs the active vehicle while a workshop page is open; explicit actions apply edits on the game threads.
 use crate::{lang::tr, locate::Game, spawn};
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
@@ -52,6 +52,8 @@ struct Workshop {
     slot: usize,
     colour: Choice,
     finish: Choice,
+    detached: bool,
+    parts_pending: bool,
 }
 static STATE: LazyLock<Mutex<Workshop>> = LazyLock::new(Default::default);
 fn state() -> MutexGuard<'static, Workshop> {
@@ -80,7 +82,7 @@ fn part_name(slot: u32, item: u32) -> Option<&'static str> {
 fn groups(list: &[(u32, u32)], installed: &[(u32, u32)]) -> Vec<Slot> {
     let mut groups = std::collections::BTreeMap::new();
     for &(item, key) in list {
-        if item == 0 || item == spawn::ADVANCED_TRACKER || spawn::NO_RANDOM_SLOTS.contains(&key) {
+        if item == 0 || item == spawn::ADVANCED_TRACKER || spawn::is_blocked_part_slot(key) {
             continue;
         }
         groups
@@ -125,6 +127,31 @@ impl Workshop {
     fn identity(&self) -> (u64, u32, u64) {
         (self.vehicle, self.generation, self.model)
     }
+    fn is_ready(&self) -> bool {
+        self.vehicle != 0 && !self.detached
+    }
+    fn summary(&self, paint_studio: bool) -> String {
+        if paint_studio {
+            format!(
+                "{} - {} {} · {} {}",
+                self.name,
+                tr("Colours"),
+                self.colour.items.len(),
+                tr("Finishes"),
+                self.finish.items.len()
+            )
+        } else if self.parts_pending {
+            format!("{} - {}", self.name, tr("Scanning parts..."))
+        } else {
+            format!("{} - {} {}", self.name, self.slots.len(), tr("part slots"))
+        }
+    }
+    fn refresh_paint(&mut self, fresh: Self) {
+        if self.is_ready() && self.identity() == fresh.identity() {
+            self.colour = fresh.colour;
+            self.finish = fresh.finish;
+        }
+    }
     fn retain_originals(&mut self, old: &Self) {
         if self.identity() != old.identity() {
             return;
@@ -139,8 +166,11 @@ impl Workshop {
         }
     }
     fn unavailable(&self, i: usize) -> Option<&'static str> {
-        if self.vehicle == 0 {
-            return Some(tr("Load first"));
+        if !self.is_ready() {
+            return Some(tr("in car"));
+        }
+        if matches!(i, 268..=271) && self.parts_pending {
+            return Some(tr("Scanning parts..."));
         }
         let slot = self.slots.get(self.slot);
         match i {
@@ -154,9 +184,12 @@ impl Workshop {
     }
 
     fn range(&self, i: usize) -> (usize, usize) {
+        if !self.is_ready() {
+            return (0, 0);
+        }
         match i {
-            268 => (self.slot, self.slots.len()),
-            269 => self
+            268 if !self.parts_pending => (self.slot, self.slots.len()),
+            269 if !self.parts_pending => self
                 .slots
                 .get(self.slot)
                 .map_or((0, 0), |s| (s.parts.index, s.parts.items.len())),
@@ -166,11 +199,12 @@ impl Workshop {
         }
     }
     fn value(&self, i: usize) -> String {
-        if self.vehicle == 0 {
-            return tr("Load first").into();
+        if !self.is_ready() {
+            return tr("in car").into();
         }
         match i {
             267 => self.name.clone(),
+            268 | 269 if self.parts_pending => tr("Scanning parts...").into(),
             268 => self.slots.get(self.slot).map_or_else(
                 || tr("Unavailable").into(),
                 |s| {
@@ -208,8 +242,19 @@ pub fn label(i: usize, name: &str) -> String {
     };
     format!("{name}: {value}")
 }
+pub fn loaded() -> bool {
+    state().is_ready()
+}
+pub fn parts_pending() -> bool {
+    let w = state();
+    w.is_ready() && w.parts_pending
+}
 pub fn colour_value() -> String {
-    state().colour.value()
+    let w = state();
+    if !w.is_ready() {
+        return tr("in car").into();
+    }
+    w.colour.value()
 }
 pub fn slider(i: usize) -> Option<(Option<usize>, usize)> {
     let (at, n) = if i == 276 {
@@ -233,6 +278,9 @@ pub fn step(i: usize, right: bool) -> String {
         return format!("{} km/h", (*k + 1) * 10);
     }
     let mut w = state();
+    if !w.is_ready() {
+        return tr("Get in a vehicle first").into();
+    }
     let (at, n) = w.range(i);
     if n > 0 {
         let k = next(at, n, right);
@@ -248,35 +296,51 @@ pub fn step(i: usize, right: bool) -> String {
     }
     w.value(i)
 }
-fn load(g: &Game) -> Option<Workshop> {
+fn current_identity(g: &Game) -> Option<(u64, u32, u64)> {
     let pos = crate::game::world_position(crate::game::player_ped(g).ok()?)?;
     let vehicle =
         crate::toggles::current_vehicle(g, spawn::vehicles_near(g, [pos[0], pos[1]], 25.))?;
     let generation = spawn::entity_generation(g, 2, vehicle)?;
     let model = spawn::vehicle_model_hash(vehicle).filter(|m| *m != 0)?;
+    Some((vehicle, generation, model))
+}
+fn load_slots(g: &Game, vehicle: u64, model: u64) -> Vec<Slot> {
+    let installed = spawn::installed(g, vehicle);
+    if installed.is_empty() {
+        return Vec::new();
+    }
+    let Some(list) = spawn::appearance(g).get(&model) else {
+        return Vec::new();
+    };
+    let mut slots = groups(list, &installed);
+    if let Some(slot) = slots.first_mut().filter(|s| s.key == spawn::LIVERY_SLOT) {
+        let decals = spawn::liveries(g, model);
+        for (id, name) in &mut slot.parts.items {
+            if part_name(slot.key, *id).is_none()
+                && let Some((_, decal)) = decals.iter().find(|x| x.0 == *id)
+            {
+                *name = if *decal { tr("Decal") } else { tr("Livery") }.into();
+            }
+        }
+    }
+    slots
+}
+fn load_identity(
+    g: &Game,
+    (vehicle, generation, model): (u64, u32, u64),
+    include_parts: bool,
+) -> Option<Workshop> {
     let name = crate::vehicles::name_by_hash(model).unwrap_or_else(|| tr("Current vehicle").into());
     let mut w = Workshop {
         vehicle,
         generation,
         model,
         name,
+        parts_pending: !include_parts,
         ..Default::default()
     };
-    let installed = spawn::installed(g, vehicle);
-    if !installed.is_empty()
-        && let Some(list) = spawn::appearance(g).get(&model)
-    {
-        w.slots = groups(list, &installed);
-        if let Some(slot) = w.slots.first_mut().filter(|s| s.key == spawn::LIVERY_SLOT) {
-            let decals = spawn::liveries(g, model);
-            for (id, name) in &mut slot.parts.items {
-                if part_name(slot.key, *id).is_none()
-                    && let Some((_, decal)) = decals.iter().find(|x| x.0 == *id)
-                {
-                    *name = if *decal { tr("Decal") } else { tr("Livery") }.into();
-                }
-            }
-        }
+    if include_parts {
+        w.slots = load_slots(g, vehicle, model);
     }
     let colours: std::collections::HashMap<_, _> = spawn::paint_colours(g)
         .into_iter()
@@ -286,46 +350,100 @@ fn load(g: &Game) -> Option<Workshop> {
     w.finish = Choice::paint(spawn::workshop_palette(g, vehicle, generation, 0x20), |_| None);
     active(g, w.identity()).then_some(w)
 }
+fn load(g: &Game, include_parts: bool) -> Option<Workshop> {
+    current_identity(g).and_then(|id| load_identity(g, id, include_parts))
+}
+fn store_loaded(mut w: Workshop, paint_studio: bool) -> String {
+    let msg = w.summary(paint_studio);
+    let mut current = state();
+    w.retain_originals(&current);
+    *current = w;
+    msg
+}
+fn mark_detached() {
+    let mut current = state();
+    if current.vehicle != 0 {
+        current.detached = true;
+    }
+}
+pub fn sync(g: &Game, paint_studio: bool, entered: bool) -> Option<String> {
+    let Some(id) = current_identity(g) else {
+        mark_detached();
+        return None;
+    };
+    let (same_ready, pending_parts) = {
+        let w = state();
+        (w.is_ready() && w.identity() == id, w.parts_pending)
+    };
+    if same_ready {
+        // Other customization actions can respray this very same vehicle.
+        // Refresh on entry only, preserving live browsing and part undo data.
+        if paint_studio && entered {
+            let Some(fresh) = load_identity(g, id, false) else {
+                mark_detached();
+                return None;
+            };
+            state().refresh_paint(fresh);
+        }
+        if pending_parts && spawn::appearance_ready() {
+            let slots = load_slots(g, id.0, id.2);
+            if !active(g, id) {
+                mark_detached();
+                return None;
+            }
+            let mut w = state();
+            if w.is_ready() && w.identity() == id && w.parts_pending {
+                w.slots = slots;
+                w.slot = 0;
+                w.parts_pending = false;
+                return (!paint_studio).then(|| w.summary(false));
+            }
+        }
+        return None;
+    }
+    let w = load_identity(g, id, spawn::appearance_ready())?;
+    Some(store_loaded(w, paint_studio))
+}
 pub fn unavailable(i: usize) -> Option<&'static str> {
     state().unavailable(i)
 }
 pub fn run(g: &Game, i: usize, paint_studio: bool) -> String {
     match i {
         267 => {
-            let Some(mut w) = load(g) else {
+            let Some(w) = load(g, spawn::appearance_ready()) else {
+                mark_detached();
                 return tr("Get in a vehicle first").into();
             };
-            let msg = if paint_studio {
-                format!("{} - {} {} · {} {}", w.name, tr("Colours"), w.colour.items.len(), tr("Finishes"), w.finish.items.len())
-            } else {
-                format!("{} - {} {}", w.name, w.slots.len(), tr("part slots"))
-            };
-            let mut current = state();
-            w.retain_originals(&current);
-            *current = w;
-            return msg;
+            return store_loaded(w, paint_studio);
         }
-        276 | 268 | 269 | 272 | 274 => return step(i, true),
+        276 | 268 => return step(i, true),
+        269 => return apply(g, 270, paint_studio),
+        272 => return apply(g, 273, paint_studio),
+        274 => return apply(g, 275, paint_studio),
         277 => return crate::car::forward_speed((speed() as u32 + 1) * 10),
         278 => return crate::car::forward_speed(0),
         _ => {}
     }
-    apply(g, i).into()
+    apply(g, i, paint_studio)
 }
 
 // Snapshot just the requested edit. Keep the menu readable during game-thread calls.
-fn apply(g: &Game, i: usize) -> &'static str {
+fn apply(g: &Game, i: usize, paint_studio: bool) -> String {
     let (identity, selection) = {
         let w = state();
+        if !w.is_ready() {
+            drop(w);
+            return sync(g, paint_studio, false).unwrap_or_else(|| tr("Get in a vehicle first").into());
+        }
         if let Some(why) = w.unavailable(i) {
-            return why;
+            return why.into();
         }
         let selection = match i {
             273 => Edit::Paint(0x38, w.colour.selected()),
             275 => Edit::Paint(0x20, w.finish.selected()),
             270 | 271 => {
                 let Some(slot) = w.slots.get(w.slot) else {
-                    return tr("Unavailable");
+                    return tr("Unavailable").into();
                 };
                 Edit::Part(
                     slot.key,
@@ -337,13 +455,18 @@ fn apply(g: &Game, i: usize) -> &'static str {
                     },
                 )
             }
-            _ => return tr("Unavailable"),
+            _ => return tr("Unavailable").into(),
         };
         (w.identity(), selection)
     };
     let (v, generation, _) = identity;
     if !active(g, identity) {
-        return tr("Load the current vehicle first");
+        if let Some(w) = load(g, spawn::appearance_ready()) {
+            store_loaded(w, paint_studio);
+            return tr("Vehicle changed, refreshed").into();
+        }
+        mark_detached();
+        return tr("Get in a vehicle first").into();
     }
     let (key, current, target) = match selection {
         Edit::Paint(stride, hash) => {
@@ -351,26 +474,36 @@ fn apply(g: &Game, i: usize) -> &'static str {
                 .and_then(|h| spawn::respray_checked(g, v, generation, stride, Some(h), true))
                 .is_some()
             {
-                tr("Applied")
+                tr("Applied").into()
             } else {
-                tr("Paint unavailable for this combination")
+                tr("Paint unavailable for this combination").into()
             };
         }
         Edit::Part(key, current, target) => (key, current, target),
     };
-    if !matches_slot(&spawn::installed(g, v), key, current) || !active(g, identity) {
-        return tr("Parts changed, reload the vehicle");
+    let before = spawn::installed(g, v);
+    if !matches_slot(&before, key, current) || !active(g, identity) {
+        if let Some(w) = load(g, spawn::appearance_ready()) {
+            store_loaded(w, paint_studio);
+            return tr("Parts changed, refreshed").into();
+        }
+        mark_detached();
+        return tr("Get in a vehicle first").into();
     }
     let ok = match (target, current) {
         (Some(h), _) => spawn::install_item_checked(g, v, generation, h),
         (None, Some(fitted)) => spawn::clear_slot_checked(g, v, generation, key, Some(fitted)) == 1,
         _ => false,
     };
+    let after = spawn::installed(g, v);
     if !ok
-        || !matches_slot(&spawn::installed(g, v), key, target)
+        || !matches_slot(&after, key, target)
         || spawn::entity_generation(g, 2, v) != Some(generation)
     {
-        return tr("Change unconfirmed, reload the vehicle");
+        if let Some(w) = load(g, spawn::appearance_ready()) {
+            store_loaded(w, paint_studio);
+        }
+        return tr("Change unconfirmed, refreshed").into();
     }
     let mut w = state();
     if w.identity() == identity
@@ -383,7 +516,7 @@ fn apply(g: &Game, i: usize) -> &'static str {
             s.parts.index = k
         }
     }
-    tr("Applied")
+    tr("Applied").into()
 }
 enum Edit {
     Paint(u64, Option<u32>),
@@ -395,6 +528,21 @@ fn matches_slot(items: &[(u32, u32)], key: u32, wanted: Option<u32>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn refreshing_paint_preserves_undo_and_rejects_recycled_vehicles() {
+        let vehicle = |generation, paint| Workshop {
+            vehicle: 1, generation, model: 4,
+            colour: Choice { items: vec![(paint, String::new())], index: 0 },
+            finish: Choice { items: vec![(paint + 1, String::new())], index: 0 },
+            ..Workshop::default()
+        };
+        let mut current = vehicle(7, 10);
+        current.slots.push(Slot { key: 8, original: Some(5), current: Some(9), parts: Choice::default() });
+        current.refresh_paint(vehicle(7, 20));
+        current.refresh_paint(vehicle(8, 30));
+        assert_eq!((current.colour.selected(), current.finish.selected()), (Some(20), Some(21)));
+        assert_eq!((current.slots[0].original, current.slots[0].current), (Some(5), Some(9)));
+    }
     #[test]
     fn paint_starts_on_fitted_hash_and_keeps_unknown_colours_browsable() {
         let palette = spawn::PaintPalette { hashes: vec![1, 2, 3], fitted: Some(3) };
@@ -492,5 +640,74 @@ mod tests {
         assert_eq!(next(0, 3, false), 2);
         assert_eq!(next(2, 3, true), 0);
         assert_eq!(next(0, 1, false), 0);
+    }
+    #[test]
+    fn detached_hides_controls_while_keeping_restore_points_for_reentry() {
+        let mut original = Workshop {
+            vehicle: 7,
+            generation: 1,
+            model: 8,
+            name: "Car".into(),
+            slots: groups(&[(4, 1), (5, 1)], &[(4, 1)]),
+            colour: Choice::paint(spawn::PaintPalette { hashes: vec![1, 2], fitted: Some(1) }, |_| Some([0x11, 0x22, 0x33])),
+            ..Default::default()
+        };
+        original.detached = true;
+        assert!(!original.is_ready());
+        assert_eq!(original.unavailable(268), Some("in car"));
+        assert_eq!(original.unavailable(272), Some("in car"));
+        assert_eq!(original.range(268), (0, 0));
+        assert_eq!(original.range(272), (0, 0));
+        assert_eq!(original.value(267), "in car");
+
+        let mut reentered = Workshop {
+            vehicle: 7,
+            generation: 1,
+            model: 8,
+            name: "Car".into(),
+            slots: groups(&[(4, 1), (5, 1)], &[(5, 1)]),
+            ..Default::default()
+        };
+        reentered.retain_originals(&original);
+        assert!(reentered.is_ready());
+        assert_eq!(reentered.slots[0].original, Some(4));
+        assert_eq!(reentered.slots[0].current, Some(5));
+        assert_eq!(reentered.unavailable(271), None);
+    }
+    #[test]
+    fn parts_pending_dims_parts_only_and_keeps_paint_studio_active() {
+        let w = Workshop {
+            vehicle: 7,
+            generation: 1,
+            model: 8,
+            name: "Car".into(),
+            parts_pending: true,
+            colour: Choice::paint(spawn::PaintPalette { hashes: vec![1, 2], fitted: Some(1) }, |_| Some([0xAA, 0xBB, 0xCC])),
+            finish: Choice::paint(spawn::PaintPalette { hashes: vec![9, 10], fitted: Some(9) }, |_| None),
+            ..Default::default()
+        };
+        for row in 268..=271 {
+            assert_eq!(w.unavailable(row), Some("Scanning parts..."));
+        }
+        assert_eq!(w.range(268), (0, 0));
+        assert_eq!(w.range(269), (0, 0));
+        for row in 272..=275 {
+            assert_eq!(w.unavailable(row), None);
+        }
+        assert_eq!(w.range(272), (0, 2));
+        assert_eq!(w.range(274), (0, 2));
+    }
+    fn wheel_slots_gated_in_this_channel() -> bool {
+        true
+    }
+    #[test]
+    fn gated_wheel_slots_follow_channel_policy() {
+        let expect_hidden = wheel_slots_gated_in_this_channel();
+        for slot in spawn::GATED_WHEEL_SLOTS {
+            assert_eq!(spawn::is_blocked_part_slot(slot), expect_hidden, "slot {slot:#x}");
+            let s = groups(&[(0x1234, slot)], &[]);
+            assert_eq!(s.is_empty(), expect_hidden, "workshop groups slot {slot:#x}");
+        }
+        assert!(spawn::is_blocked_part_slot(0x975a_c445));
     }
 }

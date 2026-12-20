@@ -1,6 +1,9 @@
 use crate::lang::tr;
 
+use crate::locate::Game;
 use crate::scriptthread::{PLAYER_PED_ID, native};
+use crate::spawn::{EntitySlot, VehicleId};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 const GET_VEHICLE_PED_IS_USING: u64 = 0xE5D1_5782_9F6B_52FE;
@@ -14,10 +17,21 @@ const GET_VEHICLE_DOOR_ANGLE_RATIO: u64 = 0x098A_5D55_219F_EBD4;
 
 pub const LIGHTS: [(&str, u64); 3] = [("game", 0), ("on", 2), ("off", 1)];
 pub static LIGHT: AtomicUsize = AtomicUsize::new(0);
-pub static HAZARDS: AtomicBool = AtomicBool::new(false);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct HazardVehicle {
+    car: VehicleId,
+    handle: [u64; 2],
+}
+
+static HAZARDS: Mutex<Option<HazardVehicle>> = Mutex::new(None);
+
+pub fn hazards_on() -> bool {
+    HAZARDS.lock().unwrap_or_else(|p| p.into_inner()).is_some()
+}
 
 fn with_car<R: Send + 'static>(f: impl FnOnce([u64; 2]) -> R + Send + 'static) -> Option<R> {
-    crate::scriptthread::call(move || {
+    crate::scriptthread::call_if_pending(move || {
         let p = native(PLAYER_PED_ID, &[])?;
         let v = native(GET_VEHICLE_PED_IS_USING, &[p[0], p[1], 0]).filter(|r| r[0] != 0)?;
         Some(f([v[0], v[1]]))
@@ -78,18 +92,84 @@ pub fn doors() -> String {
     .into()
 }
 
-pub fn hazards() -> String {
-    let on = !HAZARDS.load(Ordering::Relaxed);
-    match with_car(move |v| {
-        for side in [0, 1] {
-            native(SET_VEHICLE_INDICATOR_LIGHTS, &[v[0], v[1], side, u64::from(on)]);
+fn indicators(v: [u64; 2], on: bool) -> bool {
+    [0, 1].into_iter().all(|side| {
+        native(SET_VEHICLE_INDICATOR_LIGHTS, &[v[0], v[1], side, u64::from(on)]).is_some()
+    })
+}
+
+pub fn hazards(g: &Game) -> String {
+    if hazards_on() {
+        return hazards_off(g);
+    }
+    let Some(p) = crate::game::player_ped(g).ok().and_then(crate::game::world_position) else {
+        return tr("Get in a vehicle first").into();
+    };
+    let nearby = crate::spawn::vehicles_near(g, [p[0], p[1]], 25.0);
+    let g = *g;
+    let result = crate::scriptthread::call_if_pending(move || {
+        let Some(ptr) = crate::toggles::current_vehicle(&g, nearby) else { return Some(false) };
+        let car = VehicleId::capture(&g, ptr)?;
+        let handle = crate::scriptthread::handle_of(g.base, ptr);
+        let mut owner = HAZARDS.lock().unwrap_or_else(|p| p.into_inner());
+        if owner.is_some() || !crate::world::entity_exists(handle) || !indicators(handle, true) {
+            return None;
         }
-    }) {
-        Some(()) => {
-            HAZARDS.store(on, Ordering::Relaxed);
-            format!("hazard lights {}", if on { "on" } else { "off" })
+        *owner = Some(HazardVehicle { car, handle });
+        Some(true)
+    });
+    match result.flatten() {
+        Some(true) => format!("{} {}", tr("Hazard Lights"), tr("on")),
+        Some(false) => tr("Get in a vehicle first").into(),
+        None => tr("Hazard lights unavailable").into(),
+    }
+}
+
+// A vanished vehicle needs no cleanup. If its identity cannot be verified,
+// leave the effect listed for retry and never substitute the player's new car.
+fn release_hazards(
+    owner: &mut Option<HazardVehicle>,
+    exists: Option<bool>,
+    slot: Option<EntitySlot>,
+    handle_of: impl FnOnce(u64) -> [u64; 2],
+    turn_off: impl FnOnce([u64; 2]) -> bool,
+) -> bool {
+    let Some(target) = *owner else { return true };
+    match (exists, slot) {
+        (Some(false), _) | (Some(true), Some(EntitySlot::Vacant)) => {}
+        (Some(true), Some(EntitySlot::Occupied(generation))) => {
+            // A recycled handle can still exist on another car. Only resolve
+            // the original pointer when its slot generation still matches.
+            if generation == target.car.generation
+                && (handle_of(target.car.ptr) != target.handle || !turn_off(target.handle))
+            {
+                return false;
+            }
         }
-        None => NO_CAR.into(),
+        _ => return false,
+    }
+    *owner = None;
+    true
+}
+
+pub fn hazards_off(g: &Game) -> String {
+    let g = *g;
+    let off = || format!("{} {}", tr("Hazard Lights"), tr("off"));
+    let Some(target) = *HAZARDS.lock().unwrap_or_else(|p| p.into_inner()) else { return off() };
+    let result = crate::scriptthread::call(move || {
+        let mut owner = HAZARDS.lock().unwrap_or_else(|p| p.into_inner());
+        if *owner != Some(target) { return owner.is_none(); }
+        let exists = native(crate::world::DOES_ENTITY_EXIST, &target.handle).map(|r| r[0] & 0xff != 0);
+        release_hazards(
+            &mut owner, exists, target.car.slot(&g),
+            |ptr| crate::scriptthread::handle_of(g.base, ptr),
+            |v| indicators(v, false),
+        )
+    });
+    if result == Some(true) {
+        off()
+    } else {
+        tr("Hazard lights unavailable").into()
     }
 }
 
@@ -140,7 +220,7 @@ pub fn autopilot(g: &crate::locate::Game) -> String {
     let z = crate::spawn::ground_z(g, x, y, 1000.0).unwrap_or(0.0);
     let at = crate::scriptthread::v3([x, y, z]);
     let f = |x: f32| u64::from(x.to_bits());
-    let ok = crate::scriptthread::call(move || {
+    let ok = crate::scriptthread::call_if_pending(move || {
         let p = native(PLAYER_PED_ID, &[])?;
         let v = native(GET_VEHICLE_PED_IS_USING, &[p[0], p[1], 0]).filter(|r| r[0] != 0)?;
         native(TASK_VEHICLE_DRIVE_TO_DESTINATION, &[p[0], p[1], v[0], v[1], at[0], at[1], f(AUTOPILOT_SPEED), AUTOPILOT_STYLE, 1, f(4.0), f(5.0), 0, 0])
@@ -152,5 +232,47 @@ pub fn autopilot(g: &crate::locate::Game) -> String {
             format!("driving you to the waypoint {x:.0}, {y:.0}")
         }
         None => NO_CAR.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hazards_clean_up_only_the_original_vehicle_and_keep_failed_writes_retryable() {
+        let car = VehicleId { ptr: 123, generation: 1 };
+        let target = HazardVehicle { car, handle: [42, 17] };
+        let mut owner = Some(target);
+        let live = Some(EntitySlot::Occupied(car.generation));
+        for (exists, slot) in [(None, live), (Some(true), None)] {
+            assert!(!release_hazards(&mut owner, exists, slot, |_| panic!("unverified pointer"), |_| panic!("unverified vehicle")));
+            assert_eq!(owner, Some(target));
+        }
+        for handle in [[88, 17], [0, 0]] {
+            assert!(!release_hazards(&mut owner, Some(true), live, |_| handle, |_| panic!("wrong handle")));
+            assert_eq!(owner, Some(target));
+        }
+        let handle_of = |ptr| { assert_eq!(ptr, car.ptr); target.handle };
+        assert!(!release_hazards(&mut owner, Some(true), live, handle_of, |_| false));
+        assert_eq!(owner, Some(target));
+        assert!(release_hazards(&mut owner, Some(true), live, handle_of, |h| h == target.handle));
+        assert_eq!(owner, None);
+        assert!(release_hazards(&mut owner, Some(true), live, handle_of, |_| panic!("duplicate cleanup")));
+    }
+
+    #[test]
+    fn hazards_forget_despawned_or_recycled_vehicles_without_writing() {
+        let car = VehicleId { ptr: 123, generation: 1 };
+        let target = HazardVehicle { car, handle: [42, 17] };
+        for (exists, slot) in [
+            (Some(false), None),
+            (Some(true), Some(EntitySlot::Vacant)),
+            (Some(true), Some(EntitySlot::Occupied(2))),
+        ] {
+            let mut owner = Some(target);
+            assert!(release_hazards(&mut owner, exists, slot, |_| panic!("stale pointer"), |_| panic!("recycled vehicle")));
+            assert_eq!(owner, None);
+        }
     }
 }

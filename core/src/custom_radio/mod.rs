@@ -16,8 +16,9 @@ use crate::custom_radio::spatial::SpatialParams;
 use crate::lang::tr;
 use crate::log;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
+use std::thread::JoinHandle;
 use std::time::Instant;
 
 #[repr(u8)]
@@ -53,6 +54,9 @@ static LOCAL: Mutex<Option<LocalPlayer>> = Mutex::new(None);
 static EPOCH: OnceLock<Instant> = OnceLock::new();
 static LAST_TICK_MS: AtomicU64 = AtomicU64::new(0);
 static WAS_PAUSED: AtomicBool = AtomicBool::new(false);
+static PICKER_OPEN: AtomicBool = AtomicBool::new(false);
+static PICKER_HWND: AtomicUsize = AtomicUsize::new(0);
+static PICKER_THREAD: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
 
 fn now_ms() -> u64 {
     EPOCH.get_or_init(Instant::now).elapsed().as_millis() as u64 + 1
@@ -224,6 +228,151 @@ pub fn rescan_folder() -> String {
         );
     }
     format!("{}: {}", tr("Rescan Folder"), dir.display())
+}
+
+fn wide_str(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+pub fn open_music_folder() -> String {
+    let dir = folder_path();
+    ensure_folder(&dir);
+    let path_str = dir.to_string_lossy();
+    let op = wide_str("open");
+    let target = wide_str(&path_str);
+    let rc = unsafe {
+        windows_sys::Win32::UI::Shell::ShellExecuteW(
+            std::ptr::null_mut(),
+            op.as_ptr(),
+            target.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+        )
+    } as isize;
+    if rc > 32 {
+        log!("custom_radio: opened music folder {}", dir.display());
+        format!("{}: {}", tr("Opened music folder"), dir.display())
+    } else {
+        log!("custom_radio: ShellExecuteW({}) failed ({rc})", dir.display());
+        format!("{}: {}", tr("Could not open music folder"), dir.display())
+    }
+}
+
+pub(crate) fn picking_folder() -> bool {
+    PICKER_OPEN.load(Ordering::Acquire)
+}
+
+#[test]
+fn folder_dialog_suspends_game_input_and_window_selection() {
+    let previous = PICKER_OPEN.swap(true, Ordering::AcqRel);
+    let focused = crate::game_focused();
+    let window = crate::shot::game_window();
+    PICKER_OPEN.store(previous, Ordering::Release);
+    assert!(!focused && window.is_none());
+}
+
+pub fn choose_music_folder() -> String {
+    if PICKER_OPEN.swap(true, Ordering::AcqRel) {
+        return tr("Folder picker already open").into();
+    }
+    if let Some(old) = PICKER_THREAD.lock().unwrap_or_else(|p| p.into_inner()).take() {
+        let _ = old.join();
+    }
+    let title = tr("Choose Custom Radio music folder").to_string();
+    let spawned = std::thread::Builder::new()
+        .name("mk-folder-pick".into())
+        .spawn(move || {
+            let chosen = pick_folder_dialog(&title);
+            PICKER_OPEN.store(false, Ordering::Release);
+            if !crate::stopping() && let Some(path) = chosen {
+                log!("custom_radio: music folder set to {path}");
+                set_folder(path);
+                crate::settings::save();
+                let _ = rescan_folder();
+            }
+        });
+    match spawned {
+        Ok(handle) => {
+            *PICKER_THREAD.lock().unwrap_or_else(|p| p.into_inner()) = Some(handle);
+            tr("Choose a folder in the Windows dialog").into()
+        }
+        Err(_) => {
+            PICKER_OPEN.store(false, Ordering::Release);
+            tr("Could not open folder picker").into()
+        }
+    }
+}
+
+unsafe extern "system" fn browse_callback(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    msg: u32,
+    _lp: windows_sys::Win32::Foundation::LPARAM,
+    _data: windows_sys::Win32::Foundation::LPARAM,
+) -> i32 {
+    const BFFM_INITIALIZED: u32 = 1;
+    if msg == BFFM_INITIALIZED && !hwnd.is_null() {
+        PICKER_HWND.store(hwnd as usize, Ordering::Release);
+        unsafe {
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                HWND_TOPMOST, PostMessageW, SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow,
+                SetWindowPos, WM_CLOSE,
+            };
+            SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+            SetForegroundWindow(hwnd);
+            if crate::stopping() {
+                PostMessageW(hwnd, WM_CLOSE, 0, 0);
+            }
+        }
+    }
+    0
+}
+
+fn pick_folder_dialog(title: &str) -> Option<String> {
+    use std::ffi::c_void;
+    use windows_sys::Win32::UI::Shell::{
+        BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS, BROWSEINFOW, SHBrowseForFolderW,
+        SHGetPathFromIDListW,
+    };
+
+    const COINIT_APARTMENTTHREADED: u32 = 0x2;
+
+    #[link(name = "ole32")]
+    unsafe extern "system" {
+        fn CoInitializeEx(pv_reserved: *mut c_void, dw_co_init: u32) -> i32;
+        fn CoUninitialize();
+        fn CoTaskMemFree(pv: *const c_void);
+    }
+
+    let title_w = wide_str(title);
+    unsafe {
+        let hr = CoInitializeEx(std::ptr::null_mut(), COINIT_APARTMENTTHREADED);
+        let com_init = hr >= 0;
+        let mut bi: BROWSEINFOW = std::mem::zeroed();
+        bi.lpszTitle = title_w.as_ptr();
+        bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+        bi.lpfn = Some(browse_callback);
+        let pidl = SHBrowseForFolderW(&mut bi);
+        PICKER_HWND.store(0, Ordering::Release);
+        let result = if pidl.is_null() {
+            None
+        } else {
+            let mut buf = [0u16; 260];
+            let ok = SHGetPathFromIDListW(pidl, buf.as_mut_ptr()) != 0;
+            CoTaskMemFree(pidl as *const c_void);
+            if ok {
+                let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+                let s = String::from_utf16_lossy(&buf[..len]);
+                if s.is_empty() { None } else { Some(s) }
+            } else {
+                None
+            }
+        };
+        if com_init {
+            CoUninitialize();
+        }
+        result
+    }
 }
 
 pub fn next_track() -> String {
@@ -422,6 +571,21 @@ pub fn tick(
 
 pub fn shutdown() {
     TUNED.store(false, Ordering::Relaxed);
+    let hwnd = PICKER_HWND.swap(0, Ordering::AcqRel);
+    if hwnd != 0 {
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
+                hwnd as windows_sys::Win32::Foundation::HWND,
+                windows_sys::Win32::UI::WindowsAndMessaging::WM_CLOSE,
+                0,
+                0,
+            );
+        }
+    }
+    if let Some(t) = PICKER_THREAD.lock().unwrap_or_else(|p| p.into_inner()).take() {
+        let _ = t.join();
+    }
+    PICKER_OPEN.store(false, Ordering::Release);
     headbang::stop();
     stop_local_player();
     spotify::shutdown();
@@ -440,18 +604,33 @@ pub fn mode_line() -> String {
         SourceMode::Spotify => "Spotify",
     };
     let mut line = format!("{}: {val}", tr("Source"));
-    if source == SourceMode::Local {
-        if let Ok(guard) = LOCAL.try_lock() {
-            if let Some(player) = guard.as_ref() {
-                line.push_str(&format!(" ({})", player.scan_status()));
-            }
-        }
-    }
     if source != SourceMode::Off && !TUNED.load(Ordering::Relaxed) {
         line.push_str(" - ");
         line.push_str(tr("WKTT inactive"));
     }
     line
+}
+
+pub fn status_detail() -> String {
+    match mode() {
+        SourceMode::Off => tr("Off").to_string(),
+        SourceMode::Local => LOCAL
+            .try_lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|p| p.live_status()))
+            .unwrap_or_else(|| tr("scanning").to_string()),
+        SourceMode::Spotify => {
+            if spotify::is_detected() {
+                tr("Spotify detected").to_string()
+            } else {
+                tr("Spotify not running").to_string()
+            }
+        }
+    }
+}
+
+pub fn status_line() -> String {
+    format!("{}: {}", tr("Status"), status_detail())
 }
 
 pub fn volume_line() -> String {

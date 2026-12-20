@@ -385,6 +385,21 @@ impl LocalPlayer {
         }
     }
 
+    pub fn live_status(&self) -> String {
+        use crate::lang::tr;
+        if self.thread.as_ref().is_none_or(|t| t.is_finished()) {
+            tr("player unavailable").into()
+        } else if !self.shared.scanned.load(Ordering::Acquire) {
+            tr("scanning").into()
+        } else {
+            match self.track_count() {
+                0 => tr("Folder empty").into(),
+                1 => format!("1 {}", tr("track loaded")),
+                n => format!("{n} {}", tr("tracks loaded")),
+            }
+        }
+    }
+
     pub fn track_count(&self) -> usize {
         self.shared.track_count.load(Ordering::Relaxed) as usize
     }

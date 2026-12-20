@@ -13,6 +13,7 @@ pub(crate) fn guard<R: Default>(what: &'static str, f: impl FnOnce() -> R) -> R 
     })
 }
 
+mod active_effects;
 mod body;
 mod physique;
 mod training;
@@ -64,6 +65,7 @@ mod shot;
 mod spawn;
 mod swap;
 mod toggles;
+mod updater;
 mod vehicles;
 mod vmhook;
 mod wallet;
@@ -86,6 +88,9 @@ pub(crate) fn pressed(vk: u16) -> bool {
 }
 
 pub(crate) fn game_focused() -> bool {
+    // The folder picker belongs to this process too. Its keystrokes must
+    // never reach the trainer, even while the dialog is being created.
+    if custom_radio::picking_folder() { return false; }
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
     let mut pid = 0u32;
@@ -161,6 +166,7 @@ pub extern "C" fn mk_stop() {
         runspeed::shutdown();
         padmenu::stop();
         host::alt_mouse_assist(false);
+        updater::shutdown();
         menu::remove();
         esp::remove();
         spawn::cancel();
@@ -175,6 +181,7 @@ pub extern "C" fn mk_stop() {
 
 fn run() {
     log!("core {} started", env!("CARGO_PKG_VERSION"));
+    updater::start();
     let g = loop {
         if let Some(g) = locate::find_game() {
             break g;
@@ -224,7 +231,6 @@ fn run() {
             crate::radio::harvest_tick();
             if !was_open || pass % 3 == 0 {
                 esp::tick(&g);
-                garage::tick(&g);
                 wanted::tick(&g);
                 wallet::tick(&g);
                 toggles::run_tick(&g);
@@ -232,6 +238,7 @@ fn run() {
                 runspeed::tick();
                 world::traffic_tick(&g);
                 world::chaos_tick(&g);
+                world::ignite_tick(&g);
                 player::tick(&g);
                 menu::harvest_world_tick(&g);
                 settings::save_throttled();
@@ -366,8 +373,8 @@ fn run() {
         if car::AUTOPILOT.load(Ordering::Relaxed) {
             car::autopilot(&g);
         }
-        if car::HAZARDS.load(Ordering::Relaxed) {
-            car::hazards();
+        if car::hazards_on() {
+            car::hazards_off(&g);
         }
         if let Ok(ped) = game::player_ped(&g) {
             for (f, set) in [

@@ -80,11 +80,11 @@ pub const NOCLIP: usize = 23;
 const ARMED: usize = 24;
 pub const BOND: usize = 25;
 const CRIME: usize = 26;
-const SKIP: usize = 27;
-const FAIL_SKIP: usize = 28;
+pub(crate) const SKIP: usize = 27;
+pub(crate) const FAIL_SKIP: usize = 28;
 pub(crate) const FIRST_PERSON: usize = 29;
 pub const WALLET: usize = 30;
-const SPEEDO: usize = 31;
+pub(crate) const SPEEDO: usize = 31;
 pub const FAST_RUN: usize = 32;
 pub const SEE_THROUGH: usize = 33;
 pub const AGGRO: usize = 34;
@@ -95,7 +95,7 @@ const STRENGTH: usize = 38;
 pub const JETPACK: usize = 39;
 pub const RIOT: usize = 40;
 pub const ANYONE_DIES: usize = 41;
-const NO_BARS: usize = 42;
+pub(crate) const NO_BARS: usize = 42;
 pub const VIGNETTE_BIT: usize = 43;
 pub const AUTO_FPP: usize = 44;
 pub static DEV_OFF: AtomicU32 = AtomicU32::new(0);
@@ -436,14 +436,18 @@ fn without_session_modes(b: u64) -> u64 {
     b & !(1 << NOCLIP | 1 << FREECAM | 1 << JETPACK | 1 << HIDE_HUD)
 }
 
-/// Toggle bits safe to persist: session modes stay off, and
-/// First Person is not saved while the vehicle auto-toggle owns it.
+/// Persist the choices from before Ghost Observer, omitting session modes
+/// and First Person while the vehicle auto-toggle owns it.
 pub fn saved_bits() -> u64 {
-    let mut b = without_session_modes(bits());
+    let mut b = without_session_modes(crate::director::bits_without_ghost());
     if AUTO_FPP_HELD.load(Ordering::Relaxed) {
         b &= !(1 << FIRST_PERSON);
     }
     b
+}
+
+pub(crate) fn auto_fpp_held() -> bool {
+    AUTO_FPP_HELD.load(Ordering::Relaxed)
 }
 
 pub(crate) fn clear_transient() {

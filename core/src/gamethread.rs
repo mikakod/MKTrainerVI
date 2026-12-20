@@ -3,13 +3,14 @@ use crate::locate::Game;
 use crate::log;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 
 const SITE: u64 = 0x051f_20f0;
 const EXPECT: u64 = u64::from_le_bytes([0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57]);
 
 type Job = Box<dyn FnOnce() + Send>;
+pub(crate) const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 static QUEUE: Mutex<Vec<Job>> = Mutex::new(Vec::new());
 static AT: AtomicU64 = AtomicU64::new(0);
 static IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
@@ -94,31 +95,35 @@ pub fn call<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> Option
     QUEUE.lock().unwrap_or_else(|e| e.into_inner()).push(Box::new(move || {
         let _ = tx.send(f());
     }));
-    rx.recv_timeout(Duration::from_secs(5)).ok()
+    rx.recv_timeout(CALL_TIMEOUT).ok()
 }
 
 // Use for user actions that must not start after the caller has timed out.
 // Restoration jobs keep their existing dispatch semantics.
 pub(crate) fn call_if_pending<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> Option<R> {
-    let (ticket, action) = pending_action(f);
-    let result = call(action);
-    if result.is_none() {
-        ticket.store(false, Ordering::Release);
-    }
-    result.flatten()
+    let (_ticket, action) = pending_action(f, CALL_TIMEOUT);
+    call(action).flatten()
 }
 
-fn pending_action<R>(f: impl FnOnce() -> R) -> (std::sync::Arc<AtomicBool>, impl FnOnce() -> Option<R>) {
-    let pending = std::sync::Arc::new(AtomicBool::new(true));
-    let ticket = pending.clone();
-    (pending, move || ticket.swap(false, Ordering::AcqRel).then(f))
+// Keep the ticket only while the caller waits. Check elapsed time as well
+// in case the waiting thread isn't scheduled when its timeout expires.
+pub(crate) fn pending_action<R>(f: impl FnOnce() -> R, timeout: Duration) -> (std::sync::Arc<()>, impl FnOnce() -> Option<R>) {
+    let ticket = std::sync::Arc::new(());
+    let pending = std::sync::Arc::downgrade(&ticket);
+    let start = Instant::now();
+    (ticket, move || {
+        let _claim = pending.upgrade()?;
+        (start.elapsed() < timeout).then(f)
+    })
 }
 
 #[test]
 fn expired_action_cannot_start_after_timeout() {
-    let (ticket, late) = pending_action(|| panic!("expired action started"));
-    ticket.store(false, Ordering::Release);
+    let (ticket, late) = pending_action(|| panic!("cancelled action started"), CALL_TIMEOUT);
+    drop(ticket);
     assert_eq!(late(), None::<()>);
-    let (_, ready) = pending_action(|| 17);
+    let (_waiting, expired) = pending_action(|| panic!("expired action started"), Duration::ZERO);
+    assert_eq!(expired(), None::<()>);
+    let (_ticket, ready) = pending_action(|| 17, CALL_TIMEOUT);
     assert_eq!(ready(), Some(17));
 }

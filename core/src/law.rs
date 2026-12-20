@@ -426,6 +426,7 @@ mod tests {
 
     #[test]
     fn difficulty_steps_wrap_both_ways() {
+        let _guard = crate::active_effects::TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         let n = DIFFS.len();
         let v = DIFFICULTY.load(Ordering::Relaxed);
         let fwd = |v: usize| (v + 1) % n;

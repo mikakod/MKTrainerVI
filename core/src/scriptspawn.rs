@@ -90,15 +90,23 @@ fn has_vehicle_task() -> bool {
 }
 
 pub fn vehicle_from_record(g: &Game, key: u32, pos: [f32; 3], heading: f32) -> Option<[u64; 2]> {
+    const BAKE: u64 = 0x07F7_0858_2FFB_A237;
+    const APPLY: u64 = 0x0BD6_7FB8_D773_9376;
+    // Both handlers must be available before we ask for a new vehicle.
+    if key == 0 || ![BAKE, CREATE_VEHICLE, APPLY].into_iter().all(st::has_native) {
+        return None;
+    }
     let baked = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
     let b2 = baked.clone();
     let (h, thread) = create(g, move || {
-        let v = native(0x07F7_0858_2FFB_A237, &[u64::from(key), 0, 0]).map_or(0, |r| r[0] & 0xffff_ffff);
+        let v = native(BAKE, &[u64::from(key), 0, 0]).map_or(0, |r| r[0] & 0xffff_ffff);
         b2.store(v, std::sync::atomic::Ordering::SeqCst);
         v
     }, pos, heading)?;
+    if h[0] == 0 { return None; }
     let b = baked.load(std::sync::atomic::Ordering::SeqCst);
-    st::call_in(thread, has_vehicle_task, Duration::from_secs(5), move || native(0x0BD6_7FB8_D773_9376, &[h[0], h[1], u64::from(key), b, 1]));
+    let (applied, _) = st::call_in(thread, has_vehicle_task, Duration::from_secs(5), move || native(APPLY, &[h[0], h[1], u64::from(key), b, 1]))?;
+    applied?;
     log!("scriptspawn: record {key:08x} baked {b:#x} -> car {h:x?}");
     Some(h)
 }

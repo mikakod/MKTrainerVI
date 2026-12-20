@@ -240,6 +240,21 @@ pub fn show(open: bool) { VISIBLE.store(open, Ordering::Relaxed); }
 
 pub fn views() -> [View; 2] { state().views }
 
+// Active Effects refreshes even on the main menu. Copy only each skill's
+// mode and optional workout multiplier, leaving snapshots and history alone.
+pub(crate) fn controls() -> [[(Mode, Option<u32>); 3]; 2] {
+    state().views.each_ref().map(|v| std::array::from_fn(|i| {
+        (v.modes[i], v.effort.filter(|e| e.skill == i).map(|e| e.factor))
+    }))
+}
+
+#[cfg(test)]
+pub(crate) fn set_test_modes(modes: [[Mode; 3]; 2]) {
+    for (view, modes) in state().views.iter_mut().zip(modes) {
+        view.modes = modes;
+    }
+}
+
 pub fn slot_name(who: usize, slot: usize) -> String {
     state().names[who][slot].clone()
 }
@@ -267,6 +282,13 @@ pub fn stop(who: usize, k: Option<usize>) {
     if let Some(v) = s.views.get_mut(who) {
         if v.effort.is_some_and(|e| k.is_none_or(|i| e.skill == i)) { v.stop_effort(); }
         if let Some(i) = k { v.modes[i] = Mode::Natural; } else { v.modes = [Mode::Natural; 3]; }
+    }
+}
+
+pub(crate) fn stop_all() {
+    for v in &mut state().views {
+        v.stop_effort();
+        v.modes = [Mode::Natural; 3];
     }
 }
 

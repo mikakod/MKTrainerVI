@@ -140,13 +140,46 @@ pub fn step_mood(fwd: bool) -> String {
     format!("{}: {}", tr("Facial Mood"), tr(MOODS[k].0))
 }
 
-pub fn toggle_breath() -> String {
-    let on = !BREATH.load(Ordering::Relaxed);
+pub fn set_breath(on: bool) -> String {
     BREATH.store(on, Ordering::Relaxed);
     if on {
         top_up_breath();
     }
     format!("{} {}", tr("Infinite Breath"), if on { tr("on") } else { tr("off") })
+}
+
+pub fn toggle_breath() -> String {
+    set_breath(!BREATH.load(Ordering::Relaxed))
+}
+
+pub fn reset_sweat() -> String {
+    if SWEAT.swap(0, Ordering::Relaxed) != 0 {
+        let _ = crate::scriptthread::call(|| {
+            use crate::scriptthread::native;
+            let Some(p) = player() else { return };
+            native(_CLEAR_PED_SWEAT, &[p[0], p[1]]);
+        });
+    }
+    format!("{}: {}", tr("Sweat"), tr(SWEATS[0].0))
+}
+
+pub fn reset_soak() -> String {
+    if SOAK.swap(0, Ordering::Relaxed) != 0 {
+        let _ = crate::scriptthread::call(|| {
+            use crate::scriptthread::native;
+            let Some(p) = player() else { return };
+            native(CLEAR_PED_WETNESS, &[p[0], p[1]]);
+            native(_SET_PED_HAIR_WETNESS, &[p[0], p[1], u64::from(0.0f32.to_bits())]);
+        });
+    }
+    format!("{}: {}", tr("Soak"), tr(SOAKS[0].0))
+}
+
+pub fn reset_mood() -> String {
+    if MOOD.swap(0, Ordering::Relaxed) != 0 {
+        clear_mood();
+    }
+    format!("{}: {}", tr("Facial Mood"), tr(MOODS[0].0))
 }
 
 fn top_up_breath() {
@@ -237,6 +270,7 @@ mod tests {
 
     #[test]
     fn steps_wrap_both_ways() {
+        let _guard = crate::active_effects::TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         assert_eq!(step(&SWEAT, SWEATS.len(), true), 1);
         assert_eq!(step(&SWEAT, SWEATS.len(), false), 0);
         assert_eq!(SWEAT.load(Ordering::Relaxed), 0);

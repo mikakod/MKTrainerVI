@@ -66,7 +66,7 @@ pub(super) fn layout(
     corner: usize,
 ) -> Option<Layout> {
     let vehicle = frame.preview.as_ref()?;
-    let s = menu_scale(frame.client_h);
+    let s = menu_scale_at(frame.client_h, frame.scale_pct);
     let margin = (frame.client_h as f32 / 1080. * 28.) as i32;
     let width = s(346).min(client_w - menu_w - 2 * margin);
     if width < s(226) {
@@ -114,8 +114,8 @@ thread_local! {
 pub(super) fn menu_point(x: i32, y: i32) -> (i32, i32) {
     (x - MENU_X.get(), y)
 }
-pub(super) fn set_input_origin(w: i32, height: i32, corner: usize) {
-    let s = menu_scale(height);
+pub(super) fn set_input_origin(w: i32, height: i32, scale_pct: u32, corner: usize) {
+    let s = menu_scale_at(height, scale_pct);
     MENU_X.set(if corner & 1 == 0 {
         0
     } else {
@@ -318,6 +318,8 @@ pub(super) unsafe fn attach(
     let has_art = profile(vehicle.hash).is_some();
     let key = hash_val(&(
         frame.client_h,
+        frame.scale_pct,
+        frame.opacity_pct,
         frame.theme_idx,
         frame.lang_code,
         has_art,
@@ -376,7 +378,7 @@ impl Canvas {
         key: u64,
         has_art: bool,
     ) -> Option<Self> {
-        let s = menu_scale(frame.client_h);
+        let s = menu_scale_at(frame.client_h, frame.scale_pct);
         let pal = &THEMES[frame.theme_idx];
         let Layout {
             width,
@@ -403,6 +405,7 @@ impl Canvas {
         {
             let buf = unsafe { std::slice::from_raw_parts_mut(dib.bits.cast::<u32>(), len) };
             buf.fill(0);
+            let alpha_cfg = menu_alphas(frame.opacity_pct);
             paint_card(
                 buf,
                 &mut alpha,
@@ -411,9 +414,9 @@ impl Canvas {
                 rect(left, y0, right, y1),
                 s(14) as f32,
                 pal.header_bg,
-                0.96,
+                alpha_cfg.preview,
                 pal.border,
-                0.95,
+                0.95 * alpha_cfg.border_scale,
                 s(10) as f32,
             );
             if has_art {
@@ -480,7 +483,7 @@ impl Canvas {
         fonts: MenuFontHandles,
         out: &mut Vec<u32>,
     ) -> Option<()> {
-        let s = menu_scale(frame.client_h);
+        let s = menu_scale_at(frame.client_h, frame.scale_pct);
         let pal = &THEMES[frame.theme_idx];
         let Layout {
             width,
@@ -655,10 +658,10 @@ mod tests {
                 assert_eq!(c.on_left, corner & 1 != 0);
                 assert!(c.top >= 0 && c.top + c.height + 2 * s(12) <= menu_h);
                 assert_eq!(c.top == 0, corner & 2 == 0);
-                set_input_origin(menu_w + c.width, height, corner);
+                set_input_origin(menu_w + c.width, height, 100, corner);
                 let x = if c.on_left { c.width } else { 0 };
                 assert_eq!(menu_point(x + 40, 85), (40, 85));
-                set_input_origin(menu_w, height, corner);
+                set_input_origin(menu_w, height, 100, corner);
                 assert_eq!(menu_point(40, 85), (40, 85));
             }
         }

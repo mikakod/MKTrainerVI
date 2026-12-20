@@ -382,7 +382,14 @@ pub fn call<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> Option
     QUEUE.lock().unwrap_or_else(|e| e.into_inner()).push(Box::new(move || {
         let _ = tx.send(f());
     }));
-    rx.recv_timeout(Duration::from_secs(5)).ok()
+    rx.recv_timeout(crate::gamethread::CALL_TIMEOUT).ok()
+}
+
+// For one-shot actions only. Cleanup and restoration may still need to run
+// when the game resumes after a long pause.
+pub(crate) fn call_if_pending<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> Option<R> {
+    let (_ticket, action) = crate::gamethread::pending_action(f, crate::gamethread::CALL_TIMEOUT);
+    call(action).flatten()
 }
 
 pub(crate) fn has_native(id: u64) -> bool {
@@ -449,6 +456,20 @@ pub const IS_PED_SITTING_IN_ANY_VEHICLE: u64 = 0x1246_0107_7D95_5A79;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stalled_script_batch_skips_only_expired_actions() {
+        let (stale, expired) = crate::gamethread::pending_action(|| panic!("cancelled"), Duration::from_secs(5));
+        let (_live, ready) = crate::gamethread::pending_action(|| 7, Duration::from_secs(5));
+        let jobs: Vec<Job> = vec![
+            Box::new(move || assert_eq!(expired(), None::<()>)),
+            Box::new(move || assert_eq!(ready(), Some(7))),
+        ];
+        drop(stale);
+        for job in jobs {
+            job();
+        }
+    }
 
     #[test]
     fn player_hook_coexists_in_both_load_orders_and_detaches() {

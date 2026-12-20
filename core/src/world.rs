@@ -3,8 +3,10 @@ use crate::locate::Game;
 use crate::log;
 use crate::mem::{ptr_ok, read};
 use crate::scriptthread::{PLAYER_PED_ID, native};
+use std::collections::VecDeque;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 pub(crate) const DOES_ENTITY_EXIST: u64 = 0xD1F0_E988_2BD4_2914;
 const IS_PED_DEAD_OR_DYING: u64 = 0x7736_AFC7_CCE8_2124;
@@ -19,6 +21,8 @@ const GET_VEHICLE_PED_IS_USING: u64 = 0xE5D1_5782_9F6B_52FE;
 const GET_PLAYERS_LAST_VEHICLE: u64 = 0xF4F4_E615_D069_188D;
 const GET_PED_IN_VEHICLE_SEAT: u64 = 0x8F49_AC99_44BF_22DD;
 const START_ENTITY_FIRE: u64 = 0x5BB2_97DD_3B23_8BE7;
+const IS_ENTITY_ON_FIRE: u64 = 0x31DA_83C1_E428_3C8E;
+const GET_NUMBER_OF_FIRES_IN_RANGE: u64 = 0x0519_E1F7_069E_8439;
 const SET_ENTITY_HEALTH: u64 = 0x7420_54EA_53D8_9812;
 const ADD_EXPLOSION: u64 = 0x6256_DACF_8290_A709;
 const GET_DRIVER_OF_VEHICLE: u64 = 0x9C81_75D8_D69C_4A3E;
@@ -97,11 +101,39 @@ fn delete_entity_native(h: [u64; 2], me: [u64; 2], is_ped: bool) -> bool {
 }
 
 const KILL_MAX: usize = 60;
+const IGNITE_MAX: usize = 48;
+const IGNITE_BATCH: usize = 4;
+const IGNITE_STEP_MS: u64 = 100;
+const IGNITE_ACTIVE_CAP: u32 = 64;
 // Lazily ensures a ped's health component (0x15) exists and returns it (or NULL
 // without crashing if the ped's archetype doesn't support it). Calling this first
 // prevents SET_ENTITY_HEALTH's 0x1a448f0 from dereferencing [NULL + 0x20].
 const HEALTH_COMPONENT_MGR: u64 = 0x0ab5_6e30;
 const ENSURE_HEALTH_COMPONENT: (u64, [u8; 8]) = (0x01A6_1C00, [0x56, 0x57, 0x48, 0x83, 0xec, 0x48, 0x48, 0x89]);
+// Pure read-only skeleton getter called by START_ENTITY_FIRE's ped path
+// (0x3a10ef5) without a null check before reading [skel + 0x1d0].
+const GET_ENTITY_SKELETON: (u64, [u8; 8]) = (0x04E2_58A0, [0x56, 0x48, 0x83, 0xec, 0x20, 0x48, 0x89, 0xce]);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct IgniteTarget {
+    ent: u64,
+    handle: [u64; 2],
+}
+
+#[derive(Clone, Copy)]
+struct IgniteArea {
+    origin: [f32; 3],
+    radius: f32,
+}
+
+struct IgniteWave {
+    queue: VecDeque<IgniteTarget>,
+    area: IgniteArea,
+    next_at: Instant,
+}
+
+static IGNITE_WAVE: Mutex<Option<IgniteWave>> = Mutex::new(None);
+static IGNITE_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 fn ensure_health_component(base: u64, ent: u64) -> bool {
     if read::<[u8; 8]>(base + ENSURE_HEALTH_COMPONENT.0) != Some(ENSURE_HEALTH_COMPONENT.1) {
@@ -115,61 +147,174 @@ fn ensure_health_component(base: u64, ent: u64) -> bool {
     ptr_ok(comp) && read::<u64>(comp + 0x20).is_some_and(ptr_ok)
 }
 
+fn has_fire_skeleton(base: u64, ent: u64) -> bool {
+    if read::<[u8; 8]>(base + GET_ENTITY_SKELETON.0) != Some(GET_ENTITY_SKELETON.1) {
+        return false;
+    }
+    let f: unsafe extern "system" fn(u64) -> u64 = unsafe { std::mem::transmute(base + GET_ENTITY_SKELETON.0) };
+    let skel = unsafe { f(ent) };
+    if !ptr_ok(skel) {
+        return false;
+    }
+    let Some(split) = read::<i32>(skel + 0x1d0) else {
+        return false;
+    };
+    if split > 0 {
+        read::<u64>(skel + 0x18)
+            .filter(|&p| ptr_ok(p))
+            .and_then(|p| read::<u64>(p + 0x30))
+            .is_some_and(ptr_ok)
+    } else if split == 0 {
+        read::<u64>(skel + 0x1a0).is_some_and(ptr_ok)
+    } else {
+        false
+    }
+}
+
+// Every batch checks the same area, even if the player has since moved.
+impl IgniteArea {
+    fn distance(self, pos: [f32; 3]) -> Option<f32> {
+        let [x, y, z] = self.origin;
+        let d = (pos[0] - x).hypot(pos[1] - y).hypot(pos[2] - z);
+        (d.is_finite() && d <= self.radius).then_some(d)
+    }
+
+    fn active_fires(self) -> Option<u32> {
+        let v = crate::scriptthread::v3(self.origin);
+        fire_count(native(GET_NUMBER_OF_FIRES_IN_RANGE, &[v[0], v[1], f(self.radius.max(50.0))]))
+    }
+
+    fn still_in_range(self, target: IgniteTarget, h: [u64; 2], pos: Option<[f32; 3]>) -> bool {
+        h == target.handle && pos.and_then(|q| self.distance(q)).is_some()
+    }
+}
+
+fn fire_count(reply: Option<[u64; 4]>) -> Option<u32> {
+    // Missing or negative counts cannot establish a safe budget.
+    u32::try_from(reply?[0] as i32).ok()
+}
+
+fn ignite_budget(active_fires: u32) -> usize {
+    (IGNITE_ACTIVE_CAP.saturating_sub(active_fires) as usize).min(IGNITE_MAX)
+}
+
+fn plan_ignite_wave(mut candidates: Vec<(f32, IgniteTarget)>, budget: usize) -> (Vec<IgniteTarget>, VecDeque<IgniteTarget>) {
+    if budget == 0 || candidates.is_empty() {
+        return (Vec::new(), VecDeque::new());
+    }
+    candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut picked = Vec::with_capacity(candidates.len().min(budget));
+    for (_, target) in candidates {
+        if picked.len() >= budget {
+            break;
+        }
+        if !picked.iter().any(|t: &IgniteTarget| t.handle == target.handle) {
+            picked.push(target);
+        }
+    }
+    let rest = picked.split_off(picked.len().min(IGNITE_BATCH));
+    (picked, VecDeque::from(rest))
+}
+
+fn take_ignite_batch(queue: &mut VecDeque<IgniteTarget>) -> Vec<IgniteTarget> {
+    let take = queue.len().min(IGNITE_BATCH);
+    queue.drain(..take).collect()
+}
+
+fn cancel_ignite_wave() {
+    IGNITE_ACTIVE.store(false, Ordering::Relaxed);
+    *IGNITE_WAVE.lock().unwrap_or_else(|p| p.into_inner()) = None;
+}
+
+fn eligible_nearby_ped(
+    g: &Game,
+    e: u64,
+    me_h: [u64; 2],
+    my_car: [u64; 2],
+    orig: Option<[u64; 2]>,
+    guards: &[[u64; 2]],
+) -> Option<[u64; 2]> {
+    if !crate::spawn::is_live_ped(g, e) || !crate::people::valid_ped_ptr(e) {
+        return None;
+    }
+    let h = crate::scriptthread::handle_of(g.base, e);
+    if h[0] == 0
+        || h == me_h
+        || orig == Some(h)
+        || guards.contains(&h)
+        || !entity_exists(h)
+        || flag_native(IS_PED_DEAD_OR_DYING, h, &[1])
+        || flag_native(IS_PED_A_PLAYER, h, &[])
+        || story_cast(h)
+        || pop_type(h) == POP_MISSION
+        || in_vehicle_seats(h, my_car)
+    {
+        return None;
+    }
+    Some(h)
+}
+
+fn ignite_player() -> Option<([u64; 2], [u64; 2])> {
+    let me = native(PLAYER_PED_ID, &[]).filter(|r| r[0] != 0)?;
+    let car = native(GET_VEHICLE_PED_IS_USING, &[me[0], me[1], 0])?;
+    Some(([me[0], me[1]], [car[0], car[1]]))
+}
+
+fn fire_flags_allow(h: [u64; 2], query: impl Fn(u64, &[u64]) -> Option<[u64; 4]>) -> bool {
+    let flag = |id| query(id, &h).map(|r| r[0] & 0xff != 0);
+    flag(IS_PED_HUMAN) == Some(true)
+        && flag(IS_ENTITY_A_MISSION_ENTITY) == Some(false)
+        && flag(IS_ENTITY_ON_FIRE) == Some(false)
+}
+
+fn ready_for_fire(g: &Game, ent: u64, h: [u64; 2]) -> bool {
+    fire_flags_allow(h, native)
+        && has_fire_skeleton(g.base, ent)
+        && ensure_health_component(g.base, ent)
+}
+
+fn try_ignite_ped(
+    g: &Game,
+    area: IgniteArea,
+    target: IgniteTarget,
+    me_h: [u64; 2],
+    my_car: [u64; 2],
+    orig: Option<[u64; 2]>,
+    guards: &[[u64; 2]],
+) -> bool {
+    let Some(h) = eligible_nearby_ped(g, target.ent, me_h, my_car, orig, guards) else {
+        return false;
+    };
+    if !area.still_in_range(target, h, crate::game::world_position(target.ent))
+        || !ready_for_fire(g, target.ent, h)
+    {
+        return false;
+    }
+    native(START_ENTITY_FIRE, &[h[0], h[1], f(1.0), 0, 0]).is_some()
+}
+
 pub fn kill_near(g: &Game) -> String {
-    affect_nearby(g, false, 50.0)
-}
-
-pub fn ignite_near(g: &Game) -> String {
-    affect_nearby(g, true, crate::menu::ignite_metres() as f32)
-}
-
-fn affect_nearby(g: &Game, ignite: bool, radius: f32) -> String {
+    let radius = 50.0f32;
     let Ok(me) = crate::game::player_ped(g) else { return "no player".into() };
     let Some(p) = crate::game::world_position(me) else { return "no player".into() };
     let (g2, guards, orig) = (*g, crate::people::guards(), crate::swap::original_ped());
-    let n = crate::scriptthread::call(move || {
+    let n = crate::scriptthread::call_if_pending(move || {
         let me_h = native(PLAYER_PED_ID, &[]).map_or([0, 0], |r| [r[0], r[1]]);
         let my_car = if me_h[0] != 0 {
             native(GET_VEHICLE_PED_IS_USING, &[me_h[0], me_h[1], 0]).map_or([0, 0], |r| [r[0], r[1]])
         } else {
             [0, 0]
         };
-        let peds = crate::people::peds_near(&g2, me, p, if ignite { radius.next_up() } else { radius });
+        let peds = crate::people::peds_near(&g2, me, p, radius);
         let mut n = 0;
         for e in peds {
-            if !ignite && n >= KILL_MAX {
+            if n >= KILL_MAX {
                 break;
             }
-            if !crate::spawn::is_live_ped(&g2, e) || !crate::people::valid_ped_ptr(e) {
+            let Some(h) = eligible_nearby_ped(&g2, e, me_h, my_car, orig, &guards) else {
                 continue;
-            }
-            let h = crate::scriptthread::handle_of(g2.base, e);
-            if h[0] == 0
-                || h == me_h
-                || orig == Some(h)
-                || guards.contains(&h)
-                || !entity_exists(h)
-                || flag_native(IS_PED_DEAD_OR_DYING, h, &[1])
-                || flag_native(IS_PED_A_PLAYER, h, &[])
-                || story_cast(h)
-                || pop_type(h) == POP_MISSION
-                || in_vehicle_seats(h, my_car)
-            {
-                continue;
-            }
-            if ignite {
-                if !flag_native(IS_PED_HUMAN, h, &[]) || flag_native(IS_ENTITY_A_MISSION_ENTITY, h, &[]) {
-                    continue;
-                }
-                let Some(q) = crate::game::world_position(e) else { continue };
-                let distance = (q[0] - p[0]).hypot(q[1] - p[1]).hypot(q[2] - p[2]);
-                if distance <= radius && native(START_ENTITY_FIRE, &[h[0], h[1], f(1.0), 0, 0]).is_some() {
-                    n += 1;
-                }
-                continue;
-            }
-            if !ensure_health_component(g2.base, e)
-            {
+            };
+            if !ensure_health_component(g2.base, e) {
                 continue;
             }
             // Pass b3=0, b4=0 so SET_ENTITY_HEALTH writes health directly instead of
@@ -180,11 +325,120 @@ fn affect_nearby(g: &Game, ignite: bool, radius: f32) -> String {
         n
     })
     .unwrap_or(0);
-    if ignite {
-        return format!("Ignite: {n} NPCs targeted within {radius:.0} m");
-    }
     log!("world: killed {n} within {radius} m");
     format!("{n} people down within {radius:.0} m")
+}
+
+pub fn ignite_near(g: &Game) -> String {
+    cancel_ignite_wave();
+    let radius = crate::menu::ignite_metres() as f32;
+    let Ok(me) = crate::game::player_ped(g) else { return "no player".into() };
+    let Some(p) = crate::game::world_position(me).filter(|p| p.iter().all(|v| v.is_finite())) else { return "no player".into() };
+    let area = IgniteArea { origin: p, radius };
+    let (g2, guards, orig) = (*g, crate::people::guards(), crate::swap::original_ped());
+    let planned = crate::scriptthread::call_if_pending(move || {
+        let active_fires = area.active_fires()?;
+        let budget = ignite_budget(active_fires);
+        if budget == 0 {
+            return Some((0usize, VecDeque::new(), true));
+        }
+        let (me_h, my_car) = ignite_player()?;
+        let mut candidates = Vec::new();
+        for e in crate::people::peds_near(&g2, me, p, radius.next_up()) {
+            let Some(q) = crate::game::world_position(e) else { continue };
+            let Some(distance) = area.distance(q) else { continue };
+            let Some(h) = eligible_nearby_ped(&g2, e, me_h, my_car, orig, &guards) else {
+                continue;
+            };
+            if !ready_for_fire(&g2, e, h) {
+                continue;
+            }
+            candidates.push((distance, IgniteTarget { ent: e, handle: h }));
+        }
+        let (first_batch, rest) = plan_ignite_wave(candidates, budget);
+        let mut ignited = 0usize;
+        for target in first_batch {
+            if native(START_ENTITY_FIRE, &[target.handle[0], target.handle[1], f(1.0), 0, 0]).is_some() {
+                ignited += 1;
+            }
+        }
+        Some((ignited, rest, false))
+    }).flatten();
+    let Some((ignited_now, rest, fire_capped)) = planned else {
+        return "the game did not answer".into();
+    };
+    let queued = rest.len();
+    if !rest.is_empty() {
+        *IGNITE_WAVE.lock().unwrap_or_else(|e| e.into_inner()) = Some(IgniteWave {
+            queue: rest,
+            area,
+            next_at: Instant::now() + Duration::from_millis(IGNITE_STEP_MS),
+        });
+        IGNITE_ACTIVE.store(true, Ordering::Relaxed);
+    }
+    if fire_capped {
+        log!("world: ignite skipped within {radius:.0} m (active fire cap reached)");
+        return "Ignite: too many active fires nearby".into();
+    }
+    let total = ignited_now + queued;
+    log!("world: ignite targeted {total} within {radius:.0} m ({ignited_now} now, {queued} queued)");
+    format!("Ignite: {total} NPCs targeted within {radius:.0} m")
+}
+
+pub fn ignite_tick(g: &Game) {
+    if !IGNITE_ACTIVE.load(Ordering::Relaxed) {
+        return;
+    }
+    let now = Instant::now();
+    let (batch, area) = {
+        let mut slot = IGNITE_WAVE.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(wave) = slot.as_mut() else {
+            IGNITE_ACTIVE.store(false, Ordering::Relaxed);
+            return;
+        };
+        if now < wave.next_at {
+            return;
+        }
+        let batch = take_ignite_batch(&mut wave.queue);
+        let area = wave.area;
+        if wave.queue.is_empty() {
+            *slot = None;
+            IGNITE_ACTIVE.store(false, Ordering::Relaxed);
+        } else {
+            wave.next_at = now + Duration::from_millis(IGNITE_STEP_MS);
+        }
+        (batch, area)
+    };
+    if batch.is_empty() {
+        return;
+    }
+    let (g2, guards, orig) = (*g, crate::people::guards(), crate::swap::original_ped());
+    let res = crate::scriptthread::call_if_pending(move || {
+        let Some(mut active) = area.active_fires() else { return (0usize, true) };
+        if active >= IGNITE_ACTIVE_CAP {
+            return (0usize, true);
+        }
+        let Some((me_h, my_car)) = ignite_player() else { return (0usize, true) };
+        let mut lit = 0usize;
+        for target in batch {
+            if active >= IGNITE_ACTIVE_CAP {
+                return (lit, true);
+            }
+            if try_ignite_ped(&g2, area, target, me_h, my_car, orig, &guards) {
+                lit += 1;
+                active += 1;
+            }
+        }
+        (lit, false)
+    });
+    match res {
+        Some((_, true)) | None => cancel_ignite_wave(),
+        Some((lit, false)) => {
+            if lit > 0 {
+                log!("world: ignite wave lit {lit} more");
+            }
+        }
+    }
 }
 
 const NUKE_MIN: f32 = 150.0;
@@ -200,12 +454,14 @@ pub fn nuke(g: &Game) -> String {
     }
     let z = crate::spawn::ground_z(g, x, y, 1000.0).unwrap_or(p[2]);
     let spots: Vec<[f32; 3]> = std::iter::once([x, y, z]).chain((0..8).map(|k| (k as f32 * std::f32::consts::FRAC_PI_4).sin_cos()).map(|(s, c)| [x + 15.0 * c, y + 15.0 * s, z])).collect();
-    crate::scriptthread::call(move || {
+    if crate::scriptthread::call_if_pending(move || {
         for at in spots {
             let v = crate::scriptthread::v3(at);
             native(ADD_EXPLOSION, &[v[0], v[1], NUKE_TYPE, f(NUKE_SCALE), 1, 0, f(1.0)]);
         }
-    });
+    }).is_none() {
+        return "the game did not answer".into();
+    }
     log!("world: nuked {x:.0}, {y:.0} ({d:.0} m away)");
     format!("boom at the waypoint, {d:.0} m away")
 }
@@ -220,7 +476,7 @@ pub fn clear_area(g: &Game) -> String {
     let mut keep_ptrs = crate::spawn::protected_vehicles(g);
     keep_ptrs.extend(crate::people::held_cars());
     let (g2, guards, orig) = (*g, crate::people::guards(), crate::swap::original_ped());
-    let r = crate::scriptthread::call(move || {
+    let r = crate::scriptthread::call_if_pending(move || {
         let me_h = native(PLAYER_PED_ID, &[]).map_or([0, 0], |r| [r[0], r[1]]);
         let my_car = if me_h[0] != 0 {
             native(GET_VEHICLE_PED_IS_USING, &[me_h[0], me_h[1], 0]).map_or([0, 0], |r| [r[0], r[1]])
@@ -505,29 +761,26 @@ const MAP_X1: f32 = 3800.0;
 const MAP_Y0: f32 = -8700.0;
 const MAP_Y1: f32 = 9600.0;
 
-static REVEAL_ARMED: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+pub(crate) const REVEAL_BUSY: &str = "Already revealing the map: give it a few seconds";
 static REVEALING: AtomicU64 = AtomicU64::new(0);
 static REVEAL_THREAD: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None);
 
 pub fn shutdown() {
+    cancel_ignite_wave();
     if let Some(t) = REVEAL_THREAD.lock().unwrap_or_else(|p| p.into_inner()).take() {
         let _ = t.join();
     }
 }
 
-pub fn reveal_map() -> String {
-    if REVEALING.load(Ordering::Relaxed) != 0 {
-        return "Already revealing the map: give it a few seconds".into();
+pub(crate) fn revealing_map() -> bool {
+    REVEALING.load(Ordering::Relaxed) != 0
+}
+
+// The menu owns the four-second confirmation and cancels it on navigation.
+pub(crate) fn reveal_map(_: crate::menu::ConfirmedReveal) -> String {
+    if REVEALING.swap(1, Ordering::Relaxed) != 0 {
+        return REVEAL_BUSY.into();
     }
-    {
-        let mut armed = REVEAL_ARMED.lock().unwrap_or_else(|p| p.into_inner());
-        if !armed.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(4)) {
-            *armed = Some(std::time::Instant::now());
-            return "Press Reveal Map again to clear the fog from the whole map. It can't be undone".into();
-        }
-        *armed = None;
-    }
-    REVEALING.store(1, Ordering::Relaxed);
     let prev = REVEAL_THREAD.lock().unwrap_or_else(|p| p.into_inner()).take();
     if let Some(t) = prev {
         let _ = t.join();
@@ -575,4 +828,86 @@ pub fn reveal_map() -> String {
     });
     *REVEAL_THREAD.lock().unwrap_or_else(|p| p.into_inner()) = Some(handle);
     "Revealing the map... open the pause map when it finishes".into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn target(id: u64) -> IgniteTarget {
+        IgniteTarget { ent: id * 0x100, handle: [id, 1] }
+    }
+
+    #[test]
+    fn ignite_requires_a_known_nonnegative_fire_count() {
+        assert_eq!(fire_count(None), None);
+        assert_eq!(fire_count(Some([u64::MAX, 0, 0, 0])), None);
+        assert_eq!(fire_count(Some([0, 0, 0, 0])), Some(0));
+        assert_eq!(fire_count(Some([63, 0, 0, 0])).map(ignite_budget), Some(1));
+    }
+
+    #[test]
+    fn delayed_ignite_checks_original_area_and_target_identity() {
+        let area = IgniteArea { origin: [20., 100., 2.], radius: 5. };
+        let ped = target(1);
+        let edge = Some([23., 100., 6.]);
+        assert!(area.still_in_range(ped, ped.handle, edge));
+        assert!(!area.still_in_range(ped, [1, 2], edge));
+        assert!(!area.still_in_range(ped, ped.handle, Some([23., 100., 6.1])));
+        assert!(!area.still_in_range(ped, ped.handle, Some([20., f32::NAN, 2.])));
+        assert!(!area.still_in_range(ped, ped.handle, None));
+    }
+
+    #[test]
+    fn ignite_rejects_mission_burning_nonhuman_or_unknown_targets() {
+        let check = |changed| fire_flags_allow(target(1).handle, |id, _| {
+            let value = if id == changed { id != IS_PED_HUMAN } else { id == IS_PED_HUMAN };
+            Some([u64::from(value), 0, 0, 0])
+        });
+        assert!(check(0));
+        for id in [IS_PED_HUMAN, IS_ENTITY_A_MISSION_ENTITY, IS_ENTITY_ON_FIRE] {
+            assert!(!check(id));
+            assert!(!fire_flags_allow(target(1).handle, |q, _| {
+                (q != id).then_some([u64::from(q == IS_PED_HUMAN), 0, 0, 0])
+            }));
+        }
+    }
+
+    #[test]
+    fn ignite_budget_respects_active_and_per_wave_caps() {
+        assert_eq!(ignite_budget(0), IGNITE_MAX);
+        assert_eq!(ignite_budget(10), IGNITE_MAX);
+        assert_eq!(ignite_budget(IGNITE_ACTIVE_CAP - 5), 5);
+        assert_eq!(ignite_budget(IGNITE_ACTIVE_CAP), 0);
+        assert_eq!(ignite_budget(IGNITE_ACTIVE_CAP + 20), 0);
+    }
+
+    #[test]
+    fn plan_ignite_wave_sorts_nearest_dedups_and_batches() {
+        let candidates = vec![
+            (85.0, target(3)),
+            (12.0, target(1)),
+            (40.0, target(2)),
+            (12.0, target(1)),
+            (95.0, target(5)),
+            (60.0, target(4)),
+            (72.0, target(6)),
+        ];
+        let (first, mut rest) = plan_ignite_wave(candidates, 5);
+        assert_eq!(first, vec![target(1), target(2), target(4), target(6)]);
+        assert_eq!(rest.len(), 1);
+        assert_eq!(take_ignite_batch(&mut rest), vec![target(3)]);
+        assert!(rest.is_empty());
+    }
+
+    #[test]
+    fn plan_ignite_wave_handles_small_and_zero_budget() {
+        let (first, rest) = plan_ignite_wave(vec![(5.0, target(1)), (2.0, target(2))], 0);
+        assert!(first.is_empty());
+        assert!(rest.is_empty());
+
+        let (first, rest) = plan_ignite_wave(vec![(5.0, target(1)), (2.0, target(2))], IGNITE_MAX);
+        assert_eq!(first, vec![target(2), target(1)]);
+        assert!(rest.is_empty());
+    }
 }

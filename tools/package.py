@@ -289,21 +289,26 @@ CONTROLS (saved in mods\\mktrainervi\\settings.txt)
   Controller (on by default; toggle in Settings > Input & Controls > Controller):
     Works with Xbox, PlayStation (DualSense/DS4 USB & BT), Switch Pro /
     8BitDo, licensed & generic HID pads via GameInput, XInput & Direct HID.
-    Menu navigation buttons are masked from the game while the pad drives
-    the menu; use Settings > Input & Controls > Use Controller Now to hand an open menu to pad.
+    Menu navigation buttons (D-pad, A/B/X/Y, LB/RB) are masked from the game
+    while the pad drives the menu; use Settings > Input & Controls > Use Controller Now
+    to hand an open menu to pad. Hold a clean D-pad direction to repeat through
+    lists, sliders, or the controller text picker.
+    In Weapon List search, press Up or Down to focus results and Left to edit
+    the search again. Press Right twice on a result to allow replacement if full.
     Settings > Appearance > Button Icons saves your label preference. Auto follows
     the active pad, including Nintendo layouts. PC keeps keyboard hints.
     PlayStation shows shapes and Xbox shows letters. Button assignments stay
-    the same. Release the D-pad between presses.
+    the same. Press A / Cross or B / Circle to close the First-Time Help card.
     Nintendo: B selects, A goes back, Y pins and X searches or renames.
     R1/RB + D-pad Left   Open / close menu
-    D-pad Up / Down      Move one row per press
+    D-pad Up / Down      Move rows (hold to scroll)
     D-pad Right          Open, run or increase a value
     A / Cross            Select
     D-pad Left           Go back or decrease a value
-    B / Circle           Back
-    X / Square           Pin or unpin a favourite
-    Y / Triangle         Search or rename a supported saved slot
+    B / Circle           Back or cancel
+    X / Square           Pin or unpin a favourite (Add in text picker)
+    Y / Triangle         Search or rename a saved slot (Delete in text picker)
+    L1/LB / R1/RB        Jump 10 rows or reorder Favourites
     R1/RB + D-pad Down   Toggle First Person (menu closed)
 
   Menu navigation (arrows, or Numpad 8/2/4/6/5 for Up/Down/Left/Right/Enter):
@@ -316,12 +321,15 @@ CONTROLS (saved in mods\\mktrainervi\\settings.txt)
     PgUp / PgDn  Reorder Favourites or jump 10 rows   |   Home / End: first / last row
     Tab          Search current catalog or all sections; rename a position, vehicle, outfit or scene
     Esc          Close search, cancel rename, or cancel hotkey capture
-    Alt + Mouse  Hold Alt in the open menu to hover and left-click a row or
-                 Back (automatically unlocks cursor on Vodka/Larp/Darner)
+    Alt + Mouse  Hold Alt in the open menu to hover, scroll with the mouse wheel,
+                 left-click rows (or the left/right half of a slider bar to step),
+                 and right-click anywhere on the card (or click Back) to go back
+                 (automatically unlocks cursor on Vodka/Larp/Darner)
 
   Pause Gameplay Hotkeys leaves the menu and Favourites available.
   Favourites holds 32 entries. Saved Vehicles and Saved Outfits (experimental)
-  have ten slots each. Parts may differ on copies. Use the same outfit model.
+  have ten slots each. Saved Vehicles also record uniform Paint Studio colour
+  and finish (mixed paint, extras and some parts may still differ). Use the same outfit model.
 
   World > Scene Editor (Experimental):
     Add Prop / Add Building places a frozen object at the camera target.
@@ -358,20 +366,26 @@ CUSTOM RADIO SETUP (EXPERIMENTAL)
     back to Default.
 
   Local music files
-    1. Put MP3, FLAC, WAV, M4A, AAC or WMA files in your launcher's
-       mods\\mktrainervi\\music\\ folder. Create the folder if needed.
-    2. Set Source to Local Folder. Turn on Subfolders if your tracks are
-       in artist or album folders.
-    3. Tune the in-game radio to WKTT. Use Rescan Folder after adding or
+    1. Open Radio > Custom Radio, set Source to Local Folder, and select
+       Open Music Folder to open mods\\mktrainervi\\music\\ in File Explorer
+       (created automatically if needed). Drop in MP3, FLAC, WAV, M4A, AAC or WMA files.
+    2. To use an existing music library, select Choose Music Folder to pick a
+       folder from the Windows dialog (saves and rescans automatically). Turn on
+       Subfolders if your tracks are in artist or album folders.
+    3. Check Status to confirm loaded tracks (or Spotify Desktop detection), then
+       tune the in-game radio to WKTT. Use Rescan Folder after adding or
        removing files while the game is running.
 
-    To use an existing music library, close the game and set
-    custom_radio_folder=D:\\My Music in mods\\mktrainervi\\settings.txt,
-    replacing the example path with your own.
+    You can also set custom_radio_folder=D:\\My Music manually in
+    mods\\mktrainervi\\settings.txt.
 
 ------------------------------------------------------------------------
-FAVOURITES AND 11 MENU SECTIONS
+FAVOURITES, ACTIVE EFFECTS AND 11 MENU SECTIONS
 ------------------------------------------------------------------------
+  - Active Effects  View active toggles and overrides on the main menu and
+                    turn them off individually. Turn Off All Cheats and
+                    Reveal Map require two separate presses on the same row.
+                    Moving away or closing the menu cancels the prompt.
   - Player       God Mode, Heal, Armor, Regen, Stamina, Focus, Breath, Strength,
                  No Ragdoll, Protections, Movement (Run Speed, Noclip, Jetpack),
                  Camera & HUD (First Person, Free Camera, Hide HUD, Ghost)
@@ -394,9 +408,14 @@ FAVOURITES AND 11 MENU SECTIONS
                  first and check a separate save with the trainer disabled.
   - Vehicles     Repair Vehicle, Flip Upright, Spawn Vehicle with previews,
                  Saved Vehicles, Bring, Warp, Lock, Garage, Customization
-                 (experimental Parts & Liveries and Paint Studio), Performance
-                 & Repair, Speed Controls, Vehicle Controls (Autopilot, Engine,
-                 Lights, Doors, Hazards, Speedometer), Spawned Vehicles (delete)
+                 (experimental Parts & Liveries and Paint Studio; auto-loads the
+                 current vehicle, Enter applies), Performance & Repair, Speed
+                 Controls, Vehicle Controls (Autopilot, Engine, Lights, Doors,
+                 Hazards, Speedometer), Spawned Vehicles (delete)
+                 Call Vehicle from Garage delivers a temporary copy. Your active
+                 car and stored record stay in place. Automatic parking is disabled.
+                 Keep a separate save before using Remove Owned Car. Removal is
+                 permanent and can stop partway through.
   - Teleport     Waypoint, Objective, Known Locations, 10 Saved Positions,
                  Teleport History, Undo Last Teleport, Teleport Forward,
                  Forward Distance, Teleport Up 20m, Nuke Waypoint
@@ -422,10 +441,11 @@ FAVOURITES AND 11 MENU SECTIONS
                  (Experimental), Radio On / Off, Radio with Engine Off (on by
                  default), Jam Style and supported WKTT world stereos
   - Settings     Language (17 built-in), Appearance (Theme, Menu Position,
-                 Button Icons), Input & Controls (Controller, Use Controller
-                 Now, Alt + Mouse, Gameplay Prompts), Hotkeys (42 total),
+                 Menu Scale, Menu Opacity, Button Icons), Input & Controls (Controller, Use Controller
+                 Now, Alt + Mouse, Gameplay Prompts, First-Time Help), Hotkeys (42 total),
                  Recording & Privacy (Streamer Mode, Clean Recording Mode),
-                 About, Reset Everything, Unload MKTrainerVI
+                 About, Turn Off All Cheats, Reset Everything, Unload MKTrainerVI
+                 (plus an Update row when a newer GitHub release is detected)
 
 FAQ
   Why is my HUD visible again?

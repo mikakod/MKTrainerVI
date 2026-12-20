@@ -53,17 +53,17 @@
 
 | Capability | Details |
 | :--- | :--- |
-| **Favourites** | Pin up to 32 actions, pages or saved slots. Bind Quick Menu to open your list directly. |
+| **Favourites & Active Effects** | Pin up to 32 actions, pages or saved slots (bind Quick Menu for direct access), and use **Active Effects** on the main menu to inspect every active toggle or override, turn them off individually, or clear all cheats at once with **Turn Off All Cheats**. |
 | **Scene Editor (Experimental)** | Place props and buildings with the camera, undo edits and save up to ten scenes. Reload them in place or at the crosshair. |
-| **Vehicle Customization (Experimental)** | Browse illustrated previews, fit parts and liveries, and save your Paint Studio builds in ten vehicle slots. Some paint and parts may differ when reloaded. |
-| **Glassmorphic Command UI & 7 Themes** | Two-zone floating command card (`420 px` width) with anti-aliased rounded borders, soft drop shadows, capsule switches, inline sliders, a theme-matched header emblem, and **7 live color palettes** under **Settings > Appearance > Theme**. |
+| **Vehicle Customization (Experimental)** | Browse illustrated previews, fit parts and liveries, and save your Paint Studio builds (including uniform colour and finish) in ten vehicle slots. Mixed paint, extras and some parts may still differ when reloaded. |
+| **Glassmorphic Command UI & 7 Themes** | Two-zone floating command card (`420 px` width) with anti-aliased rounded borders, soft drop shadows, capsule switches, inline sliders, a theme-matched header emblem, live **Menu Scale** (`80%`–`140%`) and **Menu Opacity** (`60%`–`100%`), and **7 live color palettes** under **Settings > Appearance**. |
 | **Cold-Start Shipped Catalogs** | Release DLLs intentionally embed catalogs from `resources/shipped/` — vehicles, peds, weapons and loadouts, named locations, scenario animations, clothes catalog, and a playable radio song cache — so **Spawn Vehicle**, **NPC Model**, **Weapon List**, **Known Locations**, and **Find Song** open ready without farming caches first. Player-side files in the settings folder override or extend embedded lists; runtime validation hides models rejected by the game. |
-| **Tri-Stack Gamepad Engine** | Cooperating **GameInput**, **XInput**, and **read-only Direct HID** input layers with native raw-report parsers for Sony DualSense / DualSense Edge (`0x01` & enhanced `0x31` BT), DualShock 4 (`0x01` & `0x11` BT), and Nintendo Switch Pro / 8BitDo Switch mode (`0x30` / `0x21` / `0x31` / `0x3F`), plus generic HID descriptor decoding and Linux/Wine/Proton support — masks menu navigation buttons via GameInput while the pad drives the menu (so D-pad Up never opens the in-game phone) and never interferes with rumble, light bar, or adaptive triggers. |
+| **Tri-Stack Gamepad Engine** | Cooperating **GameInput**, **XInput**, and **read-only Direct HID** input layers with native raw-report parsers for Sony DualSense / DualSense Edge (`0x01` & enhanced `0x31` BT), DualShock 4 (`0x01` & `0x11` BT), and Nintendo Switch Pro / 8BitDo Switch mode (`0x30` / `0x21` / `0x31` / `0x3F`), plus generic HID descriptor decoding and Linux/Wine/Proton support — masks menu navigation buttons (`D-pad`, `A`/`B`/`X`/`Y`, `LB`/`RB`) via GameInput while the pad drives the menu, supports D-pad hold-to-repeat and an on-screen controller text picker, and never interferes with rumble, light bar, or adaptive triggers. |
 | **Customizable Tactical ESP** | **`World > ESP`** supports target filters (`People`, `Vehicles`, `People & vehicles`, `Loot`, `Everything`), range (`50 m`–`400 m`), box styles (`Corners`, `Glow corners`, `Full box`, `Minimal`), loot styles (`Gold emission` through walls, `Category glow`, `Beacon`, `Minimal`), palettes (`Tactical`, `Soft pastel`, `High contrast`), proportions (`Tall`, `Slim`, `Natural`), and labels (`Full`, `Compact`, `Off`). |
 | **Loadouts, Director & Wardrobe** | Clear-then-give weapon presets (no Give All) plus custom saved loadouts; **NPC Inspector** director tools on any selected ped (**Play As** safely refuses mission/story cast); scenario animations; `gtadb.org` named teleports by region; and **Character Look** / **NPCs > NPC Inspector > NPC Clothes Catalog** with gender filtering. |
 | **Full Radio Control** | Root live telemetry (**Station**, **Now Playing**, **Duration**), **Custom Radio (Experimental)** (Local Folder & Spotify Desktop on WKTT with 3D positional audio), **Find Song** backed by embedded `songs.cache.txt` + `radio_songs.txt` and live schedule learning, **Playback** (skip, restart, ±15s seek, repeat), **Stations** (station step, skip 30s, freeze station, nearest car radio), and **Music Library** (Saved Tracks, Save Current Track). |
-| **Contextual Prompts & Global Search** | Closed-menu prompts surface one-key actions when relevant (flipped car, locked car, active tracker, wanted level) — press **`F6`** (`F4` on Vodka/Larp/Darner) to act immediately or **`F11`** to jump straight to that row. Press **`Tab`** to search or to rename a saved position, vehicle, outfit or scene. |
-| **42 Flexible Hotkeys & Alt + Mouse** | Rebind **Menu Toggle**, **Prompt Action**, **First Person**, **Quick Menu**, and 38 optional quick-binds organized into 6 category submenus under **Settings > Hotkeys** using full modifier combos (`Ctrl+`, `Shift+`, `Alt+`) or `F1`–`F12` stepping. Hold **`Alt`** in the open menu to hover and click rows with automatic cursor-lock cooperation on Vodka, Larp, and Darner. |
+| **Contextual Prompts & Global Search** | Closed-menu prompts surface one-key actions when relevant (flipped car, locked car, active tracker, wanted level) — press **`F6`** (`F4` on Vodka/Larp/Darner) to act immediately or **`F11`** to jump straight to that row. Press **`Tab`** to search or rename with full Unicode keyboard input or the controller character strip. |
+| **42 Flexible Hotkeys & Alt + Mouse** | Rebind **Menu Toggle**, **Prompt Action**, **First Person**, **Quick Menu**, and 38 optional quick-binds organized into 6 category submenus under **Settings > Hotkeys** using full modifier combos (`Ctrl+`, `Shift+`, `Alt+`) or `F1`–`F12` stepping. Hold **`Alt`** in the open menu to hover, click rows (including left/right slider stepping), scroll with the mouse wheel, and right-click to go back with automatic cursor-lock cooperation on Vodka, Larp, and Darner. |
 | **Flight, Camera & Clean Unload** | `WASD` + `Space`/`Ctrl` noclip (`Shift` 3× boost, live speed stepping via `PgUp`/`PgDn` or `LB`/`RB`, **Return to Noclip Start**); **First Person in Vehicles** with automatic third-person restoration; **Clean Recording Mode** (excludes overlay from OBS display capture); and safe **Unload MKTrainerVI** that returns borrowed characters before restoring toggles and removing hooks. |
 
 ---
@@ -144,11 +144,12 @@ Switch palettes live in-game under **Settings > Appearance > Theme** (saved auto
 ## Feature Overview
 
 <details>
-<summary><b>Explore Favourites and all 11 menu sections</b></summary>
+<summary><b>Explore Favourites, Active Effects and all 11 menu sections</b></summary>
 
 | Section | Included Controls & Submenus |
 | :--- | :--- |
 | **Favourites** | Pin up to 32 actions, pages and saved slots with **Q** or **X / Square**. Bind **Quick Menu** to open them directly. |
+| **Active Effects** | Live list of every active toggle or override with one-click disable, plus **Turn Off All Cheats** (keeps themes, hotkeys, preferences and saved items). |
 | **Player** | God Mode · Heal · Armor · Fast Health Regen · Infinite Stamina · Infinite Focus · Infinite Breath · Super Strength · No Ragdoll · **Protections** (Bulletproof, Fireproof, Explosion-Proof, No Knockdown, No Fall Damage) · **Movement** (Run Speed up to 5× on the ground, Noclip, `Fly Speed`, `Return to Noclip Start`, Fly / Jetpack [Experimental]) · **Camera & HUD** (First Person, First Person in Vehicles, Free Camera, Hide HUD, Ghost Mode, Ghost Observer, Remove Letterbox, Vignette) |
 | **Character** | Switch Jason / Lucia · Play as Nearest NPC · Restore Original Character · **Character Models** (`Vicki`, `Mandy`) · **Wardrobe** (Saved Outfits, Character Look, Remove All Clothes, Restore All Clothes) · **Body** (Chest & Butt Physics, Muscle, Weight, Body Type, Apply Body Shape) · **Fitness & Stats** (Training, Physical Attributes, Snapshots, Compare Characters) · **Condition** (Sweat, Soak, Facial Mood, Clean Up) · **Identity & Profiles** (Relationship Status, Jason and Lucia criminal profiles). *(Jason and Lucia already have body detail under clothes; playing as another character such as Mandy adds that detail when clothes come off and removes it when restored.)* |
 | **Vehicles** | Repair Vehicle · Flip Upright · Spawn Vehicle + Recents + illustrated previews · Saved Vehicles · Bring Nearest Vehicle · Warp Into Last Spawn · Lock · **Garage** (Summon Personal Vehicle, Call from Garage, Copy Owned Car to Free Garage, Remove Owned Car, Remove Tracker) · **Performance & Repair** (Max Out Upgrades, Refuel, Infinite Fuel, Invincible, Auto-Repair, Unlimited Nitrous) · **Speed Controls** (Set Forward Speed, Instant Brake, Boost Forward) · **Customization** (Parts & Liveries, Paint Studio, Auto-Clean, Max Dirt, Randomize Looks, Paint & Finish, Unique Look, Variants & Upgrades, Dirt Colour) · **Vehicle Controls** (Autopilot to Waypoint, Toggle Engine, Lights, Toggle All Doors, Hazard Lights, Speedometer) · **Spawned Vehicles** (delete last or all) |
@@ -158,8 +159,8 @@ Switch palettes live in-game under **Settings > Appearance > Theme** (saved auto
 | **Money** | Wallet & Bank · Fill Wallet · No Wallet Limit · Add to Bank / Add Exact Amount to Bank (Experimental) · Fill Bank · Empty Bank |
 | **World** | **ESP** (`Mode`, `ESP Range`, `ESP Box Style`, `Loot Style`, `ESP Colours`, `Box Proportions`, `ESP Labels`) · **Weather & Time** (Weather, Time of Day, Date, Time Flow, Rain, Sea State, Lightning, Freeze Time, Slow Motion) · **Population** (People & Traffic density, Aggressive Traffic) · **Chaos** (Riot, Killable Story NPCs, Kill Nearby NPCs, Ignite Nearby NPCs, Ignition Range, Clear Area) · **Scene Editor (Experimental)** (camera placement, transforms, undo/redo and saved scenes) · Props & Buildings (auto-harvested, searchable, with Recents) · **Story & Missions** (Skip Checkpoint, Auto-Skip Checkpoint on Fail, Skip Cutscenes) · Reveal Map (permanent, confirm twice) |
 | **NPCs** | Quick Pick · NPC Model · Spawn NPC (`Spawn Count` 1 / 10 / 20) + Recents · Spawn Enemies · 10 Saved NPC slots · Copy Nearest NPC · **Nearby Outfits** (cycle outfits or remove and restore items) · **Crowd Outfits** (change clothing for nearby adult NPCs in a chosen range; remove all, remove next piece or restore) · **Bodyguards** (Bodyguard Count 1 / 2 / 3 / 5, Spawn, Dismiss, Bare Outfits) · Nearby NPCs · **NPC Inspector** (select a nearby NPC; freeze / flee / attack / play as / clone / delete / redress — Play As refuses mission & story cast) · **NPC Clothes Catalog** inside NPC Inspector (Gender Filter, Category, Clothing Item) · **Scenarios** (shipped scenario anims on you or selected NPC; `PgUp`/`PgDn` jumps 10) · Delete Spawned NPCs. Release builds ship embedded ped catalogs; a player-side `peds.cache.txt` in the settings folder overrides or extends them. |
-| **Radio** | Station · Now Playing · Duration · **Custom Radio (Experimental)** (Local Folder, Spotify Desktop, 3D Exterior Audio, Jam Style) · Radio with Engine Off · Find Song · **Playback** (Next / Previous Song, Restart Track, Back / Forward 15s, Repeat) · **Stations** (Next / Previous Station, Skip Station 30s, Freeze Station, Nearest Car Radio) · **Music Library** (Saved Tracks, Save Current Track) · Radio On / Off |
-| **Settings** | Language (17 built-in, auto-detected) · **Appearance** (Theme, Menu Position, Button Icons) · **Input & Controls** (Controller, Use Controller Now, Alt + Mouse, Gameplay Prompts) · **Hotkeys** (42 bindings in total) · **Recording & Privacy** (Streamer Mode, Clean Recording Mode) · **About** (Version, Author, License, Launcher, Build, Credits, interactive GitHub & Ko-fi links) · Reset Everything · Unload MKTrainerVI |
+| **Radio** | Station · Now Playing · Duration · **Custom Radio (Experimental)** (Local Folder, Spotify Desktop, Status, Open Music Folder, Choose Music Folder, 3D Exterior Audio, Jam Style) · Radio with Engine Off · Find Song · **Playback** (Next / Previous Song, Restart Track, Back / Forward 15s, Repeat) · **Stations** (Next / Previous Station, Skip Station 30s, Freeze Station, Nearest Car Radio) · **Music Library** (Saved Tracks, Save Current Track) · Radio On / Off |
+| **Settings** | Language (17 built-in, auto-detected) · **Appearance** (Theme, Menu Position, Menu Scale, Menu Opacity, Button Icons) · **Input & Controls** (Controller, Use Controller Now, Alt + Mouse, Gameplay Prompts, First-Time Help) · **Hotkeys** (42 bindings in total) · **Recording & Privacy** (Streamer Mode, Clean Recording Mode) · **About** (Version, Author, License, Launcher, Build, Credits, interactive GitHub & Ko-fi links) · Turn Off All Cheats · Reset Everything · Unload MKTrainerVI *(plus an **Update** row when a newer GitHub release is detected on launch)* |
 
 </details>
 
@@ -250,11 +251,11 @@ To listen normally outside the game, switch Spotify's **Output device** back to 
 
 ### Local music files
 
-1. Put your **MP3, FLAC, WAV, M4A, AAC or WMA** files in `mods\mktrainervi\music\` for the launcher you use. Create the folder if needed.
-2. In **Radio > Custom Radio**, set **Source** to **Local Folder**. Turn on **Subfolders** if your tracks are in artist or album folders.
-3. Tune the in-game radio to **WKTT**. Use **Rescan Folder** after adding or removing files while the game is running.
+1. Open **Radio > Custom Radio**, set **Source** to **Local Folder**, and use **Open Music Folder** to open `mods\mktrainervi\music\` in File Explorer (created automatically if needed). Drop in your **MP3, FLAC, WAV, M4A, AAC or WMA** files.
+2. To point at an existing music library instead, select **Choose Music Folder** to pick a folder from the Windows dialog — it saves automatically and rescans immediately. Turn on **Subfolders** if your tracks are in artist or album folders.
+3. Check the **Status** row to confirm how many tracks are loaded (or whether Spotify Desktop is detected in Spotify mode), then tune the in-game radio to **WKTT**. Use **Rescan Folder** after adding or removing files while the game is running.
 
-To use an existing music library, close the game and set `custom_radio_folder=D:\My Music` in `mods\mktrainervi\settings.txt`, replacing the example path with your own.
+You can also set `custom_radio_folder=D:\My Music` manually in `mods\mktrainervi\settings.txt`.
 
 ---
 
@@ -264,7 +265,7 @@ To use an existing music library, close the game and set `custom_radio_folder=D:
 
 Highlight a vehicle in **Spawn Vehicle** to see a 2D illustration where available. It shows the base shape. Paint, liveries and optional parts are not reflected in the preview.
 
-In **Vehicles > Customization**, choose **Parts & Liveries** or **Paint Studio** and select **Load Current Vehicle**. Available choices depend on the vehicle. Paint Studio starts on the fitted paint colour, keeps unknown colours selectable and reports how many colours and finishes are available. Some slots and parts still have generic or incomplete names.
+In **Vehicles > Customization**, open **Parts & Liveries** or **Paint Studio** while seated in a vehicle — the current vehicle loads automatically and refreshes if you switch cars (use **Load Current Vehicle** to reload manually). Use Left / Right to browse and Enter (or the Apply / Fit row) to apply. Available choices depend on the vehicle. Paint Studio starts on the fitted paint colour, keeps unknown colours selectable and reports how many colours and finishes are available. Some slots and parts still have generic or incomplete names.
 
 ### Radio and parked cars
 
@@ -337,7 +338,9 @@ Use **NPCs > NPC Inspector > NPC Clothes Catalog** to dress the selected NPC. Wi
 Saved Vehicles and Saved Outfits are experimental. Check the result before overwriting a slot.
 
 - **Favourites** holds up to 32 actions, pages and saved slots. Press Q or controller X / Square to pin or unpin. In Favourites, use PgUp / PgDn to move an entry. Bind **Quick Menu** under Settings > Hotkeys to open it directly.
-- **Vehicles > Saved Vehicles** stores ten builds independently of the garage. Sit in the vehicle to save it. Spawning a copy reports how many recorded parts matched. Paint, extras and other details outside the parts list may differ.
+- **Turn Off All Cheats** and **Reveal Map** require two separate presses on the same row. Moving away or closing the menu cancels the prompt. Revealing the map is permanent.
+- **Vehicles > Garage > Call Vehicle from Garage** delivers a temporary copy. Your active car and the stored record stay in place. Automatic parking is disabled. Keep a separate save before using **Remove Owned Car**. Removal is permanent and can stop partway through.
+- **Vehicles > Saved Vehicles** stores ten builds independently of the garage. Sit in the vehicle to save it. Saved builds also record uniform Paint Studio colour and finish. Spawning a copy reports how many recorded parts matched (and whether saved paint matched). Mixed/two-tone paint, extras and other details outside the parts list may still differ.
 - **Character > Wardrobe > Saved Outfits** stores ten clothing sets. Apply them to the same player model. Restore Original Outfit returns to the clothing captured before the first application. Changing models and applying another set replaces that backup.
 - In either collection, press Enter to save an empty slot or use an occupied one. Tab renames it. Press Right twice to overwrite or Delete twice to remove it within three seconds.
 - **Teleport > Undo Last Teleport** returns to the previous departure point with your current vehicle if seated. **Teleport History** keeps ten departures for this session. Choosing an older point consumes that entry and all newer ones.
@@ -364,7 +367,7 @@ Rebind under **Settings > Hotkeys**: press **`Enter`** to capture any key or mod
 
 ### Controller
 
-**Settings > Input & Controls > Controller** is **on** by default (turning it off hands the pad back to the game completely). While the controller drives the menu, navigation buttons (`D-pad`, `A`/`Cross`, `B`/`Circle`, `X`/`Square`, `Y`/`Triangle`) are masked from the game via GameInput so D-pad Up never opens the in-game phone or leaks inputs into gameplay; use **Settings > Input & Controls > Use Controller Now** to hand an already-open menu straight to the gamepad. Face buttons are mapped by physical position across Xbox, PlayStation, and Nintendo layouts.
+**Settings > Input & Controls > Controller** is **on** by default (turning it off hands the pad back to the game completely). While the controller drives the menu, navigation buttons (`D-pad`, `A`/`Cross`, `B`/`Circle`, `X`/`Square`, `Y`/`Triangle`, `LB`/`L1`, `RB`/`R1`) are masked from the game via GameInput so D-pad Up never opens the in-game phone and `LB`/`RB` page jumps never leak into gameplay; use **Settings > Input & Controls > Use Controller Now** to hand an already-open menu straight to the gamepad. Hold a D-pad direction to scroll smoothly through long lists, sliders, or the controller text picker, and tap `LB`/`L1` or `RB`/`R1` to jump 10 rows (or reorder Favourites). Face buttons are mapped by physical position across Xbox, PlayStation, and Nintendo layouts.
 
 On Windows and Wine/Proton, the trainer combines input from **GameInput**, **XInput** (Xbox, Steam Input, virtual pads), and a **read-only Direct HID reader** with native raw-report parsers for **Sony DualSense / DualSense Edge** (`0x01` USB/BT & enhanced `0x31` BT), **DualShock 4** (`0x01` & `0x11` BT), and **Nintendo Switch Pro / 8BitDo Switch mode** (`0x30` / `0x21` / `0x31` / `0x3F`), plus generic HID descriptor decoding for licensed pads (Victrix Pro BFG Reloaded in PS4 or PS5 mode, Brook, Nacon, Astro C40) and DirectInput pads. See [docs/controller-support.md](docs/controller-support.md) for the full input architecture, report protocols, and Linux/Proton details.
 
@@ -373,16 +376,19 @@ On Windows and Wine/Proton, the trainer combines input from **GameInput**, **XIn
 | Xbox | PlayStation | Action |
 | :--- | :--- | :--- |
 | **`RB + D-pad Left`** | **`R1 + D-pad Left`** | Open or close the menu (pad drives the menu while open) |
-| **`D-pad Up / Down`** | **`D-pad Up / Down`** | Move one row per press |
+| **`D-pad Up / Down`** | **`D-pad Up / Down`** | Move rows (hold to scroll) |
 | **`D-pad Right`** | **`D-pad Right`** | Open submenu, run row, or increment slider |
 | **`A`** | **`Cross`** | Run row (starts hotkey capture on a hotkey row) |
 | **`D-pad Left`** | **`D-pad Left`** | Go back, or decrement slider |
-| **`B`** | **`Circle`** | Back (closes menu from the root page) |
-| **`X`** | **`Square`** | Pin or unpin a favourite |
-| **`Y`** | **`Triangle`** | Open Search or rename a supported saved slot |
+| **`B`** | **`Circle`** | Back or cancel (closes menu from the root page; closes First-Time Help) |
+| **`X`** | **`Square`** | Pin or unpin a favourite (Add in text picker) |
+| **`Y`** | **`Triangle`** | Open Search or rename a supported saved slot (Delete in text picker) |
+| **`LB` / `RB`** | **`L1` / `R1`** | Jump 10 rows or reorder Favourites |
 | **`RB + D-pad Down`** | **`R1 + D-pad Down`** | Toggle First Person (while menu is closed) |
 
-On Nintendo pads, use **B** to select, **A** to go back, **Y** to pin and **X** to search or rename. Release the D-pad between presses.
+On Nintendo pads, use **B** to select, **A** to go back, **Y** to pin and **X** to search or rename. Hold a clean cardinal D-pad direction to repeat on lists, sliders, and the text picker; press **A / Cross** or **B / Circle** to close First-Time Help.
+
+In **Weapon List** search, press **D-pad Up or Down** to focus the results. Press **Left** to edit the search again. If the weapon wheel is full, press **Right** twice on the same result to allow replacement.
 
 ### Menu Navigation & Alt + Mouse
 
@@ -399,10 +405,10 @@ Arrow keys and the Numpad share one layout (`Numpad 8 / 2 / 4 / 6 / 5` mirror `U
 | **`Home` / `End`** | Jump to first / last row |
 | **`Tab`** | Search current catalog (Spawn Vehicle / NPC Model / Known Locations / Props / Buildings / Radio) or global search across all sections; rename an occupied position, vehicle, outfit or scene slot |
 | **`Esc`** | Close search, cancel rename, or cancel hotkey capture |
-| **`Alt + Mouse`** | Hold **`Alt`** in the open menu to hover rows and left-click to run or click **Back** (on by default in **Settings**). On Vodka, Larp, and Darner, MKTrainerVI temporarily asks the layer to free its `F6` cursor lock while `Alt` is held, then restores it on release. |
+| **`Alt + Mouse`** | Hold **`Alt`** in the open menu to hover rows, scroll lists with the mouse wheel, left-click to run (or click the left/right half of a slider bar to step backward/forward), and right-click anywhere on the card (or click **Back**) to go back (on by default in **Settings**). On Vodka, Larp, and Darner, MKTrainerVI temporarily asks the layer to free its `F6` cursor lock while `Alt` is held, then restores it on release. |
 
 > [!TIP]
-> **Search & Rename:** Search accepts up to 40 letters, digits, and spaces (`Bksp` deletes or exits when empty; `Up`/`Down`/`PgUp`/`PgDn`/`Home`/`End` navigate; `Enter` or `Right` runs; `Esc` exits). Saved Position renaming accepts up to 24 characters (`Enter` or `Right` saves; `Esc` cancels).
+> **Search & Rename:** Search accepts up to 40 Unicode characters, digits, spaces, and basic punctuation (`-`, `'`, `.`, `_`) via your active keyboard layout or the controller character strip (`Bksp` deletes or exits when empty; `Up`/`Down`/`PgUp`/`PgDn`/`Home`/`End` navigate; `Enter` or `Right` runs; `Esc` exits). Saved slot renaming accepts up to 24 characters (`Enter` or `Right` saves; `Esc` cancels).
 
 ### Noclip, Jetpack & Free Camera
 

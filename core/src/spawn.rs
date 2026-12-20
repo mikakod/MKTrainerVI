@@ -445,7 +445,7 @@ pub(crate) fn spawn_checked<T: Send + 'static>(g: &Game, model: u32, world: [f32
         }
     }
     journal(&format!("try {hash:016x}"));
-    let o = crate::gamethread::call(move || {
+    let o = crate::gamethread::call_if_pending(move || {
         if editor && crate::stopping() { return None; }
         capture(&g, spawn_model_now(&g, model, world, dir, editor)?)
     }).flatten();
@@ -646,7 +646,7 @@ pub fn teleport(g: &Game, ent: u64, world: [f32; 3]) -> bool {
     }
     let at = crate::scriptthread::v3(world);
     let g2 = *g;
-    if crate::scriptthread::call(move || {
+    if crate::scriptthread::call_if_pending(move || {
         if !is_live_ped_or_veh(&g2, ent) {
             return None;
         }
@@ -663,7 +663,7 @@ pub fn teleport(g: &Game, ent: u64, world: [f32; 3]) -> bool {
     }
     let Some(rot) = read::<[[f32; 4]; 3]>(ent + 0x40) else { return false };
     let g = *g;
-    crate::gamethread::call(move || {
+    crate::gamethread::call_if_pending(move || {
         if !is_live_ped_or_veh(&g, ent) {
             return false;
         }
@@ -1478,6 +1478,24 @@ fn scan_model_data(g: &Game, mut f: impl FnMut(u64, u64)) {
 
 pub(crate) const NO_RANDOM_SLOTS: [u32; 13] = [TRACKER_SLOT, 0xd418_625e, 0x57f3_c1f7, 0x5f82_6643, 0xa622_a940, 0x6e24_e5b7, 0x6bb9_5519, 0x080c_1e2a, 0x0000_0000, 0x93f5_716c, 0xd450_d996, 0x975a_c445, 0x6387_aedf];
 
+/// Rim and tire slots excluded from Workshop and Randomize until wheel/rim/tire
+/// coupling is safely handled.
+pub(crate) const GATED_WHEEL_SLOTS: [u32; 6] = [
+    0x5fbd_8e4d, // Rims
+    0x85be_39be, // Tires
+    0xbb36_e0ee, // Front Rims
+    0xcd3c_05e8, // Rear Rims
+    0xa5fd_0d42, // Front Tires
+    0xcdad_26d9, // Rear Tires
+];
+
+pub(crate) fn is_blocked_part_slot(slot: u32) -> bool {
+    if NO_RANDOM_SLOTS.contains(&slot) {
+        return true;
+    }
+    GATED_WHEEL_SLOTS.contains(&slot)
+}
+
 static APPEARANCE: std::sync::OnceLock<std::collections::HashMap<u64, Vec<(u32, u32)>>> = std::sync::OnceLock::new();
 
 static ITEM_SLOT: std::sync::OnceLock<std::collections::HashMap<u32, u32>> = std::sync::OnceLock::new();
@@ -1552,7 +1570,7 @@ pub fn randomize(g: &Game, veh: u64, full: bool) -> String {
     let Some(list) = appearance(g).get(&mh) else { return format!("model {mh:016x}: no appearance data") };
     let mut by_slot: std::collections::BTreeMap<u32, Vec<u32>> = std::collections::BTreeMap::new();
     for &(it, sl) in list {
-        if !NO_RANDOM_SLOTS.contains(&sl) {
+        if !is_blocked_part_slot(sl) {
             by_slot.entry(sl).or_default().push(it);
         }
     }
@@ -1725,7 +1743,7 @@ pub(crate) fn delete_vehicle(g: &Game, car: VehicleId) {
 fn script_delete(g: &Game, car: VehicleId) -> bool {
     let veh = car.ptr;
     let g2 = *g;
-    crate::scriptthread::call(move || {
+    crate::scriptthread::call_if_pending(move || {
         if !car.live(&g2) {
             return false;
         }
@@ -1790,6 +1808,10 @@ pub(crate) struct VehicleId {
 impl VehicleId {
     pub(crate) fn capture(g: &Game, ptr: u64) -> Option<Self> {
         Some(Self { ptr, generation: entity_generation(g, 2, ptr)? })
+    }
+
+    pub(crate) fn slot(self, g: &Game) -> Option<EntitySlot> {
+        entity_slot(g, 2, self.ptr)
     }
 
     pub fn live(self, g: &Game) -> bool {
@@ -1906,7 +1928,7 @@ pub(crate) fn seat_driver_checked(g: &Game, ped: u64, car: VehicleId) -> bool {
         return false;
     }
     let g2 = *g;
-    let by_cmd = crate::scriptthread::call(move || {
+    let by_cmd = crate::scriptthread::call_if_pending(move || {
         if !is_live_ped(&g2, ped) || !car.live(&g2) {
             return None;
         }
@@ -1921,7 +1943,7 @@ pub(crate) fn seat_driver_checked(g: &Game, ped: u64, car: VehicleId) -> bool {
         return true;
     }
     let g = *g;
-    crate::gamethread::call(move || unsafe {
+    crate::gamethread::call_if_pending(move || unsafe {
         if !is_live_ped(&g, ped) || !car.live(&g) {
             return false;
         }
@@ -1969,7 +1991,7 @@ pub fn give_cash(g: &Game, ped: u64, amount: u32) -> bool {
     }
     let Some(id) = read::<u32>(ped + 0x9c) else { return false };
     let g = *g;
-    crate::gamethread::call(move || unsafe {
+    crate::gamethread::call_if_pending(move || unsafe {
         let inv_of: unsafe extern "system" fn(u32) -> u64 = std::mem::transmute(g.base + 0x050a_b0d0);
         let inv = inv_of(id);
         if !ptr_ok(inv) {
@@ -2017,7 +2039,7 @@ pub fn remove_part(g: &Game, veh: u64, name: u32) -> bool {
         return false;
     }
     let g = *g;
-    crate::gamethread::call(move || unsafe {
+    crate::gamethread::call_if_pending(move || unsafe {
         if !is_live_vehicle(&g, veh) {
             return false;
         }
@@ -2123,7 +2145,7 @@ pub fn clear_slot(g: &Game, veh: u64, slot: u32) -> usize {
 pub(crate) fn clear_slot_checked(g: &Game, veh: u64, generation: u32, slot: u32, expected: Option<u32>) -> usize {
     let slots = item_slots(g);
     let g = *g;
-    crate::gamethread::call(move || unsafe {
+    crate::gamethread::call_if_pending(move || unsafe {
         if entity_generation(&g, 2, veh) != Some(generation) {
             return 0;
         }
@@ -2159,7 +2181,7 @@ pub(crate) fn clear_slot_checked(g: &Game, veh: u64, generation: u32, slot: u32,
 pub(crate) fn respray_checked(g: &Game, veh: u64, generation: u32, vs: u64, hash: Option<u32>, require_all: bool) -> Option<u32> {
     if !matches!(vs, 0x20 | 0x38) { return None; }
     let g = *g;
-    crate::gamethread::call(move || unsafe {
+    crate::gamethread::call_if_pending(move || unsafe {
         if entity_generation(&g, 2, veh) != Some(generation) {
             return None;
         }
@@ -2249,6 +2271,21 @@ pub(crate) fn is_live_entity(g: &Game, pool_idx: u64, ent: u64) -> bool {
 }
 
 pub(crate) fn entity_generation(g: &Game, pool_idx: u64, ent: u64) -> Option<u32> {
+    match entity_slot(g, pool_idx, ent)? {
+        EntitySlot::Occupied(generation) => Some(generation),
+        EntitySlot::Vacant => None,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EntitySlot {
+    Vacant,
+    Occupied(u32),
+}
+
+// Only a readable flag with all occupancy bits clear proves vacancy.
+// Invalid pool metadata and incomplete reads leave the slot unknown.
+fn entity_slot(g: &Game, pool_idx: u64, ent: u64) -> Option<EntitySlot> {
     if !ptr_ok(ent) {
         return None;
     }
@@ -2264,7 +2301,11 @@ pub(crate) fn entity_generation(g: &Game, pool_idx: u64, ent: u64) -> Option<u32
     let i = (ent - storage) / elem;
     if i >= u64::from(n.min(65536)) { return None; }
     let flag = read::<u32>(flags + i * 4)?;
-    (flag & occ == occ).then_some(flag & 0x07fe_0000)
+    match flag & occ {
+        0 => Some(EntitySlot::Vacant),
+        bits if bits == occ => Some(EntitySlot::Occupied(flag & 0x07fe_0000)),
+        _ => None,
+    }
 }
 
 pub fn is_live_vehicle(g: &Game, v: u64) -> bool {
@@ -2365,8 +2406,18 @@ mod stability_tests {
         let g = Game { base: pools.as_ptr() as u64 - build.offsets.entity_pools, build };
         let old = VehicleId::capture(&g, ptr).unwrap();
         assert!(old.removable(&g));
+        assert_eq!(old.slot(&g), Some(EntitySlot::Occupied(old.generation)));
+        let flags = pool[5];
+        std::hint::black_box(&mut pool)[5] = 0;
+        assert_eq!(old.slot(&g), None);
+        assert_eq!(VehicleId::capture(&g, ptr), None);
+        std::hint::black_box(&mut pool)[5] = flags;
+        *std::hint::black_box(&mut flag) = 0x0002_0000;
+        assert_eq!(old.slot(&g), Some(EntitySlot::Vacant));
+        assert_eq!(VehicleId::capture(&g, ptr), None);
         *std::hint::black_box(&mut flag) = 0x8004_0000;
         let new = VehicleId::capture(&g, ptr).unwrap();
+        assert_eq!(old.slot(&g), Some(EntitySlot::Occupied(new.generation)));
         assert!(!old.live(&g));
         assert!(!old.removable(&g));
         assert!(new.live(&g));

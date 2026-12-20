@@ -10,6 +10,8 @@ struct Build {
     name: String,
     model: u64,
     parts: Vec<(u32, u32)>,
+    colour: Option<u32>,
+    finish: Option<u32>,
 }
 #[derive(Default)]
 struct Library {
@@ -41,7 +43,25 @@ fn parse(s: &str, car: bool) -> Option<Build> {
         name: name.chars().filter(|c| !c.is_control()).take(48).collect(),
         model,
         parts: items,
+        colour: None,
+        finish: None,
     })
+}
+fn parse_paint(s: &str) -> (Option<u32>, Option<u32>) {
+    let Some((colour, finish)) = s.split_once(',') else {
+        return (None, None);
+    };
+    let hex = |t: &str| -> Result<Option<u32>, ()> {
+        if t.is_empty() {
+            Ok(None)
+        } else {
+            u32::from_str_radix(t, 16).ok().filter(|&v| v != 0).map(Some).ok_or(())
+        }
+    };
+    match (hex(colour), hex(finish)) {
+        (Ok(c), Ok(f)) => (c, f),
+        _ => (None, None),
+    }
 }
 impl Library {
     fn encode(&self) -> String {
@@ -67,6 +87,11 @@ impl Library {
                     .collect::<Vec<_>>()
                     .join(",");
                 let _ = writeln!(s, "build_v1_{i}={:x}|{parts}|{}", b.model, b.name);
+                if i < COUNT && (b.colour.is_some() || b.finish.is_some()) {
+                    let c = b.colour.map_or(String::new(), |v| format!("{v:x}"));
+                    let f = b.finish.map_or(String::new(), |v| format!("{v:x}"));
+                    let _ = writeln!(s, "build_paint_v1_{i}={c},{f}");
+                }
             }
         }
         s
@@ -83,6 +108,12 @@ fn decode<'a>(get: &dyn Fn(&str) -> Option<&'a str>) -> Library {
     let mut d = Library::default();
     for (i, b) in d.slots.iter_mut().flatten().enumerate() {
         *b = get(&format!("build_v1_{i}")).and_then(|s| parse(s, i < COUNT));
+        if i < COUNT
+            && let Some(build) = b.as_mut()
+            && let Some(paint) = get(&format!("build_paint_v1_{i}"))
+        {
+            (build.colour, build.finish) = parse_paint(paint);
+        }
     }
     let current = get("quick_v2");
     for id in current.or_else(|| get("quick_v1"))
@@ -165,25 +196,34 @@ fn snapshot(g: &Game, car: bool) -> Option<Build> {
         let pos = crate::game::world_position(crate::game::player_ped(g).ok()?)?;
         let nearby = crate::spawn::vehicles_near(g, [pos[0], pos[1]], 25.);
         let v = crate::toggles::current_vehicle(g, nearby)?;
+        let generation = crate::spawn::entity_generation(g, 2, v)?;
         let model = crate::spawn::vehicle_model_hash(v)?;
         let parts: Vec<_> = crate::garage::look_of(g, v)
             .into_iter()
             .filter(|&h| h != 0)
             .map(|h| (h, 0))
             .collect();
-        if parts.is_empty() || model == 0 || crate::toggles::current_vehicle(g, vec![v]) != Some(v) {
+        let colour = crate::spawn::workshop_palette(g, v, generation, 0x38).fitted;
+        let finish = crate::spawn::workshop_palette(g, v, generation, 0x20).fitted;
+        if parts.is_empty()
+            || model == 0
+            || crate::spawn::entity_generation(g, 2, v) != Some(generation)
+            || crate::toggles::current_vehicle(g, vec![v]) != Some(v)
+        {
             return None;
         }
         let name = crate::vehicles::name_by_hash(model)
             .unwrap_or_else(|| format!("{model:016x}"))
             .replace(['\r', '\n'], " ");
-        Some(Build { name, model, parts })
+        Some(Build { name, model, parts, colour, finish })
     } else {
         let (model, parts) = crate::outfit::snapshot_clothes(g)?;
         Some(Build {
             name: format!("{} ({})", tr("Outfit"), parts.len()),
             model,
             parts,
+            colour: None,
+            finish: None,
         })
     }
 }
@@ -192,7 +232,13 @@ pub fn activate(g: &Game, page: usize, k: usize, replace: bool) -> String {
     let old = data().slots[page - CARS][k].clone();
     if !replace && let Some(b) = old {
         return if car {
-            crate::menu::spawn_saved(g, b.model, &b.parts.iter().map(|p| p.0).collect::<Vec<_>>())
+            crate::menu::spawn_saved(
+                g,
+                b.model,
+                &b.parts.iter().map(|p| p.0).collect::<Vec<_>>(),
+                b.colour,
+                b.finish,
+            )
         } else {
             crate::outfit::apply_clothes(g, b.model, &b.parts)
         };
@@ -246,4 +292,33 @@ fn settings_restore_only_known_pins_and_preserve_slot_types() {
     assert_eq!(restored.slots, library.slots);
     assert_eq!(restored.slots[0][0].as_ref().unwrap().model, 0xfe);
     assert_eq!(restored.slots[1][0].as_ref().unwrap().parts, [(0xab,2)]);
+}
+
+#[test]
+fn vehicle_paint_round_trips_and_ignores_invalid_or_outfit_paint() {
+    let source = concat!(
+        "build_v1_0=fe|a:0,ff:0|Both | Car\n",
+        "build_paint_v1_0=1a2b3c4d,5e6f7080\n",
+        "build_v1_1=fe|a:0|Colour Only\n",
+        "build_paint_v1_1=deadbeef,\n",
+        "build_v1_2=fe|a:0|Finish Only\n",
+        "build_paint_v1_2=,cafe0001\n",
+        "build_v1_3=fe|a:0|Legacy\n",
+        "build_v1_4=fe|a:0|Bad Paint\n",
+        "build_paint_v1_4=0,zzzz\n",
+        "build_v1_10=bb|ab:2|Outfit\n",
+        "build_paint_v1_10=1234,5678\n",
+    );
+    let read = |s: &str| decode(&|key| s.lines().find_map(|line| line.strip_prefix(key)?.strip_prefix('=')));
+    let library = read(source);
+    let restored = read(&library.encode());
+    assert_eq!(restored.slots, library.slots);
+    let car = |i: usize| restored.slots[0][i].as_ref().unwrap();
+    assert_eq!((car(0).colour, car(0).finish), (Some(0x1a2b_3c4d), Some(0x5e6f_7080)));
+    assert_eq!((car(1).colour, car(1).finish), (Some(0xdead_beef), None));
+    assert_eq!((car(2).colour, car(2).finish), (None, Some(0xcafe_0001)));
+    assert_eq!((car(3).colour, car(3).finish), (None, None));
+    assert_eq!((car(4).colour, car(4).finish), (None, None));
+    let outfit = restored.slots[1][0].as_ref().unwrap();
+    assert_eq!((outfit.colour, outfit.finish), (None, None));
 }

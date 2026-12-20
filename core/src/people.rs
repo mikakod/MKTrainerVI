@@ -1159,7 +1159,7 @@ pub fn give_one(g: &Game, w: u32, preset: u32, last: u64) -> Option<u64> {
 }
 
 pub fn equip(w: u32) -> Option<()> {
-    crate::scriptthread::call(move || {
+    crate::scriptthread::call_if_pending(move || {
         let me = native(PLAYER_PED_ID, &[]).filter(|r| ped_exists([r[0], r[1]]))?;
         native(SET_CURRENT_PED_WEAPON, &[me[0], me[1], u64::from(w), 1, 0, 0, 0, 4]).map(|_| ())
     })

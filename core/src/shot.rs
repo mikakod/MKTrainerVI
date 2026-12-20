@@ -33,6 +33,7 @@ unsafe extern "system" fn pick(h: HWND, out: LPARAM) -> BOOL {
 }
 
 pub(crate) fn game_window() -> Option<HWND> {
+    if crate::custom_radio::picking_folder() { return None; }
     let fg = unsafe { GetForegroundWindow() };
     if unsafe { usable_window(fg) } {
         return Some(fg);

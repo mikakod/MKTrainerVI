@@ -14,10 +14,13 @@ Choose **PC** to keep keyboard hints, **PlayStation** for shapes or **Xbox** for
 |---|---|---|---|
 | Select | Cross | A | B |
 | Back or cancel | Circle | B | A |
-| Favourite or unpin | Square | X | Y |
-| Search or rename a saved slot | Triangle | Y | X |
+| Favourite or unpin (Add in text picker) | Square | X | Y |
+| Search or rename (Delete in text picker) | Triangle | Y | X |
+| Jump 10 rows / reorder Favourites | L1 / R1 | LB / RB | L / R |
 
-Unavailable shortcuts disappear. Use the keyboard to enter search or rename text. Mouse mode and keyboard binding show keyboard hints.
+Unavailable shortcuts disappear. Use the controller character strip (`Left`/`Right` to pick, `Square`/`X` to add, `Triangle`/`Y` to delete) or the keyboard to enter search or rename text. On the First-Time Help card, press `Cross`/`A` or `Circle`/`B` to close (or reopen it anytime in **Settings > Input & Controls > First-Time Help**). Mouse mode and keyboard binding show keyboard hints.
+
+In **Weapon List** search, press **D-pad Up or Down** to focus the results. Press **Left** to return to the character strip. Two separate presses of **Right** on the same result allow replacement when the weapon wheel is full.
 
 ## Input Layers
 
@@ -26,7 +29,7 @@ Unavailable shortcuts disappear. Use the keyboard to enter search or rename text
 1. **Microsoft GameInput (`core/src/gameinput.rs`)**
    - Dynamically loads `GameInput.dll` (the launcher's own DLL if present, or `C:\Windows\System32\GameInput.dll`) and calls `GameInputCreate` using the GDK v0 COM layout (`IGameInput::GetCurrentReading` slot 4, `IGameInputReading::GetGamepadState` slot 22).
    - Latches the last good reading for 250 ms to ride out transient service hiccups and applies trigger hysteresis (`60/255` on, `30/255` off).
-   - **Menu-navigation input filter:** While the controller drives the menu (`padmenu::driving()`, activated via `R1`/`RB` + D-pad Left or **Settings > Input & Controls > Use Controller Now**), a self-contained x86-64 stub on `IGameInputReading::GetGamepadState` masks menu navigation buttons (`D-pad`, `A`, `B`, `X`, `Y`) from the game (with a 180 ms release tail on close) so D-pad Up never opens the in-game phone and menu inputs never leak into gameplay. The stub holds no pointers into `mktrainervi_core.dll` and resets immediately on unload or hot-reload.
+   - **Menu-navigation input filter:** While the controller drives the menu (`padmenu::driving()`, activated via `R1`/`RB` + D-pad Left or **Settings > Input & Controls > Use Controller Now**), a self-contained x86-64 stub on `IGameInputReading::GetGamepadState` masks menu navigation buttons (`D-pad`, `A`, `B`, `X`, `Y`, `LB`, `RB`) from the game (with a 180 ms release tail on close) so D-pad Up never opens the in-game phone and menu inputs never leak into gameplay. The stub holds no pointers into `mktrainervi_core.dll` and resets immediately on unload or hot-reload.
    - Gracefully disables itself if `GameInput.dll` or `GameInputSvc` is absent (such as on older Windows 10 builds or under Wine/Proton without a launcher GameInput DLL).
 
 2. **Direct HID Reader (`core/src/padmenu.rs`)**
@@ -68,7 +71,7 @@ If a known protocol receives an unrecognized Report ID (for example, a virtualiz
 - **Ring-buffer draining (`MAX_DRAIN = 32`):** High-rate controllers (such as DualSense at 250–1000 Hz) outpace a 15 ms poll loop. `read_pads()` drains all immediately-available queued reports each tick until `ReadFile` returns `ERROR_IO_PENDING`, keeping input latency minimal and ensuring quick combos like `R1 + D-pad Left` are never lost behind stale packets.
 - **Pinned `OVERLAPPED` storage:** Each open device lives in a `Box<Pad>` so pending async `ReadFile` buffers and `OVERLAPPED` structs never move in memory when `rescan()` grows the `Vec`.
 - **Clean disconnect & cancellation:** On device error, the pad is marked `disconnected` and dropped on the next rescan rather than decoding a zeroed buffer. `close_pad()` calls `CancelIoEx` and waits for `GetOverlappedResult(..., TRUE)` before freeing the buffer.
-- **State latching and debounce** — The last decoded mask is held for up to `500 ms` (`STALE`) between reports. A D-pad press triggers one action immediately. Holding or rolling across directions cannot repeat it. The entire D-pad must return to neutral for `25 ms` before the next press counts. The open/close combo consumes its own press.
+- **State latching, debounce, and safe repeat** — The last decoded mask is held for up to `500 ms` (`STALE`) between reports. A D-pad press triggers one action immediately, and rolling across diagonals or brief `< 25 ms` neutral bounces cannot fire another direction. Holding a single clean cardinal direction for `420 ms` repeats every `85 ms`: Up/Down scrolls lists, while Left/Right repeat only adjusts sliders and the text picker (never backing out of menus or re-triggering toggles/actions). `LB`/`L1` jumps up 10 rows on press; `RB`/`R1` jumps down 10 rows only on a clean, short, unchorded release so `R1`/`RB` + D-pad Left never jumps before closing the menu. The open/close combo consumes its own press.
 
 ---
 

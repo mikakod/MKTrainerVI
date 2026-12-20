@@ -214,8 +214,8 @@ unsafe fn slot<T>(obj: *mut c_void, index: usize) -> Option<T> {
 const SLOT_GAMEPAD_STATE: usize = 22;
 
 /// Buttons hidden from the game while the controller drives the mod menu:
-/// D-pad (including D-pad Up, which opens the in-game phone), A, B, X, and Y.
-const NAV_BLOCK: u32 = GI_A | GI_B | GI_X | GI_Y | GI_DPAD_UP | GI_DPAD_DOWN | GI_DPAD_LEFT | GI_DPAD_RIGHT;
+/// D-pad (including D-pad Up, which opens the in-game phone), A, B, X, Y, and LB / RB.
+const NAV_BLOCK: u32 = GI_A | GI_B | GI_X | GI_Y | GI_LB | GI_RB | GI_DPAD_UP | GI_DPAD_DOWN | GI_DPAD_LEFT | GI_DPAD_RIGHT;
 
 /// Magic tag ("MKGI") identifying a StubData block created by MKTrainerVI so a
 /// hot-reloaded copy reuses the existing vtable stub instead of stacking one.
@@ -900,7 +900,7 @@ mod tests {
     fn get_gamepad_state_stub_masks_nav_only_while_active() {
         unsafe extern "system" fn mock_ok(_reading: *mut c_void, st: *mut GamepadState) -> u8 {
             unsafe {
-                (*st).buttons = GI_DPAD_UP | GI_DPAD_DOWN | GI_DPAD_LEFT | GI_DPAD_RIGHT | GI_A | GI_B | GI_Y | GI_X | GI_RB | GI_MENU;
+                (*st).buttons = GI_DPAD_UP | GI_DPAD_DOWN | GI_DPAD_LEFT | GI_DPAD_RIGHT | GI_A | GI_B | GI_Y | GI_X | GI_LB | GI_RB | GI_MENU;
                 (*st).left_trigger = 0.75;
             }
             1
@@ -926,14 +926,15 @@ mod tests {
         assert_ne!(st.buttons & GI_X, 0);
         assert_eq!(st.left_trigger, 0.75);
 
-        // Active (until in the future): D-pad / A / B / X / Y are masked, others stay.
+        // Active (until in the future): D-pad / A / B / X / Y / LB / RB are masked, others stay.
         let now = unsafe { GetTickCount64() };
         unsafe { (*data).until.store(now + 5_000, Ordering::Relaxed) };
         let mut st = GamepadState::default();
         assert_eq!(unsafe { wrapped(std::ptr::null_mut(), &mut st) }, 1);
         assert_eq!(st.buttons & NAV_BLOCK, 0);
         assert_eq!(st.buttons & GI_X, 0, "Favourites must not reach gameplay");
-        assert_eq!(st.buttons, GI_RB | GI_MENU);
+        assert_eq!(st.buttons & (GI_LB | GI_RB), 0, "Page jumps must not reach gameplay");
+        assert_eq!(st.buttons, GI_MENU);
         assert_eq!(st.left_trigger, 0.75);
 
         // Expired (until <= now): every button passes through again.

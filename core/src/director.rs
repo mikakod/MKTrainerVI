@@ -8,15 +8,15 @@
 use crate::lang::tr;
 use crate::scriptthread::native;
 use crate::toggles::{self, FREECAM, IGNORED, SEE_THROUGH, WANTED};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const FREEZE_ENTITY_POSITION: u64 = 0x294E_68AB_8261_0485;
 
 static CLEAN: AtomicBool = AtomicBool::new(false);
-static GHOST_ON: AtomicBool = AtomicBool::new(false);
-/// Bits of `toggles::ON` we forced on for Ghost Observer (restored on exit).
-static SAVED_ON: AtomicU64 = AtomicU64::new(0);
-static HAD_BITS: AtomicBool = AtomicBool::new(false);
+/// While observing, keep the player's original choices separate from the
+/// forced bits. Settings must see the same snapshot even during a transition.
+static SAVED_ON: Mutex<Option<u64>> = Mutex::new(None);
 
 const GHOST_BITS: u64 = (1 << FREECAM) | (1 << SEE_THROUGH) | (1 << IGNORED) | (1 << WANTED);
 
@@ -38,7 +38,13 @@ pub fn toggle_clean() -> String {
 }
 
 pub fn ghost_on() -> bool {
-    GHOST_ON.load(Ordering::Relaxed)
+    SAVED_ON.lock().unwrap_or_else(|p| p.into_inner()).is_some()
+}
+
+pub(crate) fn bits_without_ghost() -> u64 {
+    let saved = SAVED_ON.lock().unwrap_or_else(|p| p.into_inner());
+    let current = toggles::bits();
+    saved.map_or(current, |prior| (current & !GHOST_BITS) | prior)
 }
 
 pub fn set_ghost(on: bool) -> String {
@@ -46,11 +52,12 @@ pub fn set_ghost(on: bool) -> String {
         return format!("{}: {}", tr("Ghost Observer"), if on { tr("on") } else { tr("off") });
     }
     if on {
-        let cur = toggles::bits();
-        SAVED_ON.store(cur & GHOST_BITS, Ordering::Relaxed);
-        HAD_BITS.store(true, Ordering::Relaxed);
-        crate::toggles::force_bits(cur | GHOST_BITS);
-        GHOST_ON.store(true, Ordering::Relaxed);
+        {
+            let mut saved = SAVED_ON.lock().unwrap_or_else(|p| p.into_inner());
+            let cur = toggles::bits();
+            saved.get_or_insert(cur & GHOST_BITS);
+            toggles::force_bits(cur | GHOST_BITS);
+        }
         freeze_player(true);
         tr("Ghost Observer on: frozen, see-through, ignored, freecam").into()
     } else {
@@ -75,15 +82,13 @@ fn freeze_player(on: bool) {
 }
 
 fn restore_ghost() {
-    if !GHOST_ON.swap(false, Ordering::Relaxed) && !HAD_BITS.load(Ordering::Relaxed) {
+    if !ghost_on() {
         return;
     }
     freeze_player(false);
-    if HAD_BITS.swap(false, Ordering::Relaxed) {
-        let saved = SAVED_ON.swap(0, Ordering::Relaxed);
-        let cur = toggles::bits();
-        let cleared = cur & !GHOST_BITS;
-        crate::toggles::force_bits(cleared | saved);
+    let mut saved = SAVED_ON.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(prior) = saved.take() {
+        toggles::force_bits((toggles::bits() & !GHOST_BITS) | prior);
     }
 }
 

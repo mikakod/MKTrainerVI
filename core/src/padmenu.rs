@@ -134,38 +134,97 @@ pub fn stop() {
     crate::gameinput::unblock_game_pad();
 }
 
-/// Treat the whole hat as one switch. Fire immediately, then require a
-/// stable neutral interval so bounce and diagonal rolls cannot fire again.
+/// Treat the whole hat as one switch. Fire immediately, require a stable
+/// neutral interval before a fresh press counts (blocking bounce and diagonal
+/// rolls), and repeat only while the exact initial cardinal direction stays
+/// cleanly held.
 #[derive(Default)]
 struct Dpad {
-    pressed: bool,
+    locked: Option<u32>,
+    can_repeat: bool,
+    next_repeat: Option<Instant>,
     neutral_since: Option<Instant>,
 }
 
+const DPAD_MASK: u32 = PAD_DPAD_UP | PAD_DPAD_DOWN | PAD_DPAD_LEFT | PAD_DPAD_RIGHT;
+const DPAD_RELEASE: Duration = Duration::from_millis(25);
+const DPAD_REPEAT_DELAY: Duration = Duration::from_millis(420);
+const DPAD_REPEAT_INTERVAL: Duration = Duration::from_millis(85);
+
 impl Dpad {
-    fn press(&mut self, held: u32, now: Instant) -> Option<u32> {
-        const RELEASE: Duration = Duration::from_millis(25);
+    fn step(&mut self, held: u32, now: Instant, allow_repeat: bool) -> Option<(u32, bool)> {
+        let hat = held & DPAD_MASK;
         let dir = [PAD_DPAD_UP, PAD_DPAD_DOWN, PAD_DPAD_LEFT, PAD_DPAD_RIGHT]
-            .into_iter().find(|&d| held & d != 0);
-        if dir.is_none() {
+            .into_iter().find(|&d| hat & d != 0);
+        let Some(dir) = dir else {
             self.neutral_since.get_or_insert(now);
+            self.can_repeat = false;
+            return None;
+        };
+        let released = self.neutral_since.take().is_some_and(|t| now.duration_since(t) >= DPAD_RELEASE);
+        if self.locked.is_none() || released {
+            self.locked = Some(dir);
+            self.can_repeat = allow_repeat && hat == dir;
+            self.next_repeat = Some(now + DPAD_REPEAT_DELAY);
+            return Some((dir, false));
+        }
+        let locked = self.locked?;
+        // A diagonal wobble, roll onto another axis, or chord modifier disarms
+        // repeat until the hat returns cleanly to neutral.
+        if !allow_repeat || hat != locked {
+            self.can_repeat = false;
             return None;
         }
-        let released = self.neutral_since.take().is_some_and(|t| now.duration_since(t) >= RELEASE);
-        if self.pressed && !released {
-            return None;
+        if self.can_repeat && self.next_repeat.is_some_and(|t| now >= t) {
+            self.next_repeat = Some(now + DPAD_REPEAT_INTERVAL);
+            return Some((locked, true));
         }
-        self.pressed = true;
-        dir
+        None
     }
 }
 
-fn dpad_key(dir: u32) -> &'static str {
-    match dir {
-        PAD_DPAD_UP => "up",
-        PAD_DPAD_DOWN => "down",
-        PAD_DPAD_LEFT => "left",
-        _ => "right",
+/// Fires RB page-down only on a clean, short, unchorded release so holding RB
+/// for RB + D-pad Left (open/close menu) or cancelling a hold never jumps first.
+#[derive(Default)]
+struct RbTap {
+    pressed_at: Option<Instant>,
+}
+
+const RB_TAP_MAX: Duration = Duration::from_millis(350);
+
+impl RbTap {
+    fn reset(&mut self) {
+        self.pressed_at = None;
+    }
+
+    fn update(&mut self, held: u32, down: u32, prev: u32, stale: u32, now: Instant) -> bool {
+        if stale & PAD_RB != 0 {
+            self.pressed_at = None;
+            return false;
+        }
+        if down & PAD_RB != 0 {
+            self.pressed_at = ((held & !PAD_RB) == 0).then_some(now);
+        } else if held & PAD_RB != 0 {
+            if (held & !PAD_RB) != 0 {
+                self.pressed_at = None;
+            }
+        } else if prev & PAD_RB != 0 {
+            return self.pressed_at.take().is_some_and(|t| now.duration_since(t) <= RB_TAP_MAX);
+        }
+        false
+    }
+}
+
+fn dpad_key(dir: u32, repeat: bool) -> &'static str {
+    match (dir, repeat) {
+        (PAD_DPAD_UP, false) => "up",
+        (PAD_DPAD_UP, true) => "pad-up-repeat",
+        (PAD_DPAD_DOWN, false) => "down",
+        (PAD_DPAD_DOWN, true) => "pad-down-repeat",
+        (PAD_DPAD_LEFT, false) => "left",
+        (PAD_DPAD_LEFT, true) => "pad-left-repeat",
+        (_, false) => "right",
+        (_, true) => "pad-right-repeat",
     }
 }
 
@@ -173,6 +232,7 @@ fn run() {
     let (mut prev, mut pads, mut scanned) = (0u32, Vec::new(), None::<Instant>);
     let mut rejected = std::collections::HashSet::<String>::new();
     let mut dpad = Dpad::default();
+    let mut rb_tap = RbTap::default();
     // Buttons held when the open/close combo fired stay swallowed until they
     // are released, so the combo's own D-pad left does not also navigate.
     let mut stale = 0u32;
@@ -211,11 +271,13 @@ fn run() {
             crate::gameinput::unblock_game_pad();
             prev = 0;
             dpad = Dpad::default();
+            rb_tap.reset();
             stale = 0;
             continue;
         }
         stale &= held;
-        let down = held & !prev & !stale;
+        let was_held = prev;
+        let down = held & !was_held & !stale;
         // Prefer physical HID edges over a duplicate virtual Xbox report.
         // A held button on an idle pad must not steal another pad's prompts.
         if let Some(family) = pressed.or_else(|| (down & !hid != 0).then_some(Family::XInput)) {
@@ -224,9 +286,15 @@ fn run() {
         prev = held;
         let now = Instant::now();
         let open = crate::menu::is_open();
-        let direction = dpad.press(held, now);
-        if held & PAD_RB != 0 && direction == Some(PAD_DPAD_LEFT) {
+        let welcome = crate::menu::welcome_open();
+        let allow_repeat = driving() && (held & PAD_RB) == 0 && (stale & DPAD_MASK) == 0;
+        let direction = dpad.step(held, now, allow_repeat);
+        if held & PAD_RB != 0 && direction == Some((PAD_DPAD_LEFT, false)) {
             stale = held;
+            rb_tap.reset();
+            if welcome {
+                crate::menu::pad_dismiss_welcome();
+            }
             if open && driving() {
                 crate::menu::remote("close");
                 DRIVING.store(false, Ordering::Relaxed);
@@ -243,16 +311,36 @@ fn run() {
             }
             continue;
         }
+        if welcome && !open {
+            rb_tap.reset();
+            if down & (PAD_A | PAD_B) != 0 {
+                stale = held;
+                crate::menu::pad_dismiss_welcome();
+                crate::gameinput::block_game_pad(180);
+                log!("pad: A / B closed first-time help");
+            }
+            continue;
+        }
         if driving() && !open {
             DRIVING.store(false, Ordering::Relaxed);
+            rb_tap.reset();
             crate::gameinput::block_game_pad(180);
         }
         if !driving() {
+            rb_tap.reset();
             continue;
         }
         crate::gameinput::block_game_pad(300);
-        if let Some(dir) = direction {
-            crate::menu::remote(dpad_key(dir));
+        if let Some((dir, repeat)) = direction {
+            if stale & dir == 0 {
+                crate::menu::remote(dpad_key(dir, repeat));
+            }
+        }
+        if down & PAD_LB != 0 {
+            crate::menu::pad_page(false);
+        }
+        if rb_tap.update(held, down, was_held, stale, now) {
+            crate::menu::pad_page(true);
         }
         if down & PAD_A != 0 {
             crate::menu::remote("run");
@@ -261,7 +349,7 @@ fn run() {
             crate::menu::pad_pin();
         }
         if down & PAD_Y != 0 {
-            crate::menu::remote("tab");
+            crate::menu::pad_top();
         }
         if down & PAD_B != 0 {
             crate::menu::pad_back();
@@ -967,12 +1055,12 @@ mod tests {
         let start = Instant::now();
         for dir in [PAD_DPAD_UP, PAD_DPAD_DOWN, PAD_DPAD_LEFT, PAD_DPAD_RIGHT] {
             let mut pad = Dpad::default();
-            let mut press = |bits, ms| pad.press(bits, start + Duration::from_millis(ms));
-            assert_eq!(press(dir | PAD_LB, 0), Some(dir));
+            let mut press = |bits, ms| pad.step(bits, start + Duration::from_millis(ms), false);
+            assert_eq!(press(dir | PAD_LB, 0), Some((dir, false)));
             assert_eq!(press(dir, 500), None);
             assert_eq!(press(dir | PAD_LB, 2000), None);
             assert_eq!(press(PAD_LB, 2005), None);
-            assert_eq!(press(dir, 2040), Some(dir));
+            assert_eq!(press(dir, 2040), Some((dir, false)));
         }
     }
 
@@ -980,15 +1068,62 @@ mod tests {
     fn dpad_ignores_diagonal_rolls_and_brief_neutral_reports() {
         let start = Instant::now();
         let mut pad = Dpad::default();
-        let mut press = |bits, ms| pad.press(bits, start + Duration::from_millis(ms));
-        assert_eq!(press(PAD_DPAD_UP | PAD_DPAD_RIGHT, 0), Some(PAD_DPAD_UP));
+        let mut press = |bits, ms| pad.step(bits, start + Duration::from_millis(ms), true);
+        assert_eq!(press(PAD_DPAD_UP | PAD_DPAD_RIGHT, 0), Some((PAD_DPAD_UP, false)));
         assert_eq!(press(PAD_DPAD_RIGHT, 100), None);
-        assert_eq!(press(0, 110), None);
-        assert_eq!(press(PAD_DPAD_RIGHT, 125), None);
-        assert_eq!(press(PAD_DPAD_RIGHT, 200), None);
-        assert_eq!(press(0, 210), None);
-        assert_eq!(press(0, 230), None);
-        assert_eq!(press(PAD_DPAD_LEFT, 240), Some(PAD_DPAD_LEFT));
+        assert_eq!(press(PAD_DPAD_RIGHT, 600), None, "rolled axis must never start repeating");
+        assert_eq!(press(0, 610), None);
+        assert_eq!(press(PAD_DPAD_RIGHT, 625), None);
+        assert_eq!(press(PAD_DPAD_RIGHT, 1200), None);
+        assert_eq!(press(0, 1210), None);
+        assert_eq!(press(0, 1230), None);
+        assert_eq!(press(PAD_DPAD_LEFT, 1240), Some((PAD_DPAD_LEFT, false)));
+    }
+
+    #[test]
+    fn dpad_repeats_clean_cardinal_hold_and_disarms_on_wobble() {
+        let start = Instant::now();
+        let mut pad = Dpad::default();
+        let mut step = |bits, ms| pad.step(bits, start + Duration::from_millis(ms), true);
+        assert_eq!(step(PAD_DPAD_DOWN, 0), Some((PAD_DPAD_DOWN, false)));
+        assert_eq!(step(PAD_DPAD_DOWN, 410), None);
+        assert_eq!(step(PAD_DPAD_DOWN, 420), Some((PAD_DPAD_DOWN, true)));
+        assert_eq!(step(PAD_DPAD_DOWN, 490), None);
+        assert_eq!(step(PAD_DPAD_DOWN, 505), Some((PAD_DPAD_DOWN, true)));
+        // Diagonal wobble disarms repeat until a >=25 ms neutral release.
+        assert_eq!(step(PAD_DPAD_DOWN | PAD_DPAD_RIGHT, 520), None);
+        assert_eq!(step(PAD_DPAD_DOWN, 700), None);
+        assert_eq!(step(0, 710), None);
+        assert_eq!(step(PAD_DPAD_DOWN, 740), Some((PAD_DPAD_DOWN, false)));
+        assert_eq!(dpad_key(PAD_DPAD_LEFT, true), "pad-left-repeat");
+        assert_eq!(dpad_key(PAD_DPAD_UP, true), "pad-up-repeat");
+        assert_eq!(dpad_key(PAD_DPAD_DOWN, true), "pad-down-repeat");
+        assert_eq!(dpad_key(PAD_DPAD_RIGHT, true), "pad-right-repeat");
+    }
+
+    #[test]
+    fn rb_tap_fires_only_on_clean_unchorded_release() {
+        let start = Instant::now();
+        let t = |ms| start + Duration::from_millis(ms);
+        let mut rb = RbTap::default();
+        // Clean tap: press then release within RB_TAP_MAX -> fires on release.
+        assert!(!rb.update(PAD_RB, PAD_RB, 0, 0, t(0)));
+        assert!(!rb.update(PAD_RB, 0, PAD_RB, 0, t(80)));
+        assert!(rb.update(0, 0, PAD_RB, 0, t(140)));
+
+        // Long hold (cancelled chord): never fires on release.
+        assert!(!rb.update(PAD_RB, PAD_RB, 0, 0, t(500)));
+        assert!(!rb.update(0, 0, PAD_RB, 0, t(950)));
+
+        // Chorded with D-pad Left (open/close combo): never fires on release.
+        assert!(!rb.update(PAD_RB, PAD_RB, 0, 0, t(1000)));
+        assert!(!rb.update(PAD_RB | PAD_DPAD_LEFT, PAD_DPAD_LEFT, PAD_RB, 0, t(1050)));
+        assert!(!rb.update(PAD_RB, 0, PAD_RB | PAD_DPAD_LEFT, 0, t(1100)));
+        assert!(!rb.update(0, 0, PAD_RB, 0, t(1150)));
+
+        // Stale RB left over from opening the menu: never fires on release.
+        assert!(!rb.update(PAD_RB, 0, PAD_RB, PAD_RB, t(1200)));
+        assert!(!rb.update(0, 0, PAD_RB, 0, t(1250)));
     }
 
     #[test]

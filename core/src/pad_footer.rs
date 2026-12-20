@@ -21,9 +21,11 @@ impl Prompts {
     pub(super) fn new(family: Family, m: &Menu, pins: &[usize]) -> Self {
         let row = m.rows.get(m.sel.last().copied().unwrap_or(0));
         let labels = if let Some(search) = &m.search {
-            [if search.hits.is_empty() { "" } else { "Select" }, "Cancel", "", ""]
+            let (add, del) = if m.pad_picker.is_some() { ("Add", "Delete") } else { ("", "") };
+            [if search.hits.is_empty() { "" } else { "Select" }, "Cancel", add, del]
         } else if m.renaming.is_some() {
-            ["Select", "Cancel", "", ""]
+            let (add, del) = if m.pad_picker.is_some() { ("Add", "Delete") } else { ("", "") };
+            ["Select", "Cancel", add, del]
         } else {
             let pin = match row.and_then(pin_id).filter(|&id| valid_pin(id)) {
                 Some(id) if pins.contains(&id) => "Unpin",
@@ -126,10 +128,14 @@ mod tests {
         assert_eq!(switch.labels[2], "");
         m.renaming = Some((0, String::new()));
         assert_eq!(Prompts::new(Family::Ps, &m, &[]).labels, ["Select", "Cancel", "", ""]);
+        m.pad_picker = Some(0);
+        assert_eq!(Prompts::new(Family::Ps, &m, &[]).labels, ["Select", "Cancel", "Add", "Delete"]);
         m.renaming = None;
         m.search = Some(Search { text: String::new(), hits: vec![], sel: 0, cat: None });
-        assert_eq!(Prompts::new(Family::Ps, &m, &[]).labels, ["", "Cancel", "", ""]);
+        assert_eq!(Prompts::new(Family::Ps, &m, &[]).labels, ["", "Cancel", "Add", "Delete"]);
         m.search.as_mut().unwrap().hits.push(0);
+        assert_eq!(Prompts::new(Family::Ps, &m, &[]).labels, ["Select", "Cancel", "Add", "Delete"]);
+        m.pad_picker = None;
         assert_eq!(Prompts::new(Family::Ps, &m, &[]).labels, ["Select", "Cancel", "", ""]);
     }
 

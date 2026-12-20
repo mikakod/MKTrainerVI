@@ -1,5 +1,19 @@
 MKTrainerVI
 
+0.2.0
+- Active Effects — See a live count on the main menu and turn off effects individually, including fitness controls for each character and skill. Pin Turn Off All Cheats or open it from Settings to clear gameplay overrides while keeping your training history, themes, hotkeys and saved items.
+- Garage delivery — Call Vehicle from Garage now brings you a temporary copy. Your active car and garage records stay in place. Automatic parking is disabled. Back up your save before using Remove Owned Car. Permanent removal can stop partway through.
+- Confirmations — Press twice on the same row for Turn Off All Cheats or Reveal Map. Moving away or closing the menu cancels the prompt. Revealing the map is permanent. Holding a key can no longer confirm Empty Bank, Reset Everything, Unload or vehicle and outfit deletion.
+- Money — Click either half of the Add to Bank slider in Money, Search or Favourites to change the amount without depositing it. Empty Bank checks the cash records against your checking balance and confirms the result.
+- Menu appearance — Choose 80% to 140% scale and 60% to 100% opacity in Settings > Appearance. Your choices carry over to vehicle previews and notifications. The menu adjusts to fit smaller windows. Reset Everything restores the defaults.
+- Controller — Hold the D-pad to scroll through lists, adjust sliders or pick characters for Search, Rename and exact bank amounts. Tap LB/L1 or RB/R1 to jump ten rows or reorder Favourites. In Weapon List search, press Up or Down to focus results, Left to resume typing, or Right twice on a result to allow replacement when the wheel is full. Close First-Time Help with A/Cross or B/Circle and reopen it in Settings > Input & Controls.
+- Alt + Mouse and typing — Scroll with the wheel, right-click the menu to go back and click either half of a slider to step its value. Search and Rename support international characters and basic punctuation on your keyboard layout.
+- Custom Radio — Check the loaded track count or Spotify Desktop connection, open your music folder or choose a new one for automatic rescanning. Trainer input pauses while you choose a folder.
+- Vehicle customization — Parts & Liveries and Paint Studio follow your current vehicle. Press Enter to apply the selected part, colour or finish. Saved Vehicles remember uniform paint and report whether the fitted colour and finish match.
+- Updates and languages — The trainer checks GitHub Releases once at launch. A notification and a link under Settings appear when an update is available. All 16 non-English translations have been refreshed. New messages may appear in English.
+- Wheel customization — Rim and tire slots are temporarily hidden in Parts & Liveries and Randomize Looks.
+- Fixes — Turning off Hazard Lights clears the effect if the original car is gone, without touching another vehicle. Turn Off All Cheats warns you if any cheats remain active. Ghost Observer preserves your previous settings. Ignite Nearby NPCs rechecks nearby targets and limits simultaneous fires. Holding the D-pad during spawning no longer queues a long run of repeated inputs.
+
 0.1.2
 - Fitness & Stats (Experimental): edit Strength, Cardio and Focus levels, points and workouts under Character, review changes and confirm twice. Includes Physical Attributes, five named level presets per character (saved in trainer settings), temporary snapshots with undo, Compare Characters, and optional Prevent Decay, Lock Level or Freeze Progress controls. Changing weight leaves training progress intact and Body uses the same muscle rules. Back up your save first.
 - Criminal Profile (Experimental): choose Jason's or Lucia's profile, preview a target tier or score, apply it once, clear Irredeemable, block future locks or hold the current tier. Natural stops controls and keeps current values. Previous saved profile overrides are ignored. Back up your save first.
