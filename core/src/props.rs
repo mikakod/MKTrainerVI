@@ -214,7 +214,7 @@ fn parse_dims(s: &str) -> Option<[f32; 3]> {
 }
 
 // Match the full archetype ID. Never infer a name from size or a partial hash.
-fn world_name(hash: u64) -> &'static str {
+pub(crate) fn world_name(hash: u64) -> &'static str {
     static NAMES: LazyLock<String> = LazyLock::new(|| {
         let packed = include_bytes!(concat!(env!("OUT_DIR"), "/world.names.z"));
         let bytes = miniz_oxide::inflate::decompress_to_vec_zlib(packed).expect("embedded world model names");

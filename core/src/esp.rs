@@ -3,7 +3,7 @@ use crate::lang::tr;
 use crate::locate::Game;
 use crate::log;
 use crate::mem::{ptr_ok, read, read_bytes};
-use crate::scriptthread::{PLAYER_PED_ID, handle_of, native};
+use crate::scriptthread::{IS_VEHICLE_DRIVEABLE, PLAYER_PED_ID, handle_of, native};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -54,6 +54,8 @@ const IS_PED_IN_COMBAT: u64 = 0x9959_D871_B7A6_0E03;
 const GET_RELATIONSHIP_BETWEEN_PEDS: u64 = 0xF150_8EDE_145A_52C5;
 const IS_LAW_ENFORCEMENT_VEHICLE: u64 = 0x1A22_2320_871F_DED3;
 const IS_PED_IN_VEHICLE: u64 = 0xD864_4624_5C11_B5F8;
+const IS_PED_HUMAN: u64 = 0x566D_8862_467F_F9E2;
+const IS_PED_ARMED: u64 = 0xF5C1_568E_3496_F097;
 const GET_SCREEN_COORD_FROM_WORLD_COORD: u64 = 0x3374_F139_34AF_2850;
 
 const POLICE: u8 = 1;
@@ -61,6 +63,10 @@ const HOSTILE: u8 = 2;
 const DEAD: u8 = 4;
 const MINE: u8 = 8;
 const ANIMAL: u8 = 16;
+const ALLY: u8 = 32;
+const ARMED: u8 = 64;
+
+const NEAR_PLANE: f32 = 0.1;
 
 static TAGS: Mutex<Option<HashMap<(u64, u32), u8>>> = Mutex::new(None);
 static HWND_: AtomicUsize = AtomicUsize::new(0);
@@ -207,7 +213,13 @@ pub(crate) fn camera_axes() -> Option<([f32; 3], [f32; 3])> {
 fn project(c: &Cam, p: [f32; 3]) -> Option<(f32, f32)> {
     let d = sub(p, c.pos);
     let depth = dot(d, c.fwd);
-    (depth > 0.1).then(|| (0.5 + 0.5 * dot(d, c.right) / (depth * c.t * c.aspect), 0.5 - 0.5 * dot(d, c.up) / (depth * c.t)))
+    (depth > NEAR_PLANE).then(|| (0.5 + 0.5 * dot(d, c.right) / (depth * c.t * c.aspect), 0.5 - 0.5 * dot(d, c.up) / (depth * c.t)))
+}
+
+fn project_cam_space(c: &Cam, rx: f32, ry: f32, depth: f32, w: f32, h: f32) -> Option<(f32, f32)> {
+    let sx = (0.5 + 0.5 * rx / (depth * c.t * c.aspect)) * w;
+    let sy = (0.5 - 0.5 * ry / (depth * c.t)) * h;
+    (sx.is_finite() && sy.is_finite()).then_some((sx, sy))
 }
 
 struct Ent {
@@ -217,6 +229,18 @@ struct Ent {
     arch: u64,
     rows: [[f32; 3]; 3],
     pos: [f32; 3],
+}
+
+fn scan_origin(g: &Game, player_pos: [f32; 3], cam: Option<&Cam>) -> [f32; 3] {
+    if crate::toggles::is_on(crate::toggles::FREECAM) {
+        if let Some(c) = cam {
+            return c.pos;
+        }
+        if let Some(c) = camera(g) {
+            return c.pos;
+        }
+    }
+    player_pos
 }
 
 fn walk(g: &Game, n: u64, skip: u64, from: [f32; 3], range: f32, out: &mut Vec<Ent>) {
@@ -230,6 +254,7 @@ fn walk(g: &Game, n: u64, skip: u64, from: [f32; 3], range: f32, out: &mut Vec<E
         return;
     }
     let Some(fl) = read_bytes(flags, cap as usize * 4) else { return };
+    let range2 = range * range;
     for (i, f) in fl.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).enumerate() {
         let ptr = storage + i as u64 * elem;
         if f & occ != occ || ptr == skip {
@@ -237,7 +262,8 @@ fn walk(g: &Game, n: u64, skip: u64, from: [f32; 3], range: f32, out: &mut Vec<E
         }
         let Some(b) = read::<[u8; 0x80]>(ptr) else { continue };
         let pos = unpack(&b, 0x70);
-        if b[0x30] != n as u8 || dot(sub(pos, from), sub(pos, from)) > range * range {
+        let d = sub(pos, from);
+        if b[0x30] != n as u8 || dot(d, d) > range2 {
             continue;
         }
         let arch = u64::from_le_bytes(b[0x20..0x28].try_into().unwrap());
@@ -245,25 +271,27 @@ fn walk(g: &Game, n: u64, skip: u64, from: [f32; 3], range: f32, out: &mut Vec<E
     }
 }
 
-fn entities(g: &Game, out: &mut Vec<Ent>) -> Option<[f32; 3]> {
+fn entities(g: &Game, cam: Option<&Cam>, out: &mut Vec<Ent>) -> Option<[f32; 3]> {
     out.clear();
     let mode = mask();
     let me = crate::game::player_ped(g).ok()?;
-    let at = crate::game::world_position(me)?;
+    let player_pos = crate::game::world_position(me)?;
+    let origin = scan_origin(g, player_pos, cam);
     let range = RANGES[RANGE.load(Ordering::Relaxed) % 4];
     if mode & PEOPLE != 0 {
-        walk(g, 3, me, at, range, out);
+        walk(g, 3, me, origin, range, out);
     }
     if mode & VEHICLES != 0 {
-        walk(g, 2, me, at, range, out);
+        walk(g, 2, me, origin, range, out);
     }
-    Some(at)
+    Some(origin)
 }
 
 pub fn tick(g: &Game) {
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
     if crate::director::clean_on() {
         *TAGS.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        LOOT_SEEN.lock().unwrap_or_else(|p| p.into_inner()).clear();
         return;
     }
     if mask() & LOOT == 0 {
@@ -288,9 +316,10 @@ pub fn tick(g: &Game) {
         return;
     }
     let g = *g;
+    let guards = crate::people::guards();
     let r = crate::scriptthread::call(move || {
         let mut ents = Vec::new();
-        entities(&g, &mut ents)?;
+        entities(&g, None, &mut ents)?;
         let me = native(PLAYER_PED_ID, &[])?;
         let yes = |id: u64, a: &[u64]| native(id, a).is_some_and(|r| r[0] & 0xff != 0);
         let tags: HashMap<(u64, u32), u8> = ents
@@ -301,12 +330,26 @@ pub fn tick(g: &Game) {
                     return None;
                 }
                 let tag = if e.vehicle {
-                    (if yes(IS_LAW_ENFORCEMENT_VEHICLE, &h) { POLICE } else { 0 }) | if yes(IS_PED_IN_VEHICLE, &[me[0], me[1], h[0], h[1], 0, 0, 0]) { MINE } else { 0 }
+                    let mine = yes(IS_PED_IN_VEHICLE, &[me[0], me[1], h[0], h[1], 0, 0, 0]);
+                    if mine {
+                        MINE
+                    } else {
+                        let wrecked = !yes(IS_VEHICLE_DRIVEABLE, &[h[0], h[1], 0, 0]);
+                        (if wrecked { DEAD } else { 0 }) | if yes(IS_LAW_ENFORCEMENT_VEHICLE, &h) { POLICE } else { 0 }
+                    }
                 } else if yes(IS_PED_DEAD_OR_DYING, &[h[0], h[1], 1]) {
-                    DEAD
+                    DEAD | if !yes(IS_PED_HUMAN, &h) { ANIMAL } else { 0 }
                 } else {
-                    let hostile = yes(IS_PED_IN_COMBAT, &[h[0], h[1], me[0], me[1]]) || native(GET_RELATIONSHIP_BETWEEN_PEDS, &[h[0], h[1], me[0], me[1]]).is_some_and(|r| r[0] as u32 == 5);
-                    (if yes(IS_PED_A_COP, &h) { POLICE } else { 0 }) | if hostile { HOSTILE } else { 0 }
+                    let ally = guards.contains(&h);
+                    let animal = !yes(IS_PED_HUMAN, &h);
+                    let cop = !animal && yes(IS_PED_A_COP, &h);
+                    let hostile = !ally && (yes(IS_PED_IN_COMBAT, &[h[0], h[1], me[0], me[1]]) || native(GET_RELATIONSHIP_BETWEEN_PEDS, &[h[0], h[1], me[0], me[1]]).is_some_and(|r| r[0] as u32 == 5));
+                    let armed = !ally && !animal && !cop && !hostile && yes(IS_PED_ARMED, &[h[0], h[1], 7]);
+                    (if ally { ALLY } else { 0 })
+                        | (if animal { ANIMAL } else { 0 })
+                        | (if cop { POLICE } else { 0 })
+                        | (if hostile { HOSTILE } else { 0 })
+                        | (if armed { ARMED } else { 0 })
                 };
                 Some(((e.ptr, e.generation), tag))
             })
@@ -334,6 +377,10 @@ fn palette(vehicle: bool, tag: u8) -> u32 {
         (2, _, t) if t & DEAD != 0 => 0x788292,
         (_, _, t) if t & DEAD != 0 => 0x646c79,
 
+        (1, _, t) if t & ALLY != 0 => 0xa3e635,
+        (2, _, t) if t & ALLY != 0 => 0x00e676,
+        (_, _, t) if t & ALLY != 0 => 0x22c55e,
+
         (1, _, t) if t & POLICE != 0 => 0x60a5fa,
         (2, _, t) if t & POLICE != 0 => 0x2563eb,
         (_, _, t) if t & POLICE != 0 => 0x3b82f6,
@@ -346,6 +393,10 @@ fn palette(vehicle: bool, tag: u8) -> u32 {
         (2, _, t) if t & ANIMAL != 0 => 0x38e8ff,
         (_, _, t) if t & ANIMAL != 0 => 0x66d9ff,
 
+        (1, false, t) if t & ARMED != 0 => 0xfdba74,
+        (2, false, t) if t & ARMED != 0 => 0xff7a00,
+        (_, false, t) if t & ARMED != 0 => 0xfb923c,
+
         (1, true, _) => 0x3ce8b5,
         (2, true, _) => 0xffc400,
         (_, true, _) => 0xf5b041,
@@ -356,40 +407,193 @@ fn palette(vehicle: bool, tag: u8) -> u32 {
     }
 }
 
-fn screen_box(c: &Cam, e: &Ent, w: f32, h: f32, animal: bool) -> Option<RECT> {
-    let bx = ptr_ok(e.arch).then(|| read::<[u8; 0x1c]>(e.arch + 0x30)).flatten();
-    let (mut lo, mut hi) = bx.map_or(([-0.4, -0.4, -1.0], [0.4, 0.4, 1.0]), |b| (f3(&b, 0), f3(&b, 0x10)));
-    if !(0..3).all(|i| lo[i].is_finite() && hi[i].is_finite() && lo[i] < hi[i] && hi[i] - lo[i] < 60.0) {
-        (lo, hi) = ([-0.4, -0.4, -1.0], [0.4, 0.4, 1.0]);
+fn mix_rgb(a: u32, b: u32, t: f32) -> u32 {
+    let t = t.clamp(0.0, 1.0);
+    let ch = |sh: u32| {
+        let ca = ((a >> sh) & 0xff) as f32;
+        let cb = ((b >> sh) & 0xff) as f32;
+        (ca + (cb - ca) * t).round().clamp(0.0, 255.0) as u32
+    };
+    (ch(16) << 16) | (ch(8) << 8) | ch(0)
+}
+
+/// Lift darker accent colours toward white so pill text stays readable over the dark backdrop.
+fn lift_text_colour(col: u32) -> u32 {
+    let r = ((col >> 16) & 0xff) as f32;
+    let g = ((col >> 8) & 0xff) as f32;
+    let b = (col & 0xff) as f32;
+    let luma = 0.299 * r + 0.587 * g + 0.114 * b;
+    let t = if luma < 175.0 { ((175.0 - luma) / 175.0 * 0.55).clamp(0.18, 0.55) } else { 0.12 };
+    mix_rgb(col, 0xffffff, t)
+}
+
+fn distance_fade(dist: f32, range: f32, priority: bool, dead: bool) -> f32 {
+    let frac = (dist / range.max(1.0)).clamp(0.0, 1.0);
+    let floor = if priority { 0.70 } else { 0.48 };
+    let base = if frac <= 0.35 { 1.0 } else { 1.0 - ((frac - 0.35) / 0.65) * (1.0 - floor) };
+    (if dead { base * 0.68 } else { base }).clamp(0.30, 1.0)
+}
+
+fn entity_priority(vehicle: bool, tag: u8, selected: bool) -> u8 {
+    if selected {
+        6
+    } else if tag & DEAD != 0 {
+        0
+    } else if tag & HOSTILE != 0 {
+        5
+    } else if tag & POLICE != 0 {
+        4
+    } else if tag & ALLY != 0 {
+        4
+    } else if !vehicle && tag & ARMED != 0 {
+        3
+    } else if vehicle {
+        2
+    } else {
+        1
     }
-    let shape = SHAPE.load(Ordering::Relaxed) % SHAPES.len();
-    if !e.vehicle && !animal {
-        match shape {
-            0 => {
-                (lo[0], hi[0], lo[1], hi[1]) = (-0.23, 0.23, -0.20, 0.20);
-                lo[2] -= 0.08;
-                hi[2] += 0.16;
+}
+
+fn format_entity_label(dist: f32, vehicle: bool, tag: u8, selected: bool, veh_name: Option<&str>, label_mode: usize) -> String {
+    if label_mode == 0 {
+        let mut parts: Vec<String> = Vec::with_capacity(4);
+        if vehicle {
+            if let Some(n) = veh_name.filter(|s| !s.is_empty()) {
+                parts.push(n.to_string());
             }
-            1 => {
-                (lo[0], hi[0], lo[1], hi[1]) = (-0.19, 0.19, -0.17, 0.17);
-                lo[2] -= 0.10;
-                hi[2] += 0.18;
+            if tag & DEAD != 0 {
+                parts.push("Wrecked".into());
+            } else if tag & POLICE != 0 {
+                parts.push("Police".into());
             }
-            _ => (lo[0], hi[0], lo[1], hi[1]) = (-0.30, 0.30, -0.25, 0.25),
+            parts.push(format!("{dist:.0} m"));
+        } else {
+            if selected {
+                parts.push("Selected".into());
+            }
+            if tag & DEAD != 0 {
+                parts.push("Dead".into());
+            } else {
+                if tag & ALLY != 0 {
+                    parts.push("Ally".into());
+                }
+                if tag & POLICE != 0 {
+                    parts.push("Police".into());
+                }
+                if tag & HOSTILE != 0 {
+                    parts.push("Hostile".into());
+                }
+                if tag & ANIMAL != 0 {
+                    parts.push("Animal".into());
+                }
+                if tag & ARMED != 0 && tag & (POLICE | ALLY | ANIMAL | HOSTILE) == 0 {
+                    parts.push("Armed".into());
+                }
+            }
+            parts.push(format!("{dist:.0} m"));
         }
+        parts.join(" · ")
+    } else {
+        let mut l = format!("{dist:.0}m");
+        if selected {
+            l += " *";
+        }
+        if vehicle {
+            if tag & DEAD != 0 {
+                l += " x";
+            } else if tag & POLICE != 0 {
+                l += " PD";
+            }
+        } else if tag & DEAD != 0 {
+            l += " x";
+        } else {
+            if tag & ALLY != 0 {
+                l += " A";
+            }
+            if tag & POLICE != 0 {
+                l += " PD";
+            }
+            if tag & HOSTILE != 0 {
+                l += " !";
+            }
+            if tag & ANIMAL != 0 {
+                l += " pet";
+            }
+            if tag & ARMED != 0 && tag & (POLICE | ALLY | ANIMAL | HOSTILE) == 0 {
+                l += " +";
+            }
+        }
+        l
     }
-    let (mut l, mut t, mut r, mut b) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
-    for k in 0..8 {
+}
+
+fn arch_bounds(arch: u64) -> Option<([f32; 3], [f32; 3])> {
+    let b = ptr_ok(arch).then(|| read::<[u8; 0x1c]>(arch + 0x30)).flatten()?;
+    let (lo, hi) = (f3(&b, 0), f3(&b, 0x10));
+    (0..3).all(|i| lo[i].is_finite() && hi[i].is_finite() && lo[i] < hi[i] && hi[i] - lo[i] < 60.0).then_some((lo, hi))
+}
+
+fn project_cuboid(c: &Cam, pos: [f32; 3], rows: [[f32; 3]; 3], lo: [f32; 3], hi: [f32; 3], w: f32, h: f32, ped_shape: Option<usize>) -> Option<RECT> {
+    let mut cam_pts = [[0.0f32; 3]; 8];
+    let mut front_count = 0usize;
+    for (k, cp) in cam_pts.iter_mut().enumerate() {
         let o = [if k & 1 == 0 { lo[0] } else { hi[0] }, if k & 2 == 0 { lo[1] } else { hi[1] }, if k & 4 == 0 { lo[2] } else { hi[2] }];
-        let p: [f32; 3] = std::array::from_fn(|i| e.pos[i] + e.rows[0][i] * o[0] + e.rows[1][i] * o[1] + e.rows[2][i] * o[2]);
-        let (x, y) = project(c, p)?;
-        let (sx, sy) = (x * w, y * h);
-        if !sx.is_finite() || !sy.is_finite() {
-            return None;
+        let p: [f32; 3] = std::array::from_fn(|i| pos[i] + rows[0][i] * o[0] + rows[1][i] * o[1] + rows[2][i] * o[2]);
+        let d = sub(p, c.pos);
+        let depth = dot(d, c.fwd);
+        *cp = [dot(d, c.right), dot(d, c.up), depth];
+        if depth > NEAR_PLANE {
+            front_count += 1;
         }
-        (l, t, r, b) = (l.min(sx), t.min(sy), r.max(sx), b.max(sy));
     }
-    if !e.vehicle && !animal {
+    if front_count == 0 {
+        return None;
+    }
+
+    let (mut l, mut t, mut r, mut b) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    let mut any = false;
+    let mut include = |sx: f32, sy: f32| {
+        l = l.min(sx);
+        t = t.min(sy);
+        r = r.max(sx);
+        b = b.max(sy);
+        any = true;
+    };
+
+    for cp in &cam_pts {
+        if cp[2] > NEAR_PLANE {
+            let (sx, sy) = project_cam_space(c, cp[0], cp[1], cp[2], w, h)?;
+            include(sx, sy);
+        }
+    }
+    if front_count < 8 {
+        for axis in 0..3 {
+            let bit = 1 << axis;
+            for a in 0..8 {
+                if a & bit != 0 {
+                    continue;
+                }
+                let b_idx = a | bit;
+                let (pa, pb) = (cam_pts[a], cam_pts[b_idx]);
+                if (pa[2] > NEAR_PLANE) != (pb[2] > NEAR_PLANE) {
+                    let denom = pb[2] - pa[2];
+                    if denom.abs() < 1e-6 {
+                        continue;
+                    }
+                    let frac = (NEAR_PLANE - pa[2]) / denom;
+                    let ix = pa[0] + (pb[0] - pa[0]) * frac;
+                    let iy = pa[1] + (pb[1] - pa[1]) * frac;
+                    let (sx, sy) = project_cam_space(c, ix, iy, NEAR_PLANE, w, h)?;
+                    include(sx, sy);
+                }
+            }
+        }
+    }
+    if !any {
+        return None;
+    }
+
+    if let Some(shape) = ped_shape && front_count == 8 {
         let max_ratio = match shape {
             0 => Some(0.54f32),
             1 => Some(0.45f32),
@@ -405,9 +609,43 @@ fn screen_box(c: &Cam, e: &Ent, w: f32, h: f32, animal: bool) -> Option<RECT> {
             }
         }
     }
-    let lim = 16384.0f32;
-    (l > -lim && t > -lim && r < lim && b < lim && r > 0.0 && b > 0.0 && l < w && t < h && r - l < w)
-        .then(|| RECT { left: l as i32, top: t as i32, right: r as i32 + 1, bottom: b as i32 + 1 })
+
+    let (vl, vt, vr, vb) = (l.max(0.0), t.max(0.0), r.min(w), b.min(h));
+    if vr <= vl + 1.0 || vb <= vt + 1.0 {
+        return None;
+    }
+    if vr - vl >= w * 0.92 && vb - vt >= h * 0.92 {
+        return None;
+    }
+    let cl = l.clamp(-w, w * 2.0);
+    let ct = t.clamp(-h, h * 2.0);
+    let cr = r.clamp(-w, w * 2.0);
+    let cb = b.clamp(-h, h * 2.0);
+    Some(RECT { left: cl as i32, top: ct as i32, right: cr as i32 + 1, bottom: cb as i32 + 1 })
+}
+
+fn screen_box(c: &Cam, e: &Ent, w: f32, h: f32, animal: bool) -> Option<RECT> {
+    let (mut lo, mut hi) = arch_bounds(e.arch).unwrap_or(([-0.4, -0.4, -1.0], [0.4, 0.4, 1.0]));
+    let shape = SHAPE.load(Ordering::Relaxed) % SHAPES.len();
+    let ped_shape = if !e.vehicle && !animal {
+        match shape {
+            0 => {
+                (lo[0], hi[0], lo[1], hi[1]) = (-0.23, 0.23, -0.20, 0.20);
+                lo[2] -= 0.08;
+                hi[2] += 0.16;
+            }
+            1 => {
+                (lo[0], hi[0], lo[1], hi[1]) = (-0.19, 0.19, -0.17, 0.17);
+                lo[2] -= 0.10;
+                hi[2] += 0.18;
+            }
+            _ => (lo[0], hi[0], lo[1], hi[1]) = (-0.30, 0.30, -0.25, 0.25),
+        }
+        Some(shape)
+    } else {
+        None
+    };
+    project_cuboid(c, e.pos, e.rows, lo, hi, w, h, ped_shape)
 }
 
 pub fn check(g: &Game) -> String {
@@ -439,6 +677,78 @@ pub fn check(g: &Game) -> String {
     .map_or_else(|| "no script thread".into(), |r| r.unwrap_or_else(str::to_string))
 }
 
+fn premul_blend_pixel(dst: u32, sa: u32, inv: u32, sr: u32, sg: u32, sb: u32, src_premul: u32) -> u32 {
+    if dst == 0 {
+        return src_premul;
+    }
+    let da = (dst >> 24) & 0xff;
+    let dr = (dst >> 16) & 0xff;
+    let dg = (dst >> 8) & 0xff;
+    let db = dst & 0xff;
+    let oa = sa + (da * inv + 127) / 255;
+    let or = sr + (dr * inv + 127) / 255;
+    let og = sg + (dg * inv + 127) / 255;
+    let ob = sb + (db * inv + 127) / 255;
+    (oa << 24) | (or << 16) | (og << 8) | ob
+}
+
+fn rects_overlap(a: &RECT, b: &RECT, pad: i32) -> bool {
+    a.left < b.right + pad && a.right + pad > b.left && a.top < b.bottom + pad && a.bottom + pad > b.top
+}
+
+fn clamp_rect_in_viewport(r: RECT, w: i32, h: i32, margin: i32) -> RECT {
+    let rw = r.right - r.left;
+    let rh = r.bottom - r.top;
+    let max_l = (w - rw - margin).max(margin);
+    let max_t = (h - rh - margin).max(margin);
+    let left = r.left.clamp(margin, max_l);
+    let top = r.top.clamp(margin, max_t);
+    RECT { left, top, right: left + rw, bottom: top + rh }
+}
+
+fn place_label_rect(preferred: RECT, alt_top: Option<RECT>, bounds: (i32, i32), important: bool, force: bool, placed: &[RECT]) -> Option<RECT> {
+    let (w, h) = bounds;
+    let margin = 4;
+    let pad = 2;
+    let pref = clamp_rect_in_viewport(preferred, w, h, margin);
+    if !placed.iter().any(|p| rects_overlap(&pref, p, pad)) {
+        return Some(pref);
+    }
+    if important || force {
+        if let Some(alt) = alt_top {
+            let alt = clamp_rect_in_viewport(alt, w, h, margin);
+            if !placed.iter().any(|p| rects_overlap(&alt, p, pad)) {
+                return Some(alt);
+            }
+        }
+        let rh = pref.bottom - pref.top;
+        let rw = pref.right - pref.left;
+        let mut cand = pref;
+        for _ in 0..2 {
+            let Some(blocker_bottom) = placed.iter().filter(|p| rects_overlap(&cand, p, pad)).map(|p| p.bottom).max() else {
+                return Some(cand);
+            };
+            let next_top = blocker_bottom + pad + 1;
+            if next_top + rh > h - margin || next_top - pref.top > rh * 2 + 12 {
+                break;
+            }
+            cand = RECT { left: pref.left, top: next_top, right: pref.left + rw, bottom: next_top + rh };
+            if !placed.iter().any(|p| rects_overlap(&cand, p, pad)) {
+                return Some(cand);
+            }
+        }
+    }
+    force.then_some(pref)
+}
+
+struct PendingText {
+    tx: i32,
+    ty: i32,
+    utf16: Vec<u16>,
+    col: u32,
+    fixup: RECT,
+}
+
 struct Surface {
     dc: HDC,
     bmp: HBITMAP,
@@ -449,6 +759,7 @@ struct Surface {
     w: i32,
     h: i32,
     drawn: Vec<RECT>,
+    pending_text: Vec<PendingText>,
 }
 
 impl Surface {
@@ -477,13 +788,20 @@ impl Surface {
             let font = CreateFontW(-(h * 17 / 1080).max(12), 0, 0, 0, 600, 0, 0, 0, 0, 0, 0, ANTIALIASED_QUALITY as u32, 0, face.as_ptr());
             let old_font = SelectObject(dc, font);
             SetBkMode(dc, TRANSPARENT as i32);
-            Some(Surface { dc, bmp, old, font, old_font, px: bits.cast(), w, h, drawn: Vec::new() })
+            Some(Surface { dc, bmp, old, font, old_font, px: bits.cast(), w, h, drawn: Vec::new(), pending_text: Vec::new() })
+        }
+    }
+
+    fn record(&mut self, r: RECT) {
+        let (l, t, rr, b) = (r.left.clamp(0, self.w), r.top.clamp(0, self.h), r.right.clamp(0, self.w), r.bottom.clamp(0, self.h));
+        if rr > l && b > t {
+            self.drawn.push(RECT { left: l, top: t, right: rr, bottom: b });
         }
     }
 
     fn fill(&mut self, r: &RECT, c: u32) {
         let (l, t, rr, b) = (r.left.clamp(0, self.w), r.top.clamp(0, self.h), r.right.clamp(0, self.w), r.bottom.clamp(0, self.h));
-        if rr <= l {
+        if rr <= l || b <= t {
             return;
         }
         for y in t..b {
@@ -492,50 +810,59 @@ impl Surface {
         }
     }
 
-    fn frame(&mut self, r: &RECT, k: i32, c: u32) {
-        let c = c | 0xff00_0000;
-        for e in [
-            RECT { left: r.left, top: r.top, right: r.right, bottom: r.top + k },
-            RECT { left: r.left, top: r.bottom - k, right: r.right, bottom: r.bottom },
-            RECT { left: r.left, top: r.top, right: r.left + k, bottom: r.bottom },
-            RECT { left: r.right - k, top: r.top, right: r.right, bottom: r.bottom },
-        ] {
-            self.fill(&e, c);
-        }
-        self.drawn.push(*r);
-    }
-
     fn blend_premul(&mut self, x: i32, y: i32, col: u32, alpha: f32) {
         if x < 0 || x >= self.w || y < 0 || y >= self.h {
             return;
         }
-        let sa = alpha.clamp(0.0, 1.0);
-        if sa <= 0.002 {
+        let sa = (alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
+        if sa == 0 {
             return;
         }
-        let inv = 1.0 - sa;
         let p = unsafe { &mut *self.px.add((y * self.w + x) as usize) };
-        let dst = *p;
-        let oa = (sa * 255.0 + ((dst >> 24) & 0xff) as f32 * inv).round().clamp(0.0, 255.0) as u32;
-        let ch = |sh: u32| (((col >> sh) & 0xff) as f32 * sa + ((dst >> sh) & 0xff) as f32 * inv).round().clamp(0.0, 255.0) as u32;
-        *p = (oa << 24) | (ch(16) << 16) | (ch(8) << 8) | ch(0);
+        if sa >= 255 {
+            *p = col | 0xff00_0000;
+            return;
+        }
+        let inv = 255 - sa;
+        let sr = (((col >> 16) & 0xff) * sa + 127) / 255;
+        let sg = (((col >> 8) & 0xff) * sa + 127) / 255;
+        let sb = ((col & 0xff) * sa + 127) / 255;
+        let src_premul = (sa << 24) | (sr << 16) | (sg << 8) | sb;
+        *p = premul_blend_pixel(*p, sa, inv, sr, sg, sb, src_premul);
     }
 
-    fn fill_alpha(&mut self, r: &RECT, col: u32, alpha: f32) {
+    fn fill_alpha_raw(&mut self, r: &RECT, col: u32, alpha: f32) {
         let (l, t, rr, b) = (r.left.clamp(0, self.w), r.top.clamp(0, self.h), r.right.clamp(0, self.w), r.bottom.clamp(0, self.h));
         if rr <= l || b <= t {
             return;
         }
+        let sa = (alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
+        if sa == 0 {
+            return;
+        }
+        if sa >= 255 {
+            let solid = col | 0xff00_0000;
+            for y in t..b {
+                let row = unsafe { std::slice::from_raw_parts_mut(self.px.add((y * self.w) as usize), self.w as usize) };
+                row[l as usize..rr as usize].fill(solid);
+            }
+            return;
+        }
+        let inv = 255 - sa;
+        let sr = (((col >> 16) & 0xff) * sa + 127) / 255;
+        let sg = (((col >> 8) & 0xff) * sa + 127) / 255;
+        let sb = ((col & 0xff) * sa + 127) / 255;
+        let src_premul = (sa << 24) | (sr << 16) | (sg << 8) | sb;
         for y in t..b {
-            for x in l..rr {
-                self.blend_premul(x, y, col, alpha);
+            let row = unsafe { std::slice::from_raw_parts_mut(self.px.add((y * self.w) as usize), self.w as usize) };
+            for p in &mut row[l as usize..rr as usize] {
+                *p = premul_blend_pixel(*p, sa, inv, sr, sg, sb, src_premul);
             }
         }
-        self.drawn.push(RECT { left: l, top: t, right: rr, bottom: b });
     }
 
     fn glow_disc(&mut self, cx: i32, cy: i32, radius: i32, col: u32, core_col: u32, intensity: f32) {
-        if radius <= 1 {
+        if radius <= 1 || intensity <= 0.01 {
             return;
         }
         let (l, t, rr, b) = ((cx - radius).max(0), (cy - radius).max(0), (cx + radius + 1).min(self.w), (cy + radius + 1).min(self.h));
@@ -543,35 +870,30 @@ impl Surface {
             return;
         }
         let rf = radius as f32;
-        let mix_col = |t: f32| -> u32 {
-            let ch = |sh: u32| {
-                let a = ((col >> sh) & 0xff) as f32;
-                let b = ((core_col >> sh) & 0xff) as f32;
-                (a + (b - a) * t).round().clamp(0.0, 255.0) as u32
-            };
-            (ch(16) << 16) | (ch(8) << 8) | ch(0)
-        };
+        let rf2 = rf * rf;
+        let inv_rf = 1.0 / rf;
         for y in t..b {
             let dy = (y - cy) as f32;
+            let dy2 = dy * dy;
             for x in l..rr {
-                let d = (x - cx) as f32;
-                let dist = d.hypot(dy);
-                if dist >= rf {
+                let dx = (x - cx) as f32;
+                let dist2 = dx * dx + dy2;
+                if dist2 >= rf2 {
                     continue;
                 }
-                let u = 1.0 - dist / rf;
+                let u = 1.0 - dist2.sqrt() * inv_rf;
                 let falloff = u * u * (0.45 + 0.55 * u);
-                let c = if u > 0.55 { mix_col(((u - 0.55) / 0.45).clamp(0.0, 1.0)) } else { col };
+                let c = if u > 0.55 { mix_rgb(col, core_col, (u - 0.55) / 0.45) } else { col };
                 self.blend_premul(x, y, c, falloff * intensity);
             }
         }
-        self.drawn.push(RECT { left: l, top: t, right: rr, bottom: b });
+        self.record(RECT { left: l, top: t, right: rr, bottom: b });
     }
 
-    fn diamond(&mut self, cx: i32, cy: i32, rad: i32, col: u32, outline: u32) {
+    fn diamond(&mut self, cx: i32, cy: i32, rad: i32, col: u32, outline: u32, alpha: f32) {
         let pad = rad + 2;
         let (l, t, rr, b) = ((cx - pad).max(0), (cy - pad).max(0), (cx + pad + 1).min(self.w), (cy + pad + 1).min(self.h));
-        if rr <= l || b <= t {
+        if rr <= l || b <= t || alpha <= 0.01 {
             return;
         }
         let rf = rad as f32;
@@ -584,101 +906,164 @@ impl Surface {
                     continue;
                 }
                 let inner = (rf - md).clamp(0.0, 1.0);
-                self.blend_premul(x, y, outline, outer * 0.90);
+                self.blend_premul(x, y, outline, outer * 0.90 * alpha);
                 if inner > 0.0 {
-                    self.blend_premul(x, y, col, inner);
+                    self.blend_premul(x, y, col, inner * alpha);
                 }
             }
         }
-        self.drawn.push(RECT { left: l, top: t, right: rr, bottom: b });
+        self.record(RECT { left: l, top: t, right: rr, bottom: b });
+    }
+
+    fn beacon(&mut self, cx: i32, cy: i32, height: i32, k: i32, col: u32, fade: f32) {
+        let h = height.max(12 * k);
+        let top = (cy - h).max(0);
+        let bot = cy.min(self.h);
+        if bot <= top {
+            return;
+        }
+        let half_outer = (2 * k + 1).max(2);
+        let half_inner = k.max(1);
+        let core = mix_rgb(col, 0xffffff, 0.45);
+        let inv_h = 1.0 / h as f32;
+        for y in top..bot {
+            let u = 1.0 - (cy - y) as f32 * inv_h;
+            let falloff = u * u;
+            let outer_a = falloff * 0.34 * fade;
+            let inner_a = falloff * 0.85 * fade;
+            self.fill_alpha_raw(&RECT { left: cx - half_outer, top: y, right: cx + half_outer + 1, bottom: y + 1 }, col, outer_a);
+            self.fill_alpha_raw(&RECT { left: cx - half_inner, top: y, right: cx + half_inner, bottom: y + 1 }, core, inner_a);
+        }
+        self.record(RECT { left: cx - half_outer, top, right: cx + half_outer + 1, bottom: bot });
     }
 
     fn stroke_seg(&mut self, r: &RECT, col: u32, alpha: f32) {
-        let (l, t, rr, b) = (r.left.clamp(0, self.w), r.top.clamp(0, self.h), r.right.clamp(0, self.w), r.bottom.clamp(0, self.h));
-        if rr <= l || b <= t {
-            return;
-        }
-        if (alpha - 1.0).abs() < 0.01 {
-            self.fill(&RECT { left: l, top: t, right: rr, bottom: b }, col | 0xff00_0000);
-        } else {
-            self.fill_alpha(&RECT { left: l, top: t, right: rr, bottom: b }, col, alpha);
-        }
-        self.drawn.push(RECT { left: l, top: t, right: rr, bottom: b });
+        self.fill_alpha_raw(r, col, alpha);
+        self.record(*r);
     }
 
-    fn corners(&mut self, r: &RECT, k: i32, col: u32, glow: bool) {
+    fn corners(&mut self, r: &RECT, k: i32, col: u32, glow: bool, fade: f32) {
         let w = (r.right - r.left).max(1);
         let h = (r.bottom - r.top).max(1);
-        let cw = (w * 26 / 100).max(4 * k).min((w / 2).max(1));
-        let ch = (h * 22 / 100).max(5 * k).min((h / 2).max(1));
-        if glow {
-            let pad = 2 * k;
-            let outer = RECT { left: r.left - pad, top: r.top - pad, right: r.right + pad, bottom: r.bottom + pad };
-            self.fill_alpha(&outer, col, 0.08);
-            self.fill_alpha(r, col, 0.08);
-        } else {
-            self.fill_alpha(r, col, 0.06);
-        }
+        let tk = if w.min(h) < 18 * k { 1 } else { k };
+        let cw = (w * 26 / 100).max(4 * tk).min((w / 2).max(1));
+        let ch = (h * 22 / 100).max(5 * tk).min((h / 2).max(1));
+        self.fill_alpha_raw(r, col, 0.05 * fade);
         let segs = [
-            RECT { left: r.left, top: r.top, right: r.left + cw, bottom: r.top + k },
-            RECT { left: r.left, top: r.top, right: r.left + k, bottom: r.top + ch },
-            RECT { left: r.right - cw, top: r.top, right: r.right, bottom: r.top + k },
-            RECT { left: r.right - k, top: r.top, right: r.right, bottom: r.top + ch },
-            RECT { left: r.left, top: r.bottom - k, right: r.left + cw, bottom: r.bottom },
-            RECT { left: r.left, top: r.bottom - ch, right: r.left + k, bottom: r.bottom },
-            RECT { left: r.right - cw, top: r.bottom - k, right: r.right, bottom: r.bottom },
-            RECT { left: r.right - k, top: r.bottom - ch, right: r.right, bottom: r.bottom },
+            RECT { left: r.left, top: r.top, right: r.left + cw, bottom: r.top + tk },
+            RECT { left: r.left, top: r.top, right: r.left + tk, bottom: r.top + ch },
+            RECT { left: r.right - cw, top: r.top, right: r.right, bottom: r.top + tk },
+            RECT { left: r.right - tk, top: r.top, right: r.right, bottom: r.top + ch },
+            RECT { left: r.left, top: r.bottom - tk, right: r.left + cw, bottom: r.bottom },
+            RECT { left: r.left, top: r.bottom - ch, right: r.left + tk, bottom: r.bottom },
+            RECT { left: r.right - cw, top: r.bottom - tk, right: r.right, bottom: r.bottom },
+            RECT { left: r.right - tk, top: r.bottom - ch, right: r.right, bottom: r.bottom },
         ];
+        if glow {
+            let pad_out = 2 * tk + 1;
+            let pad_in = tk;
+            for seg in &segs {
+                let outer = RECT { left: seg.left - pad_out, top: seg.top - pad_out, right: seg.right + pad_out, bottom: seg.bottom + pad_out };
+                self.fill_alpha_raw(&outer, col, 0.14 * fade);
+            }
+            for seg in &segs {
+                let inner = RECT { left: seg.left - pad_in, top: seg.top - pad_in, right: seg.right + pad_in, bottom: seg.bottom + pad_in };
+                self.fill_alpha_raw(&inner, col, 0.28 * fade);
+            }
+        }
         for seg in &segs {
             let out = RECT { left: seg.left - 1, top: seg.top - 1, right: seg.right + 1, bottom: seg.bottom + 1 };
-            self.stroke_seg(&out, 0x0c1016, 0.85);
+            self.fill_alpha_raw(&out, 0x0c1016, 0.85 * fade);
         }
         for seg in &segs {
-            self.stroke_seg(seg, col, 1.0);
+            self.fill_alpha_raw(seg, col, fade);
         }
+        let pad = if glow { 2 * tk + 1 } else { 1 };
+        self.record(RECT { left: r.left - pad, top: r.top - pad, right: r.right + pad, bottom: r.bottom + pad });
     }
 
-    fn framed_box(&mut self, r: &RECT, k: i32, col: u32) {
-        self.fill_alpha(r, col, 0.10);
+    fn framed_box(&mut self, r: &RECT, k: i32, col: u32, fade: f32) {
+        let w = (r.right - r.left).max(1);
+        let h = (r.bottom - r.top).max(1);
+        let tk = if w.min(h) < 18 * k { 1 } else { k };
+        self.fill_alpha_raw(r, col, 0.08 * fade);
         let out = RECT { left: r.left - 1, top: r.top - 1, right: r.right + 1, bottom: r.bottom + 1 };
         let segs = [
-            RECT { left: out.left, top: out.top, right: out.right, bottom: out.top + k + 2 },
-            RECT { left: out.left, top: out.bottom - k - 2, right: out.right, bottom: out.bottom },
-            RECT { left: out.left, top: out.top, right: out.left + k + 2, bottom: out.bottom },
-            RECT { left: out.right - k - 2, top: out.top, right: out.right, bottom: out.bottom },
+            RECT { left: out.left, top: out.top, right: out.right, bottom: out.top + tk + 2 },
+            RECT { left: out.left, top: out.bottom - tk - 2, right: out.right, bottom: out.bottom },
+            RECT { left: out.left, top: out.top, right: out.left + tk + 2, bottom: out.bottom },
+            RECT { left: out.right - tk - 2, top: out.top, right: out.right, bottom: out.bottom },
         ];
         for s in &segs {
-            self.stroke_seg(s, 0x0c1016, 0.80);
+            self.fill_alpha_raw(s, 0x0c1016, 0.80 * fade);
         }
-        self.frame(r, k, col);
+        for e in [
+            RECT { left: r.left, top: r.top, right: r.right, bottom: r.top + tk },
+            RECT { left: r.left, top: r.bottom - tk, right: r.right, bottom: r.bottom },
+            RECT { left: r.left, top: r.top, right: r.left + tk, bottom: r.bottom },
+            RECT { left: r.right - tk, top: r.top, right: r.right, bottom: r.bottom },
+        ] {
+            self.fill_alpha_raw(&e, col, fade);
+        }
+        self.record(out);
     }
 
-    fn text(&mut self, x: i32, y: i32, s: &str, c: u32) -> RECT {
-        let w: Vec<u16> = s.encode_utf16().collect();
+    fn measure_pill(&self, s: &str) -> (Vec<u16>, i32, i32, i32, i32, i32) {
+        let utf16: Vec<u16> = s.encode_utf16().collect();
         let mut sz = SIZE { cx: 0, cy: 0 };
-        unsafe { GetTextExtentPoint32W(self.dc, w.as_ptr(), w.len() as i32, &mut sz) };
+        unsafe { GetTextExtentPoint32W(self.dc, utf16.as_ptr(), utf16.len() as i32, &mut sz) };
         let pad_x = (sz.cy / 3).max(4);
         let pad_y = (sz.cy / 8).max(1);
         let accent = (sz.cy / 8).max(2);
-        let r = RECT { left: x - sz.cx / 2 - pad_x - accent, top: y, right: x + sz.cx / 2 + pad_x + 1, bottom: y + sz.cy + pad_y * 2 };
-        self.fill_alpha(&r, 0x0e1117, 0.84);
-        self.stroke_seg(&RECT { left: r.left, top: r.top, right: r.left + accent, bottom: r.bottom }, c, 0.95);
+        let pw = sz.cx + pad_x * 2 + accent + 1;
+        let ph = sz.cy + pad_y * 2;
+        (utf16, pw, ph, pad_x, pad_y, accent)
+    }
+
+    fn queue_pill(&mut self, r: RECT, utf16: Vec<u16>, pad_x: i32, pad_y: i32, accent: i32, accent_col: u32, text_col: u32, fade: f32) -> RECT {
+        let bg_a = (0.86 * fade).clamp(0.45, 0.88);
+        self.fill_alpha_raw(&r, 0x0e1117, bg_a);
+        // Subtle 1px dark frame for crispness against bright skies.
+        let border_a = (0.55 * fade).clamp(0.25, 0.60);
+        self.fill_alpha_raw(&RECT { left: r.left, top: r.top, right: r.right, bottom: r.top + 1 }, 0x1e2633, border_a);
+        self.fill_alpha_raw(&RECT { left: r.left, top: r.bottom - 1, right: r.right, bottom: r.bottom }, 0x07090d, border_a);
+        self.fill_alpha_raw(&RECT { left: r.left, top: r.top, right: r.left + accent, bottom: r.bottom }, accent_col, (0.95 * fade).clamp(0.55, 0.98));
+        let fixup = RECT { left: r.left.max(0), top: r.top.max(0), right: r.right.min(self.w), bottom: r.bottom.min(self.h) };
+        self.pending_text.push(PendingText { tx: r.left + accent + pad_x, ty: r.top + pad_y, utf16, col: text_col, fixup });
+        self.record(r);
+        r
+    }
+
+    fn text(&mut self, x: i32, y: i32, s: &str, c: u32) -> RECT {
+        let (utf16, pw, ph, pad_x, pad_y, accent) = self.measure_pill(s);
+        let r = clamp_rect_in_viewport(RECT { left: x - pw / 2, top: y, right: x - pw / 2 + pw, bottom: y + ph }, self.w, self.h, 4);
+        self.queue_pill(r, utf16, pad_x, pad_y, accent, c, lift_text_colour(c), 1.0)
+    }
+
+    fn flush_text(&mut self) {
+        if self.pending_text.is_empty() {
+            return;
+        }
         unsafe {
-            SetTextColor(self.dc, (c >> 16) | (c & 0xff00) | ((c & 0xff) << 16));
-            TextOutW(self.dc, r.left + accent + pad_x, r.top + pad_y, w.as_ptr(), w.len() as i32);
+            for item in &self.pending_text {
+                let c = item.col;
+                SetTextColor(self.dc, (c >> 16) | (c & 0xff00) | ((c & 0xff) << 16));
+                TextOutW(self.dc, item.tx, item.ty, item.utf16.as_ptr(), item.utf16.len() as i32);
+            }
             GdiFlush();
         }
-        let (l, t, rr, b) = (r.left.max(0), r.top.max(0), r.right.min(self.w), r.bottom.min(self.h));
-        for y in t..b {
-            for x in l..rr {
-                let p = unsafe { &mut *self.px.add((y * self.w + x) as usize) };
-                if *p >> 24 == 0 {
-                    *p |= 0xff00_0000;
+        for item in &self.pending_text {
+            let f = item.fixup;
+            for y in f.top..f.bottom {
+                let row = unsafe { std::slice::from_raw_parts_mut(self.px.add((y * self.w) as usize), self.w as usize) };
+                for p in &mut row[f.left as usize..f.right as usize] {
+                    if *p >> 24 == 0 {
+                        *p |= 0xff00_0000;
+                    }
                 }
             }
         }
-        self.drawn.push(r);
-        r
+        self.pending_text.clear();
     }
 }
 
@@ -698,6 +1083,39 @@ fn union(rs: impl IntoIterator<Item = RECT>) -> Option<RECT> {
     rs.into_iter().reduce(|a, b| RECT { left: a.left.min(b.left), top: a.top.min(b.top), right: a.right.max(b.right), bottom: a.bottom.max(b.bottom) })
 }
 
+struct DrawLoot {
+    x: i32,
+    y: i32,
+    top_y: Option<i32>,
+    dist: f32,
+    colour: u32,
+    label: String,
+}
+
+struct DrawEnt {
+    rect: RECT,
+    dist: f32,
+    priority: u8,
+    dead: bool,
+    selected: bool,
+    colour: u32,
+    label: Option<String>,
+}
+
+struct LabelItem {
+    priority: u8,
+    dist: f32,
+    important: bool,
+    force: bool,
+    anchor_x: i32,
+    pref_y: i32,
+    alt_top_y: Option<i32>,
+    accent_col: u32,
+    text_col: u32,
+    fade: f32,
+    text: String,
+}
+
 unsafe fn render(g: &Game, h: HWND, s: &mut Surface, origin: POINT, full: bool, ents: &mut Vec<Ent>) {
     let mut old = std::mem::take(&mut s.drawn);
     for r in &old {
@@ -709,121 +1127,189 @@ unsafe fn render(g: &Game, h: HWND, s: &mut Surface, origin: POINT, full: bool, 
     s.drawn = old;
     let (w, hh) = (s.w as f32, s.h as f32);
     let k = (s.h / 540).max(1);
-    if mask() != 0 && let Some(cam) = camera(g) && let Some(at) = entities(g, ents) {
+    let clean = crate::director::clean_on();
+    if !clean && mask() != 0 && let Some(cam) = camera(g) && let Some(at) = entities(g, Some(&cam), ents) {
+        let range = RANGES[RANGE.load(Ordering::Relaxed) % 4];
         let loot_style = LOOT_STYLE.load(Ordering::Relaxed) % LOOT_STYLES.len();
         let box_style = BOX_STYLE.load(Ordering::Relaxed) % BOX_STYLES.len();
         let label_mode = LABELS.load(Ordering::Relaxed) % LABEL_MODES.len();
+        let selected_ped = crate::inspector::selected();
 
-        for l in LOOT_SEEN.lock().unwrap_or_else(|p| p.into_inner()).iter() {
-            let Some((x, y)) = project(&cam, l.pos) else { continue };
-            let (sx, sy) = (x * w, y * hh);
-            if !sx.is_finite() || !sy.is_finite() || sx < -w || sx > 2.0 * w || sy < -hh || sy > 2.0 * hh {
-                continue;
-            }
-            let (x, y) = (sx as i32, sy as i32);
-            if x < -64 || y < -64 || x > s.w + 64 || y > s.h + 64 {
-                continue;
-            }
-            let d = dot(sub(l.pos, at), sub(l.pos, at)).sqrt();
-            let rad = ((260.0 / d.clamp(4.0, 90.0)).clamp(10.0, 32.0) * k as f32) as i32;
-            let text_col = match loot_style {
+        let mut draw_loot: Vec<DrawLoot> = {
+            let guard = LOOT_SEEN.lock().unwrap_or_else(|p| p.into_inner());
+            guard
+                .iter()
+                .filter_map(|l| {
+                    let (x, y) = project(&cam, l.pos)?;
+                    let (sx, sy) = (x * w, y * hh);
+                    if !sx.is_finite() || !sy.is_finite() || sx < -64.0 || sx > w + 64.0 || sy < -64.0 || sy > hh + 64.0 {
+                        return None;
+                    }
+                    let d = sub(l.pos, at);
+                    let dist = dot(d, d).sqrt();
+                    let top_y = (loot_style == 2)
+                        .then(|| project(&cam, [l.pos[0], l.pos[1], l.pos[2] + 1.6]).map(|(_, ty)| (ty * hh) as i32))
+                        .flatten();
+                    Some(DrawLoot { x: sx as i32, y: sy as i32, top_y, dist, colour: l.colour, label: l.label.clone() })
+                })
+                .collect()
+        };
+        // Painter's order: furthest first, closest on top.
+        draw_loot.sort_by(|a, b| b.dist.total_cmp(&a.dist));
+
+        let mut draw_ents: Vec<DrawEnt> = {
+            let tags = TAGS.lock().unwrap_or_else(|p| p.into_inner());
+            ents.iter()
+                .filter_map(|e| {
+                    let mut tag = tags.as_ref().and_then(|t| t.get(&(e.ptr, e.generation))).copied().unwrap_or(0);
+                    if tag & MINE != 0 {
+                        return None;
+                    }
+                    let arch_hash = ptr_ok(e.arch).then(|| read::<u64>(e.arch + 0x60)).flatten();
+                    let animal = !e.vehicle && (tag & ANIMAL != 0 || arch_hash.is_some_and(is_animal));
+                    if animal {
+                        tag |= ANIMAL;
+                    }
+                    let rect = screen_box(&cam, e, w, hh, animal)?;
+                    let d = sub(e.pos, at);
+                    let dist = dot(d, d).sqrt();
+                    let selected = !e.vehicle && selected_ped == Some(e.ptr);
+                    let priority = entity_priority(e.vehicle, tag, selected);
+                    let colour = if selected && tag == 0 { 0x38f2c2 } else { palette(e.vehicle, tag) };
+                    let label = (label_mode != 2).then(|| {
+                        let vname = (label_mode == 0 && e.vehicle).then(|| arch_hash.and_then(vehicle_name)).flatten();
+                        format_entity_label(dist, e.vehicle, tag, selected, vname.as_deref(), label_mode)
+                    });
+                    Some(DrawEnt { rect, dist, priority, dead: tag & DEAD != 0, selected, colour, label })
+                })
+                .collect()
+        };
+        // Painter's order: dead & far first, close & high-priority threats on top.
+        draw_ents.sort_by(|a, b| a.dead.cmp(&b.dead).reverse().then_with(|| b.dist.total_cmp(&a.dist)).then_with(|| a.priority.cmp(&b.priority)));
+
+        let mut labels: Vec<LabelItem> = Vec::with_capacity(draw_loot.len() + draw_ents.len());
+
+        // Pass 1: draw loot markers and entity boxes back-to-front.
+        for l in &draw_loot {
+            let fade = distance_fade(l.dist, range, true, false);
+            let rad = ((260.0 / l.dist.clamp(4.0, 90.0)).clamp(10.0, 32.0) * k as f32) as i32;
+            let accent_col = match loot_style {
                 0 => {
-                    s.glow_disc(x, y, rad, 0xffb800, 0xfff0a0, 0.85);
-                    s.diamond(x, y, 4 * k, 0xffd84d, 0x1a1204);
+                    s.glow_disc(l.x, l.y, rad, 0xffb800, 0xfff0a0, 0.85 * fade);
+                    s.diamond(l.x, l.y, 4 * k, 0xffd84d, 0x1a1204, fade);
                     0xffe27a
                 }
                 1 => {
-                    s.glow_disc(x, y, rad, l.colour, 0xffffff, 0.72);
-                    s.diamond(x, y, 4 * k, l.colour, 0x0c1016);
+                    s.glow_disc(l.x, l.y, rad, l.colour, 0xffffff, 0.72 * fade);
+                    s.diamond(l.x, l.y, 4 * k, l.colour, 0x0c1016, fade);
                     l.colour
                 }
                 2 => {
-                    s.diamond(x, y, 4 * k, l.colour, 0x0c1016);
+                    let beam_h = l.top_y.map(|ty| (l.y - ty).clamp(16 * k, 88 * k)).unwrap_or((36 * k).min(rad * 2 + 12 * k));
+                    s.beacon(l.x, l.y, beam_h, k, l.colour, fade);
+                    s.glow_disc(l.x, l.y, (rad / 2).max(6 * k), l.colour, 0xffffff, 0.42 * fade);
+                    s.diamond(l.x, l.y, 4 * k, l.colour, 0x0c1016, fade);
                     l.colour
                 }
                 _ => {
-                    let r = RECT { left: x - 2 * k, top: y - 2 * k, right: x + 2 * k, bottom: y + 2 * k };
-                    s.stroke_seg(&r, l.colour, 0.95);
+                    let r = RECT { left: l.x - 2 * k, top: l.y - 2 * k, right: l.x + 2 * k, bottom: l.y + 2 * k };
+                    s.stroke_seg(&r, l.colour, 0.95 * fade);
                     l.colour
                 }
             };
             if label_mode != 2 {
-                let distance_label;
-                let lbl = if label_mode == 0 {
-                    distance_label = format!("{}  {d:.0} m", l.label);
-                    &distance_label
+                let text = if label_mode == 0 {
+                    format!("{} · {:.0} m", l.label, l.dist)
                 } else {
-                    &l.label
+                    l.label.clone()
                 };
-                s.text(x, y + 6 * k, lbl, text_col);
+                labels.push(LabelItem {
+                    priority: 4,
+                    dist: l.dist,
+                    important: true,
+                    force: false,
+                    anchor_x: l.x,
+                    pref_y: l.y + 6 * k,
+                    alt_top_y: Some(l.y - 22 * k),
+                    accent_col,
+                    text_col: lift_text_colour(accent_col),
+                    fade,
+                    text,
+                });
             }
         }
-        let tags = TAGS.lock().unwrap_or_else(|p| p.into_inner());
-        for e in ents.iter() {
-            let mut tag = tags.as_ref().and_then(|t| t.get(&(e.ptr, e.generation))).copied().unwrap_or(0);
-            if tag & MINE != 0 {
-                continue;
-            }
-            let arch_hash = ptr_ok(e.arch).then(|| read::<u64>(e.arch + 0x60)).flatten();
-            let animal = !e.vehicle && arch_hash.is_some_and(is_animal);
-            if animal {
-                tag |= ANIMAL;
-            }
-            let Some(r) = screen_box(&cam, e, w, hh, animal) else { continue };
-            let colour = palette(e.vehicle, tag);
+
+        for e in &draw_ents {
+            let fade = distance_fade(e.dist, range, e.priority >= 3, e.dead);
+            let r = &e.rect;
             match box_style {
-                0 => s.corners(&r, k, colour, false),
-                1 => s.corners(&r, k, colour, true),
-                2 => s.framed_box(&r, k, colour),
+                0 => s.corners(r, k, e.colour, false, fade),
+                1 => s.corners(r, k, e.colour, true, fade),
+                2 => s.framed_box(r, k, e.colour, fade),
                 _ => {
-                    let cx = r.left + (r.right - r.left) / 2;
-                    s.diamond(cx, r.top, 3 * k, colour, 0x0c1016);
+                    let cx = (r.left.max(0) + r.right.min(s.w)) / 2;
+                    s.diamond(cx, r.top.max(4), 3 * k, e.colour, 0x0c1016, fade);
                 }
             }
-            if label_mode != 2 {
-                let d = dot(sub(e.pos, at), sub(e.pos, at)).sqrt();
-                let mut l = format!("{d:.0} m");
-                if label_mode == 0 {
-                    for (bit, name) in [(POLICE, " police"), (HOSTILE, " hostile"), (DEAD, " dead"), (ANIMAL, " animal")] {
-                        if tag & bit != 0 {
-                            l += name;
-                        }
-                    }
-                } else {
-                    for (bit, name) in [(POLICE, " PD"), (HOSTILE, " !"), (DEAD, " x"), (ANIMAL, " pet")] {
-                        if tag & bit != 0 {
-                            l += name;
-                        }
-                    }
-                }
-                let cx = r.left + (r.right - r.left) / 2;
-                let below = s.text(cx, r.bottom + 2 * k, &l, colour);
-                if label_mode == 0
-                    && e.vehicle
-                    && let Some(n) = arch_hash.and_then(vehicle_name)
-                {
-                    s.text(cx, below.bottom + k, &n, colour);
-                }
+            if e.selected {
+                let cx = (r.left.max(0) + r.right.min(s.w)) / 2;
+                let ty = (r.top - 7 * k).max(6 * k);
+                s.diamond(cx, ty, 4 * k, 0x38f2c2, 0x0c1016, 1.0);
+            }
+            if let Some(text) = &e.label {
+                let cx = (r.left.max(0) + r.right.min(s.w)) / 2;
+                labels.push(LabelItem {
+                    priority: e.priority,
+                    dist: e.dist,
+                    important: e.priority >= 3 || e.dist < 25.0,
+                    force: e.selected,
+                    anchor_x: cx,
+                    pref_y: r.bottom.min(s.h) + 2 * k,
+                    alt_top_y: Some(r.top.max(0) - 2 * k),
+                    accent_col: e.colour,
+                    text_col: lift_text_colour(e.colour),
+                    fade,
+                    text: text.clone(),
+                });
+            }
+        }
+
+        // Pass 2: place labels in priority + nearest order with overlap avoidance.
+        labels.sort_by(|a, b| b.priority.cmp(&a.priority).then_with(|| a.dist.total_cmp(&b.dist)));
+        let mut placed: Vec<RECT> = Vec::with_capacity(labels.len());
+        for lbl in labels {
+            let (utf16, pw, ph, pad_x, pad_y, accent) = s.measure_pill(&lbl.text);
+            let left = lbl.anchor_x - pw / 2;
+            let pref = RECT { left, top: lbl.pref_y, right: left + pw, bottom: lbl.pref_y + ph };
+            let alt_top = lbl.alt_top_y.map(|ty| RECT { left, top: ty - ph, right: left + pw, bottom: ty });
+            if let Some(pos) = place_label_rect(pref, alt_top, (s.w, s.h), lbl.important, lbl.force, &placed) {
+                s.queue_pill(pos, utf16, pad_x, pad_y, accent, lbl.accent_col, lbl.text_col, lbl.fade);
+                placed.push(pos);
             }
         }
     }
-    if crate::scene::visible() && !crate::director::clean_on() && let Some(cam) = camera(g) {
+    if crate::scene::visible() && !clean && let Some(cam) = camera(g) {
         let (point, distance, index) = crate::scene::markers(g);
         let (cx, cy) = (s.w / 2, s.h / 2);
         let r = 6 * k;
-        s.corners(&RECT { left: cx - r, top: cy - r, right: cx + r, bottom: cy + r }, k, 0x66f5d2, false);
-        s.diamond(cx, cy, 2 * k, 0xefffff, 0x0c1016);
+        s.corners(&RECT { left: cx - r, top: cy - r, right: cx + r, bottom: cy + r }, k, 0x66f5d2, false, 1.0);
+        s.diamond(cx, cy, 2 * k, 0xefffff, 0x0c1016, 1.0);
         let caption = if crate::scene::carrying() {
             format!("{distance:.0} m   {}", crate::lang::tr("Open menu to place / Esc to cancel"))
-        } else { format!("{distance:.0} m") };
+        } else {
+            format!("{distance:.0} m")
+        };
         s.text(cx, cy + 10 * k, &caption, 0x66f5d2);
-        if let Some((x,y)) = point.and_then(|p| project(&cam,p))
-            && (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y) {
-            let (x,y) = ((x*w) as i32,(y*hh) as i32);
-            s.diamond(x, y, 4*k, 0xffcb70, 0x0c1016);
-            s.text(x, y - 21*k, &format!("#{index}"), 0xffcb70);
+        if let Some((x, y)) = point.and_then(|p| project(&cam, p))
+            && (0.0..=1.0).contains(&x)
+            && (0.0..=1.0).contains(&y)
+        {
+            let (x, y) = ((x * w) as i32, (y * hh) as i32);
+            s.diamond(x, y, 4 * k, 0xffcb70, 0x0c1016, 1.0);
+            s.text(x, y - 21 * k, &format!("#{index}"), 0xffcb70);
         }
     }
+    s.flush_text();
     let dirty = if full { Some(RECT { left: 0, top: 0, right: s.w, bottom: s.h }) } else { union(previous.into_iter().chain(s.drawn.iter().copied())) };
     let Some(mut dirty) = dirty else { return };
     dirty = RECT { left: dirty.left.max(0), top: dirty.top.max(0), right: dirty.right.min(s.w), bottom: dirty.bottom.min(s.h) };
@@ -872,7 +1358,7 @@ fn run(g: Game) {
             while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
                 DispatchMessageW(&msg);
             }
-            let on = (mask() != 0 || (crate::scene::visible() && !crate::director::clean_on())) && crate::game_focused();
+            let on = !crate::director::clean_on() && (mask() != 0 || crate::scene::visible()) && crate::game_focused();
             if !on {
                 if shown {
                     ShowWindow(h, SW_HIDE);
@@ -895,6 +1381,7 @@ fn run(g: Game) {
                 }
                 continue;
             };
+            let frame_t = Instant::now();
             let mut r: RECT = std::mem::zeroed();
             GetClientRect(gw, &mut r);
             if IsIconic(gw) != 0 || r.right <= 0 || r.bottom <= 0 {
@@ -921,7 +1408,8 @@ fn run(g: Game) {
                     shown = true;
                 }
             }
-            if !crate::nap(Duration::from_millis(15)) {
+            let wait = Duration::from_millis(14).saturating_sub(frame_t.elapsed()).max(Duration::from_millis(2));
+            if !crate::nap(wait) {
                 break;
             }
         }
@@ -954,7 +1442,20 @@ pub fn command(g: &Game, a: &[&str]) -> String {
             let t = TAGS.lock().unwrap_or_else(|p| p.into_inner());
             let n = |bit: u8| t.as_ref().map_or(0, |t| t.values().filter(|&&v| v & bit != 0).count());
             let loot: Vec<String> = LOOT_SEEN.lock().unwrap_or_else(|p| p.into_inner()).iter().map(|l| l.label.clone()).collect();
-            format!("{} / {}: {} classified, police {}, hostile {}, dead {}, mine {}; loot {}: {}", label(), range_label(), t.as_ref().map_or(0, HashMap::len), n(POLICE), n(HOSTILE), n(DEAD), n(MINE), loot.len(), loot.join(", "))
+            format!(
+                "{} / {}: {} classified, police {}, hostile {}, ally {}, armed {}, dead {}, mine {}; loot {}: {}",
+                label(),
+                range_label(),
+                t.as_ref().map_or(0, HashMap::len),
+                n(POLICE),
+                n(HOSTILE),
+                n(ALLY),
+                n(ARMED),
+                n(DEAD),
+                n(MINE),
+                loot.len(),
+                loot.join(", ")
+            )
         }
     }
 }
@@ -972,7 +1473,12 @@ struct Loot {
 
 static LOOT_SEEN: Mutex<Vec<Loot>> = Mutex::new(Vec::new());
 
-fn loot_kind(weapon: bool, hash: u64) -> Option<(String, u32)> {
+fn arch_max_dim(arch: u64) -> Option<f32> {
+    let (lo, hi) = arch_bounds(arch)?;
+    Some((hi[0] - lo[0]).max(hi[1] - lo[1]).max(hi[2] - lo[2]))
+}
+
+fn loot_kind(weapon: bool, hash: u64, arch: u64) -> Option<(String, u32)> {
     static WEAPONS: OnceLock<HashMap<u64, String>> = OnceLock::new();
     static PROPS: OnceLock<HashMap<u64, (&'static str, u32)>> = OnceLock::new();
     let names = |file: &str| -> Vec<(u64, String, f32)> {
@@ -989,19 +1495,31 @@ fn loot_kind(weapon: bool, hash: u64) -> Option<(String, u32)> {
             .collect()
     };
     if weapon {
-        let name = WEAPONS.get_or_init(|| names("weapon-models.txt").into_iter().map(|(h, n, _)| (h, n)).collect()).get(&hash);
-        return weapon_label(name.map(String::as_str)).map(|l| (l, 0xff7406));
+        let from_file = WEAPONS.get_or_init(|| names("weapon-models.txt").into_iter().map(|(h, n, _)| (h, n)).collect()).get(&hash).map(String::as_str);
+        let fallback = from_file.or_else(|| {
+            let wn = crate::props::world_name(hash);
+            (!wn.is_empty()).then_some(wn)
+        });
+        return weapon_label(fallback).map(|l| (l, 0xff7406));
     }
-    PROPS
-        .get_or_init(|| {
-            names("names.txt")
-                .into_iter()
-                .filter(|(_, _, size)| *size < 1.0)
-                .filter_map(|(h, n, _)| prop_label(&n).map(|l| (h, l)))
-                .collect()
-        })
-        .get(&hash)
-        .map(|&(l, c)| (l.to_string(), c))
+    let table = PROPS.get_or_init(|| {
+        names("names.txt")
+            .into_iter()
+            .filter(|(_, _, size)| *size < 1.0)
+            .filter_map(|(h, n, _)| prop_label(&n).map(|l| (h, l)))
+            .collect()
+    });
+    if let Some(&(l, c)) = table.get(&hash) {
+        return Some((l.to_string(), c));
+    }
+    let wn = crate::props::world_name(hash);
+    if !wn.is_empty()
+        && let Some((l, c)) = prop_label(wn)
+        && arch_max_dim(arch).is_some_and(|d| d > 0.0 && d < 1.0)
+    {
+        return Some((l.to_string(), c));
+    }
+    None
 }
 
 fn weapon_label(name: Option<&str>) -> Option<String> {
@@ -1017,6 +1535,16 @@ fn weapon_label(name: Option<&str>) -> Option<String> {
         "mg" => "MG",
         "lr" => "launcher",
         "tr" => "rifle",
+        "preset" => {
+            return match t.get(1).copied() {
+                Some("handgun" | "pistol") => Some("pistol".into()),
+                Some("shotgun") => Some("shotgun".into()),
+                Some("rifle" | "ar") => Some("rifle".into()),
+                Some("smg") => Some("SMG".into()),
+                Some("sniper") => Some("sniper".into()),
+                _ => Some("weapon".into()),
+            };
+        }
         "ex" => return Some(t.get(1).copied().unwrap_or("throwable").to_string()),
         "me" => return Some(t.get(1).copied().unwrap_or("melee").to_string()),
         "ammo" => return Some("ammo".into()),
@@ -1026,6 +1554,15 @@ fn weapon_label(name: Option<&str>) -> Option<String> {
 }
 
 fn prop_label(n: &str) -> Option<(&'static str, u32)> {
+    const SKIP_PREFIX: [&str; 11] = ["veg_", "prefab_", "lo_", "ss_", "id_", "sn_", "nb_", "ma_", "mint_", "ex_", "int_"];
+    const SKIP_PART: [&str; 24] = [
+        "seaweed", "slod", "scrap_pickup", "wreck_pickup", "w_pickup_", "pickup_bed", "bootmesh",
+        "druglab", "cashdepot", "drugtrip", "trolley", "trophy", "counter", "empty", "chair",
+        "bucket", "bin_", "scale", "spoon", "spatula", "pestle", "blender", "bowl", "pan_",
+    ];
+    if SKIP_PREFIX.iter().any(|p| n.starts_with(p)) || SKIP_PART.iter().any(|p| n.contains(p)) {
+        return None;
+    }
     let has = |ws: &[&str]| ws.iter().any(|w| n.contains(w));
     if has(&["cash", "money", "dollar", "banknote"]) {
         Some(("cash", 0x40ff60))
@@ -1040,7 +1577,8 @@ fn prop_label(n: &str) -> Option<(&'static str, u32)> {
 
 fn loot_scan(g: &Game) {
     let ptr = |a: u64| read::<u64>(a).filter(|&v| ptr_ok(v)).unwrap_or(0);
-    let Some(at) = crate::game::player_ped(g).ok().and_then(crate::game::world_position) else { return };
+    let Some(player_pos) = crate::game::player_ped(g).ok().and_then(crate::game::world_position) else { return };
+    let at = scan_origin(g, player_pos, None);
     let range = RANGES[RANGE.load(Ordering::Relaxed) % 4];
     let pool = ptr(g.base + g.build.offsets.entity_pools + OBJECT_POOL * 8);
     if pool == 0 {
@@ -1053,6 +1591,7 @@ fn loot_scan(g: &Game) {
     let Some(fl) = read_bytes(flags, cap as usize * 4) else { return };
     let fl: Vec<u32> = fl.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
     let weapon_vt = g.base + g.build.offsets.weapon_model_vt;
+    let range2 = range * range;
     let mut found: Vec<(f32, usize, u32, u64, [f32; 3], String, u32)> = Vec::new();
     const BLOCK: usize = 64;
     for b0 in (0..fl.len()).step_by(BLOCK) {
@@ -1067,8 +1606,9 @@ fn loot_scan(g: &Game) {
             }
             let e = &buf[i * elem as usize..][..0x80];
             let pos = unpack(e, 0x70);
-            let d2 = dot(sub(pos, at), sub(pos, at));
-            if !(d2 <= range * range) {
+            let d = sub(pos, at);
+            let d2 = dot(d, d);
+            if !(d2 <= range2) {
                 continue;
             }
             let arch = u64::from_le_bytes(e[0x20..0x28].try_into().unwrap());
@@ -1076,7 +1616,7 @@ fn loot_scan(g: &Game) {
                 continue;
             }
             let (Some(vt), Some(hash)) = (read::<u64>(arch), read::<u64>(arch + 0x60)) else { continue };
-            if let Some((label, colour)) = loot_kind(vt == weapon_vt, hash) {
+            if let Some((label, colour)) = loot_kind(vt == weapon_vt, hash, arch) {
                 found.push((d2, b0 + i, fl[b0 + i], storage + (b0 + i) as u64 * elem, pos, label, colour));
             }
         }
@@ -1109,32 +1649,142 @@ fn loot_scan(g: &Game) {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    fn test_cam() -> Cam {
+        Cam {
+            right: [1.0, 0.0, 0.0],
+            fwd: [0.0, 1.0, 0.0],
+            up: [0.0, 0.0, 1.0],
+            pos: [0.0, 0.0, 0.0],
+            t: (60.0f32.to_radians() / 2.0).tan(),
+            aspect: 16.0 / 9.0,
+        }
+    }
+
     #[test]
     fn previous_bounds_cover_moved_and_disappearing_markers() {
-        let rect = |x| super::RECT { left: x, top: -x, right: x + 5, bottom: 10 - x };
+        let rect = |x| RECT { left: x, top: -x, right: x + 5, bottom: 10 - x };
         let old = [rect(2), rect(20)];
         let new = [rect(-10), rect(50)];
-        let bounds = |r: super::RECT| (r.left, r.top, r.right, r.bottom);
+        let bounds = |r: RECT| (r.left, r.top, r.right, r.bottom);
         for i in 0..=2 {
             for j in 0..=2 {
-                let prev = super::union(old[..i].iter().copied());
-                let combined = super::union(prev.into_iter().chain(new[..j].iter().copied()));
-                let expected = super::union(old[..i].iter().chain(&new[..j]).copied());
+                let prev = union(old[..i].iter().copied());
+                let combined = union(prev.into_iter().chain(new[..j].iter().copied()));
+                let expected = union(old[..i].iter().chain(&new[..j]).copied());
                 assert_eq!(combined.map(bounds), expected.map(bounds));
             }
         }
     }
+
     #[test]
     fn loot_labels() {
-        use super::{prop_label, weapon_label};
         assert_eq!(weapon_label(Some("w_pi_duke_01")).as_deref(), Some("pistol (duke)"));
         assert_eq!(weapon_label(Some("w_ar_kozlov_01_mag_01")), None);
         assert_eq!(weapon_label(Some("w_ammo_9mm_01")).as_deref(), Some("ammo"));
         assert_eq!(weapon_label(Some("w_me_knife_01")).as_deref(), Some("knife"));
         assert_eq!(weapon_label(Some("w_kit_binoculars_01")), None);
+        assert_eq!(weapon_label(Some("w_preset_handgun_small_01")).as_deref(), Some("pistol"));
+        assert_eq!(weapon_label(Some("w_preset_shotgun_short_01")).as_deref(), Some("shotgun"));
         assert_eq!(weapon_label(None).as_deref(), Some("weapon"));
         assert_eq!(prop_label("prop_am_com_cash_pile_pocket_01d").map(|x| x.0), Some("cash"));
         assert_eq!(prop_label("prop_am_com_drugs_coke_bagged_07a").map(|x| x.0), Some("drugs"));
+        assert_eq!(prop_label("prop_am_com_pills_bottle_04a").map(|x| x.0), Some("drugs"));
         assert_eq!(prop_label("prop_chair_01"), None);
+        assert_eq!(prop_label("veg_weed_hanging_01"), None);
+        assert_eq!(prop_label("prefab_am_seaweed_cluster_medium_01"), None);
+        assert_eq!(prop_label("prop_am_scrap_pickup_bed_01a"), None);
+        assert_eq!(prop_label("prop_am_wreck_pickup_duneloader_01a"), None);
+        assert_eq!(prop_label("prop_am_cash_counter_01a"), None);
+        assert_eq!(prop_label("prop_am_drug_bag_empty_01a"), None);
+    }
+
+    #[test]
+    fn cuboid_projection_clips_near_plane_instead_of_dropping_close_vehicles() {
+        let cam = test_cam();
+        let id = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        // A 4 m long car parked 1.5 m ahead and offset to the right: rear corners are behind camera (y = -0.5),
+        // front corners are in front (y = +3.5). Previously this vanished completely.
+        let r = project_cuboid(&cam, [2.2, 1.5, 0.0], id, [-0.9, -2.0, -0.7], [0.9, 2.0, 0.8], 1920.0, 1080.0, None);
+        let r = r.expect("partially behind near plane should still project");
+        assert!(r.right > r.left && r.bottom > r.top);
+        assert!(r.left < 1920 && r.right > 0);
+        // Completely behind camera must still return None.
+        let behind = project_cuboid(&cam, [0.0, -5.0, 0.0], id, [-1.0, -1.0, -1.0], [1.0, 1.0, 1.0], 1920.0, 1080.0, None);
+        assert!(behind.is_none());
+    }
+
+    #[test]
+    fn label_placement_avoids_overlap_and_respects_priority() {
+        let placed = [RECT { left: 100, top: 200, right: 200, bottom: 220 }];
+        // Low-priority overlapping label is skipped cleanly.
+        let low = place_label_rect(RECT { left: 110, top: 205, right: 210, bottom: 225 }, None, (1920, 1080), false, false, &placed);
+        assert!(low.is_none());
+        // Important label moves to its alternate top slot when bottom collides.
+        let high = place_label_rect(
+            RECT { left: 110, top: 205, right: 210, bottom: 225 },
+            Some(RECT { left: 110, top: 120, right: 210, bottom: 140 }),
+            (1920, 1080),
+            true,
+            false,
+            &placed,
+        )
+        .expect("important label should relocate");
+        assert_eq!(high.top, 120);
+        // Important label without alt_top nudges below the blocking label.
+        let nudged = place_label_rect(RECT { left: 110, top: 205, right: 210, bottom: 225 }, None, (1920, 1080), true, false, &placed)
+            .expect("important label should nudge down");
+        assert!(nudged.top >= 222);
+        // Clamps neatly inside viewport edges.
+        let clamped = place_label_rect(RECT { left: -40, top: 1070, right: 60, bottom: 1090 }, None, (1920, 1080), false, false, &[])
+            .expect("non-overlapping label should clamp inside viewport");
+        assert_eq!(clamped.left, 4);
+        assert_eq!(clamped.bottom, 1076);
+    }
+
+    #[test]
+    fn premultiplied_blend_preserves_invariants() {
+        for &alpha in &[0.05f32, 0.25, 0.5, 0.85, 0.99] {
+            let sa = (alpha * 255.0).round() as u32;
+            let inv = 255 - sa;
+            let col = 0x3b82f6u32;
+            let sr = (((col >> 16) & 0xff) * sa + 127) / 255;
+            let sg = (((col >> 8) & 0xff) * sa + 127) / 255;
+            let sb = ((col & 0xff) * sa + 127) / 255;
+            let src_premul = (sa << 24) | (sr << 16) | (sg << 8) | sb;
+            let over_empty = premul_blend_pixel(0, sa, inv, sr, sg, sb, src_premul);
+            assert_eq!(over_empty, src_premul);
+            let over_existing = premul_blend_pixel(over_empty, sa, inv, sr, sg, sb, src_premul);
+            let oa = (over_existing >> 24) & 0xff;
+            assert!(oa >= sa && oa <= 255);
+            assert!(((over_existing >> 16) & 0xff) <= oa);
+            assert!(((over_existing >> 8) & 0xff) <= oa);
+            assert!((over_existing & 0xff) <= oa);
+        }
+    }
+
+    #[test]
+    fn distance_fade_and_text_lift_keep_readability() {
+        assert_eq!(distance_fade(10.0, 100.0, false, false), 1.0);
+        assert!(distance_fade(100.0, 100.0, true, false) > distance_fade(100.0, 100.0, false, false));
+        assert!(distance_fade(50.0, 100.0, false, true) < distance_fade(50.0, 100.0, false, false));
+        // Dark blue police colour lifts significantly for readable text.
+        let lifted = lift_text_colour(0x2563eb);
+        assert!(((lifted >> 16) & 0xff) > 0x25);
+        assert!(((lifted >> 8) & 0xff) > 0x63);
+    }
+
+    #[test]
+    fn entity_labels_format_cleanly() {
+        assert_eq!(format_entity_label(42.3, true, 0, false, Some("Banshee"), 0), "Banshee · 42 m");
+        assert_eq!(format_entity_label(18.0, true, POLICE, false, Some("Cruiser"), 0), "Cruiser · Police · 18 m");
+        assert_eq!(format_entity_label(25.0, true, DEAD, false, Some("Banshee"), 0), "Banshee · Wrecked · 25 m");
+        assert_eq!(format_entity_label(12.0, false, POLICE | HOSTILE, false, None, 0), "Police · Hostile · 12 m");
+        assert_eq!(format_entity_label(9.0, false, ALLY, false, None, 0), "Ally · 9 m");
+        assert_eq!(format_entity_label(15.0, false, ARMED, false, None, 0), "Armed · 15 m");
+        assert_eq!(format_entity_label(7.0, false, 0, true, None, 0), "Selected · 7 m");
+        assert_eq!(format_entity_label(12.0, false, POLICE | HOSTILE, false, None, 1), "12m PD !");
+        assert_eq!(format_entity_label(9.0, false, ALLY, false, None, 1), "9m A");
     }
 }
