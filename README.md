@@ -24,10 +24,6 @@
   <a href="https://fluxer.gg/9HgAOUcb">
     <img src="https://img.shields.io/badge/FLUXER-JOIN%20COMMUNITY-4641d9?style=for-the-badge&labelColor=0e1117" alt="Join MKTrainerVI on Fluxer" height="32">
   </a>
-  &nbsp;
-  <a href="https://ko-fi.com/mikakod">
-    <img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support MKTrainerVI on Ko-fi" height="32">
-  </a>
 </p>
 
 <p>
@@ -160,7 +156,7 @@ Switch palettes live in-game under **Settings > Appearance > Theme** (saved auto
 | **World** | **ESP** (`Mode`, `ESP Range`, `ESP Box Style`, `Loot Style`, `ESP Colours`, `Box Proportions`, `ESP Labels`) · **Weather & Time** (Weather, Time of Day, Date, Time Flow, Rain, Sea State, Lightning, Freeze Time, Slow Motion) · **Population** (People & Traffic density, Aggressive Traffic) · **Chaos** (Riot, Killable Story NPCs, Kill Nearby NPCs, Ignite Nearby NPCs, Ignition Range, Clear Area) · **Scene Editor (Experimental)** (camera placement, transforms, undo/redo and saved scenes) · Props & Buildings (auto-harvested, searchable, with Recents) · **Story & Missions** (Skip Checkpoint, Auto-Skip Checkpoint on Fail, Skip Cutscenes) · Reveal Map (permanent, confirm twice) |
 | **NPCs** | Quick Pick · NPC Model · Spawn NPC (`Spawn Count` 1 / 10 / 20) + Recents · Spawn Enemies · 10 Saved NPC slots · Copy Nearest NPC · **Nearby Outfits** (cycle outfits or remove and restore items) · **Crowd Outfits** (change clothing for nearby adult NPCs in a chosen range; remove all, remove next piece or restore) · **Bodyguards** (Bodyguard Count 1 / 2 / 3 / 5, Spawn, Dismiss, Bare Outfits) · Nearby NPCs · **NPC Inspector** (select a nearby NPC; freeze / flee / attack / play as / clone / delete / redress — Play As refuses mission & story cast) · **NPC Clothes Catalog** inside NPC Inspector (Gender Filter, Category, Clothing Item) · **Scenarios** (shipped scenario anims on you or selected NPC; `PgUp`/`PgDn` jumps 10) · Delete Spawned NPCs. Release builds ship embedded ped catalogs; a player-side `peds.cache.txt` in the settings folder overrides or extends them. |
 | **Radio** | Station · Now Playing · Duration · **Custom Radio (Experimental)** (Local Folder, Spotify Desktop, Status, Open Music Folder, Choose Music Folder, 3D Exterior Audio, Jam Style) · Radio with Engine Off · Find Song · **Playback** (Next / Previous Song, Restart Track, Back / Forward 15s, Repeat) · **Stations** (Next / Previous Station, Skip Station 30s, Freeze Station, Nearest Car Radio) · **Music Library** (Saved Tracks, Save Current Track) · Radio On / Off |
-| **Settings** | Language (17 built-in, auto-detected) · **Appearance** (Theme, Menu Position, Menu Scale, Menu Opacity, Button Icons) · **Input & Controls** (Controller, Use Controller Now, Alt + Mouse, Gameplay Prompts, First-Time Help) · **Hotkeys** (42 bindings in total) · **Recording & Privacy** (Streamer Mode, Clean Recording Mode) · **About** (Version, Author, License, Launcher, Build, Credits, interactive GitHub & Ko-fi links) · Turn Off All Cheats · Reset Everything · Unload MKTrainerVI *(plus an **Update** row when a newer GitHub release is detected on launch)* |
+| **Settings** | Language (17 built-in, auto-detected) · **Appearance** (Theme, Menu Position, Menu Scale, Menu Opacity, Button Icons) · **Input & Controls** (Controller, Use Controller Now, Alt + Mouse, Gameplay Prompts, First-Time Help) · **Hotkeys** (42 bindings in total) · **Recording & Privacy** (Streamer Mode, Clean Recording Mode) · **About** (Version, Author, License, Launcher, Build, Credits, interactive GitHub link) · Turn Off All Cheats · Reset Everything · Unload MKTrainerVI *(plus an **Update** row when a newer GitHub release is detected on launch)* |
 
 </details>
 
@@ -467,7 +463,7 @@ Opening the phone with `D-pad Up` can temporarily show your character in third p
 2. Check your compatibility layer's camera settings and turn off its first-person mode too. Check the layer's key bindings before pressing `F7` or `F10`, since the shortcut varies.
 3. Open and close the phone again on foot. If the view stays in third person, enable first person in just one place and repeat the test.
 
-If it still happens with both off, include your launcher, camera settings and the steps that trigger it when [reporting the issue](#community--support).
+If it still happens with both off, include your launcher, camera settings and the steps that trigger it when [reporting the issue](#community).
 
 **Why do I stay in first person after getting out of a car?**
 
@@ -581,10 +577,9 @@ flowchart LR
 - **License:** [GPL-3.0-or-later](LICENSE) · See [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for full third-party notices and license texts.
 - **Copyright (C) 2026 mikakod and contributors.**
 
-## Community & Support
+## Community
 
 - Join the **MKTrainerVI** community on **[Fluxer](https://fluxer.gg/9HgAOUcb)** for updates, questions, and feedback.
-- If you'd like to support future updates and more mods like this, you can buy me a coffee on **[Ko-fi](https://ko-fi.com/mikakod)**.
 
 > [!NOTE]
 > **Using or adapting this code?** MKTrainerVI is created by **mikakod** and contributors under **GPL-3.0-or-later**. Keep all author credits and notices — including **worldsmith by worldsmithh**, **Kerosene**, **openrage**, and **gtadb.org** — release your changes under the same license, and see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for full terms.

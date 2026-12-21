@@ -899,7 +899,7 @@ const SECTIONS: [(&str, &str, &[usize]); 62] = [
     ("Police & Combat", "Hotkeys for Clear Wanted, Never Wanted, Instant Escape, Give Weapons, Infinite Ammo, No Reload, Kill Nearby NPCs, Ignite Nearby NPCs, and Clear Area", &[104, 156, 157, 158, 202, 203, 204, 285, 205]),
     ("Radio", "Hotkeys for Next Song, Previous Song, Next Station, Previous Station, Radio On / Off, and Save Current Track", &[153, 154, 197, 198, 199, 200]),
     // 42..43: about and custom radio
-    ("About", "Version, Author, License, Launcher, Build, Credits, GitHub, Support on Ko-fi", &[213, 214, 215, 216, 217, 218, 219, 220]),
+    ("About", "Version, Author, License, Launcher, Build, Credits, GitHub", &[213, 214, 215, 216, 217, 218, 219]),
     ("Custom Radio", "Source, Status, Volume, Shuffle, Subfolders, Spatial Audio, Jam Style, Rescan Folder, Open Music Folder, Choose Music Folder", &[221, 297, 222, 223, 224, 225, 228, 227, 298, 299]),
     // 44..46: scene editor
     ("Scene Editor", "Place objects with the camera, edit transforms and save scenes", &[236, 237, 238, 239, SUB + 45, 240, 241, 242, 243, SUB + 46, TOGGLE + 35, 246]),
@@ -1027,8 +1027,8 @@ const ROOT: [&str; 300] = [
     "Use Controller Now",
     // 212
     "Find Location",
-    // 213..=220: Settings > About
-    "Version", "Author", "License", "Launcher", "Build", "Credits", "GitHub", "Support on Ko-fi",
+    // 213..=219: Settings > About (220 retired)
+    "Version", "Author", "License", "Launcher", "Build", "Credits", "GitHub", "(retired)",
     // 221..=227: Radio > Custom Radio
     "Source", "Volume", "Shuffle", "Subfolders", "Spatial Audio", "(retired)", "Rescan Folder",
     // 228: Radio > Custom Radio > Jam Style
@@ -1204,7 +1204,6 @@ fn forward_distance_presets() {
 }
 
 const GITHUB_URL: &str = "https://github.com/mikakod/MKTrainerVI";
-const KOFI_URL: &str = "https://ko-fi.com/mikakod";
 
 fn about_version() -> &'static str {
     concat!("v", env!("CARGO_PKG_VERSION"))
@@ -1235,7 +1234,6 @@ fn open_url(url: &str, name: &str) -> String {
         log!("about: opened {url}");
         match name {
             "GitHub" => tr("Opened GitHub in browser").to_string(),
-            "Ko-fi" => tr("Opened Ko-fi in browser").to_string(),
             "Releases" => tr("Opened Releases in browser").to_string(),
             _ => format!("Opened {name} in browser"),
         }
@@ -2363,7 +2361,6 @@ fn row_label(m: &Menu, r: &Row) -> String {
             217 => format!("{}: {}", tr(ROOT[217]), tr(about_build())),
             218 => format!("{}: WorldSmith, Kerosene, openrage, gtadb.org", tr(ROOT[218])),
             219 => format!("{}: github.com/mikakod/MKTrainerVI", tr(ROOT[219])),
-            220 => format!("{}: ko-fi.com/mikakod", tr(ROOT[220])),
             221 => crate::custom_radio::mode_line(),
             297 => crate::custom_radio::status_line(),
             222 => crate::custom_radio::volume_line(),
@@ -2940,7 +2937,6 @@ fn run_action_inner(g: &Game, i: usize, defer: bool, section: Option<usize>) -> 
         213..=217 => format!("MKTrainerVI {} ({}) — {}", about_version(), tr(about_build()), crate::host::host().display_name()),
         218 => "WorldSmith, Kerosene, openrage, gtadb.org (CC BY 4.0)".into(),
         219 => open_url(GITHUB_URL, "GitHub"),
-        220 => open_url(KOFI_URL, "Ko-fi"),
         UPDATE => {
             dismiss_update_toast();
             open_url(crate::updater::RELEASES_URL, "Releases")
@@ -5518,7 +5514,6 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             217 => "Release builds embed the shipped spawn, location, clothing, and radio catalogs",
             218 => "Built with WorldSmith, Kerosene, openrage, and gtadb.org (CC BY 4.0)",
             219 => "Enter: open github.com/mikakod/MKTrainerVI in your default browser",
-            220 => "Enter: open ko-fi.com/mikakod in your default browser to support development",
             221 => "Custom Radio source on WKTT: Off, Local Folder (music/ beside DLL), or Spotify Desktop",
             222 => "Custom Radio master volume (0% to 100%)",
             223 => "Shuffle local music folder playlist",
@@ -6276,7 +6271,6 @@ fn prepare_menu_frame(client_h: i32) -> MenuFrame {
                 &Row::Action(217) => (is_sel, tr(ROOT[217]).to_string(), Tail::Aside(tr(about_build()).to_string()), false, false),
                 &Row::Action(218) => (is_sel, tr(ROOT[218]).to_string(), Tail::Aside("WorldSmith, Kerosene, openrage, gtadb.org".to_string()), false, false),
                 &Row::Action(219) => (is_sel, tr(ROOT[219]).to_string(), Tail::Aside("github.com/mikakod/MKTrainerVI".to_string()), false, false),
-                &Row::Action(220) => (is_sel, tr(ROOT[220]).to_string(), Tail::Aside("ko-fi.com/mikakod".to_string()), false, false),
                 _ => {
                     let (l, t) = row_view(row_label(&m, r));
                     (is_sel, l, t, glow(r), false)
@@ -9025,7 +9019,8 @@ mod tests {
         assert_eq!((SECTIONS[32].0, chain(32)), ("Known Locations", vec![3, 32]));
         assert_eq!((SECTIONS[33].0, chain(33)), ("NPC Clothes Catalog", vec![7, 30, 33]));
         assert_eq!((SECTIONS[42].0, chain(42)), ("About", vec![10, 42]));
-        assert!((213..=220).all(|i| all.contains(&i)));
+        assert!((213..=219).all(|i| all.contains(&i)));
+        assert!(!all.contains(&220));
         assert!(SECTIONS[8].2.contains(&78));
         assert!(SECTIONS[17].2.contains(&72) && !SECTIONS[14].2.contains(&72));
         assert!(SECTIONS[4].2.contains(&(TOGGLE + 37)) && SECTIONS[4].2.contains(&(TOGGLE + 10)));

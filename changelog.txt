@@ -1,5 +1,11 @@
 MKTrainerVI
 
+0.2.1
+- ESP classification — Bodyguards now highlight as allies, armed NPCs stand out from unarmed bystanders, wrecked vehicles are marked distinctly from drivable ones, and the ped selected in NPC Inspector gets a mint highlight and overhead marker.
+- ESP readability — Distant and dead targets fade smoothly behind nearby threats so close dangers stay on top. Label pills avoid overlapping one another, relocate important callouts above their box when crowded, and combine vehicle names, status, and distance onto a single cleaner pill.
+- ESP loot and beacons — Loot detection now uses the embedded world catalog with cleaner filtering to cut down false positives from decorative props and furniture, recognizes additional dropped weapon presets, and draws vertical light beams in Beacon style.
+- Fixes — Close vehicles and entities partially beside the camera no longer vanish before leaving view, ESP scans around the Free Camera while Free Camera is active, Glow Corners now hugs the bracket edges cleanly, and Clean Recording Mode hides ESP and clears cached markers immediately.
+
 0.2.0
 - Active Effects — See a live count on the main menu and turn off effects individually, including fitness controls for each character and skill. Pin Turn Off All Cheats or open it from Settings to clear gameplay overrides while keeping your training history, themes, hotkeys and saved items.
 - Garage delivery — Call Vehicle from Garage now brings you a temporary copy. Your active car and garage records stay in place. Automatic parking is disabled. Back up your save before using Remove Owned Car. Permanent removal can stop partway through.
@@ -70,7 +76,7 @@ MKTrainerVI
 - Added Searchable Teleport Locations under Teleport > Locations > Find Location (also opens directly via Tab inside Teleport > Locations), with Recent locations and search by name, region, district, or category.
 - Added live in-game harvesting and persistent caching (props.cache.txt / buildings.cache.txt) for World > Props and World > Buildings, grouped by size with search and Recent lists.
 - Streamlined menu layout: flattened Props and Buildings into World and special ammo into Weapons, grouped Bodyguards into a submenu under People, surfaced Back to Yourself in Character, and moved Autopilot into Vehicles > Controls.
-- Added inline dim-reason hints on unavailable rows, Left / Right cycling on picker rows (Location Region, Clothes Category, NPC Inspector, Nearby People, Bodyguards), and Settings > About (Version, Author, License, detected Launcher, Build type, Credits, and interactive GitHub and Ko-fi links).
+- Added inline dim-reason hints on unavailable rows, Left / Right cycling on picker rows (Location Region, Clothes Category, NPC Inspector, Nearby People, Bodyguards), and Settings > About (Version, Author, License, detected Launcher, Build type, Credits, and an interactive GitHub link).
 - Stability & fixes: fixed Kill Nearby NPCs and Clear Area (previously non-functional — Kill Nearby NPCs now kills up to 60 nearby peds with health-component checks while protecting story cast, mission peds, bodyguards, and your vehicle's occupants, and Clear Area was rewritten with safe native entity deletion); turning First Person off now reliably returns to your previous third-person camera; holding Backspace to clear search text no longer exits search or kicks you back to the main menu (2-second erase guard).
 
 0.0.22
