@@ -158,7 +158,11 @@ impl View {
     }
 
     pub fn ready(&self) -> bool {
-        !self.blocked && self.checks.iter().all(|c| matches!(c, Check::Match | Check::Override | Check::Inactive))
+        // CurrentLevel stats and ped ranks are mirrors. The physique record and
+        // character attributes are the values that have to match before an edit.
+        !self.blocked && self.checks.iter().enumerate().all(|(i, c)| {
+            matches!(i, 1..=3 | 8..=11) || matches!(c, Check::Match | Check::Override | Check::Inactive)
+        })
     }
 
     fn observe(&mut self, mut live: Live, mirrors: Mirrors) {
@@ -192,7 +196,7 @@ impl View {
         // A single read cannot establish a reference. This only establishes
         // session consistency, never the original values of a saved game.
         if self.base.is_none() && same && checks.iter().enumerate().all(|(i,c)|
-            matches!(i,4|5) || matches!(c,Match|Inactive)) {
+            matches!(i, 1..=5 | 8..=11) || matches!(c,Match|Inactive)) {
             self.base = s.base_caps();
             self.expected = self.base;
         }
@@ -563,6 +567,18 @@ mod tests {
         v.observe(live,mirrors(s));
         assert_eq!(v.checks[4],Unknown);
         v.observe(live,mirrors(s));
+        assert!(v.ready());
+        let mut lagged = mirrors(s);
+        lagged.ped.as_mut().unwrap()[1] = Some(0);
+        v.observe(live,lagged);
+        v.observe(v.live.unwrap(),lagged);
+        assert_eq!(v.checks[9],Mismatch);
+        assert!(v.ready());
+        let mut levels = mirrors(s);
+        levels.levels[0] = Some(3);
+        v.observe(live,levels);
+        v.observe(v.live.unwrap(),levels);
+        assert_eq!(v.checks[1],Mismatch);
         assert!(v.ready());
         let mut m = mirrors(s);
         m.levels[0] = Some(3);

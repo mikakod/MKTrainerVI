@@ -1717,6 +1717,25 @@ pub(crate) fn apply_vehicle_preset(g: &Game, car: VehicleId, name: u32) -> usize
     install_items_checked(g, car, &items)
 }
 
+/// Switch a newly spawned car onto a police (or other) preset.
+/// The game native changes the kit and fits the parts. Installing the preset
+/// items is the fallback when that native is missing.
+pub(crate) fn apply_police_preset(g: &Game, car: VehicleId, preset: u32) -> bool {
+    const APPLY_VEHICLE_PRESET_BY_HASH: u64 = 0x6641_A3E9_5C5A_9BCF;
+    if preset == 0 || !car.live(g) {
+        return false;
+    }
+    if crate::scriptthread::has_native(APPLY_VEHICLE_PRESET_BY_HASH)
+        && crate::scriptthread::entity_cmd(g.base, car.ptr, APPLY_VEHICLE_PRESET_BY_HASH, &[u64::from(preset)]).is_some()
+    {
+        log!("police preset {preset:#x}: applied");
+        return true;
+    }
+    let n = apply_vehicle_preset(g, car, preset);
+    log!("police preset {preset:#x}: native unavailable, installed {n} parts");
+    n > 0
+}
+
 pub fn delete_one(g: &Game, veh: u64) {
     if let Some(car) = VehicleId::capture(g, veh) {
         delete_vehicle(g, car);

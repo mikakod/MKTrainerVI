@@ -135,6 +135,10 @@ struct IgniteWave {
 static IGNITE_WAVE: Mutex<Option<IgniteWave>> = Mutex::new(None);
 static IGNITE_ACTIVE: AtomicBool = AtomicBool::new(false);
 
+pub(crate) fn ensure_ped_health(base: u64, ent: u64) -> bool {
+    ensure_health_component(base, ent)
+}
+
 fn ensure_health_component(base: u64, ent: u64) -> bool {
     if read::<[u8; 8]>(base + ENSURE_HEALTH_COMPONENT.0) != Some(ENSURE_HEALTH_COMPONENT.1) {
         return false;

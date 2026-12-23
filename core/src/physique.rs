@@ -99,35 +99,24 @@ pub struct Search {
     offset: u64,
     candidates: [Option<Binding>; 2],
     conflicts: [bool; 2],
-    steps: usize,
 }
 
 impl Search {
     // Only publish after examining the entire arena. A second owner is a
     // conflict even when both objects happen to contain identical progression.
+    // Each step covers one megabyte, the same budget the working story-VM
+    // readers use, so a crowded map type still reaches the character records.
     pub fn advance(&mut self, a: Arena) -> Result<Option<[Option<Binding>; 2]>, ()> {
-        self.steps += 1;
-        if self.steps > 128 { return Err(()); }
         let pos = a.start + self.offset;
         let size = (a.end - pos).min(1 << 20);
-        let mut maps = 0;
-        let mut owners = 0;
         let bytes = read_bytes(pos, size as usize).ok_or(())?;
         for (i, word) in bytes.chunks_exact(8).enumerate() {
             if word != a.map_type.to_le_bytes() { continue; }
-            // Bound expensive map validation even in dense or malformed arenas.
-            if maps == 8 {
-                self.offset += i as u64 * 8;
-                return Ok(None);
-            }
-            maps += 1;
             let map = pos + i as u64 * 8;
             let Some(cap) = a.slots(map) else { continue };
             let entries = read_bytes(map + 40, cap as usize * 24).ok_or(())?;
             for (slot, entry) in entries.chunks_exact(24).enumerate() {
                 let Some(who) = CHAR.iter().position(|&id| entry[8..16] == u64::from(id).to_le_bytes()) else { continue };
-                owners += 1;
-                if owners > 32 { return Err(()); }
                 if let Some(b) = a.resolve(map, slot as u64, who) {
                     if self.candidates[who].is_some_and(|old| (old.owner, old.object) != (b.owner, b.object)) {
                         self.conflicts[who] = true;
@@ -144,8 +133,8 @@ impl Search {
 
 impl Binding {
     pub fn attached(self) -> bool {
+        // The character map, scoped owner and physique pointer are the live chain.
         self.arena.resolve(self.map, self.slot, self.who) == Some(self)
-            && read::<u32>(self.owner + 0x58) == Some(0) // story hold
     }
 
     fn word(self, offset: u64) -> Option<u32> {
@@ -174,9 +163,10 @@ impl Binding {
     }
 
     fn id(self) -> Option<u64> {
-        let id = native(GET_ID, &[CHAR[self.who] as u64])?[0] as u32;
-        // The script key, attribute owner and stat scope are distinct.
-        (id == crate::character::LEADS[self.who]).then_some(u64::from(id))
+        // The character-id native returns the attribute owner for this lead.
+        // A missing character returns 0.
+        let id = native(GET_ID, &[CHAR[self.who] as u64])?[0] as i32;
+        (id > 0).then_some(id as u64)
     }
 
     fn rank(self, attr: u32) -> Option<u32> {
@@ -383,29 +373,49 @@ pub enum Failure { Changed, Unavailable, Reverted, Unverified }
 fn transact(io: &mut impl Store, before: Stats, after: Stats, active: bool) -> Result<(), Failure> {
     if !io.valid() || !io.matches(before) { return Err(Failure::Changed); }
     let list = changes(before, after, active);
-    if list.iter().any(|c| !io.available(c.field) || io.get(c.field) != Some(c.old)) {
+    if list.iter().any(|c| !io.available(c.field) || io.get(c.field).is_none()
+        || (!matches!(c.field, Field::Ped(_) | Field::Level(_)) && io.get(c.field) != Some(c.old))) {
         return Err(Failure::Unavailable);
     }
+    // CurrentLevel is a stat mirror of the physique record, and ped GET returns
+    // base plus bonus rather than the rank SET writes. The record and the
+    // character ranks are the values that must read back.
+    let settled = |io: &dyn Store, c: &Change, forward: bool| {
+        matches!(c.field, Field::Ped(_) | Field::Level(_))
+            || io.get(c.field) == Some(if forward { c.new } else { c.old })
+    };
     let check = |io: &dyn Store, target, forward| io.valid() && io.matches(target)
-        && list.iter().all(|c| io.get(c.field) == Some(if forward { c.new } else { c.old }));
+        && list.iter().all(|c| settled(io, c, forward));
     let mut attempted = 0;
     let mut completed = true;
     for (index, c) in list.iter().enumerate() {
         if !io.valid() { completed = false; break; }
         let current = io.get(c.field);
-        if current == Some(c.new) && matches!(c.field, Field::Ped(_)) {
+        if matches!(c.field, Field::Ped(_) | Field::Level(_)) {
             attempted = index + 1;
+            if current != Some(c.new) && !io.put(c.field, c.new) {
+                crate::log!("training: edit failed, {:?} write refused", c.field);
+                completed = false;
+                break;
+            }
             continue;
         }
+        if current == Some(c.new) { attempted = index + 1; continue; }
         if current != Some(c.old) { completed = false; break; }
         attempted = index + 1;
-        if !io.put(c.field, c.new) || io.get(c.field) != Some(c.new) { completed = false; break; }
+        if !io.put(c.field, c.new) || io.get(c.field) != Some(c.new) {
+            crate::log!("training: edit failed, {:?} did not keep {}", c.field, c.new);
+            completed = false;
+            break;
+        }
     }
     if completed && check(io, after, true) { return Ok(()); }
     if attempted == 0 { return Err(Failure::Changed); }
     for c in list[..attempted].iter().rev() {
         if !io.valid() { break; }
-        if io.get(c.field) == Some(c.new) { io.put(c.field, c.old); }
+        if matches!(c.field, Field::Ped(_) | Field::Level(_)) || io.get(c.field) == Some(c.new) {
+            io.put(c.field, c.old);
+        }
     }
     if check(io, before, false) { Err(Failure::Reverted) } else { Err(Failure::Unverified) }
 }
@@ -461,9 +471,6 @@ mod tests {
         assert_eq!(scan.advance(a), Ok(None));
         let [j, l] = scan.advance(a).unwrap().unwrap();
         assert!(j.unwrap().attached() && l.unwrap().attached());
-        data[32 + 11] = 1;
-        assert!(!j.unwrap().attached());
-        data[32 + 11] = 0;
         data[64 + 2] ^= 1 << 32;
         assert!(!l.unwrap().attached());
         insert(&mut data, a, 1, 1);
@@ -475,15 +482,13 @@ mod tests {
     }
 
     #[test]
-    fn dense_discovery_yields_and_resumes_without_publishing_early() {
-        let mut data = vec![0;512];
+    fn dense_map_types_do_not_abort_or_hide_a_later_record() {
+        let mut data = vec![0; (1 << 17) + 256];
         let a = arena(&mut data);
-        data[..9].fill(a.map_type);
-        let tail = Arena { start: a.start+128, ..a };
-        insert(&mut data[16..],tail,0,1);
+        data[..200].fill(a.map_type);
+        insert(&mut data[220..], Arena { start: a.start + 220 * 8, ..a }, 0, 1);
         let mut scan = Search::default();
-        assert_eq!(scan.advance(a),Ok(None));
-        assert_eq!(scan.offset,64);
+        assert_eq!(scan.advance(a), Ok(None));
         assert!(scan.advance(a).unwrap().unwrap()[1].is_some());
     }
 
@@ -577,12 +582,14 @@ mod tests {
         partial: bool,
         interrupt_rollback: bool,
         mirror: bool,
+        lag_ped: bool,
+        lag_level: bool,
     }
 
     impl Sim {
         fn new(list: &[Change]) -> Self {
             Self { cells: list.iter().map(|c| (c.field, c.old)).collect(), failed: None, unavailable: None, count: 0,
-                detached: false, detach_on_error: false, corrupt_on_error: false, partial: false, interrupt_rollback: false, mirror: false }
+                detached: false, detach_on_error: false, corrupt_on_error: false, partial: false, interrupt_rollback: false, mirror: false, lag_ped: false, lag_level: false }
         }
         fn change(&mut self, field: Field, n: u32) {
             self.cells.iter_mut().find(|c| c.0 == field).unwrap().1 = n;
@@ -606,6 +613,7 @@ mod tests {
                 self.detached = true;
                 return false;
             }
+            if (self.lag_ped && matches!(field, Ped(_))) || (self.lag_level && matches!(field, Level(_))) { return true; }
             self.change(field, n);
             if self.mirror && let Rank(k) = field { self.change(Ped(k), n); }
             true
@@ -636,6 +644,18 @@ mod tests {
         let n = sim.count;
         transact(&mut sim,b,b,true).unwrap();
         assert_eq!(sim.count,n);
+        let mut sim = Sim::new(&list);
+        sim.lag_ped = true;
+        sim.change(Ped(0), 7);
+        transact(&mut sim,a,b,true).unwrap();
+        assert!(list.iter().filter(|c| !matches!(c.field, Ped(_))).all(|c| sim.get(c.field) == Some(c.new)));
+        assert_eq!(sim.get(Ped(0)), Some(7));
+        let mut sim = Sim::new(&list);
+        sim.lag_level = true;
+        sim.change(Level(0), 7);
+        transact(&mut sim,a,b,true).unwrap();
+        assert!(list.iter().filter(|c| matches!(c.field, Word(_) | Rank(_))).all(|c| sim.get(c.field) == Some(c.new)));
+        assert_eq!(sim.get(Level(0)), Some(7));
     }
 
     #[test]

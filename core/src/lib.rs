@@ -228,12 +228,14 @@ fn run() {
         let was_open = menu::is_open();
         guard("worker tick", || {
             menu::tick(&g);
+            mission::restore_tick();
             crate::radio::harvest_tick();
             if !was_open || pass % 3 == 0 {
                 esp::tick(&g);
                 wanted::tick(&g);
                 wallet::tick(&g);
                 toggles::run_tick(&g);
+                car::tick_no_key(&g);
                 toggles::hold_bars();
                 runspeed::tick();
                 world::traffic_tick(&g);
@@ -308,9 +310,7 @@ fn run() {
                             toggles::toggle(toggles::NOCLIP);
                         }
                         1 => {
-                            if let Ok(ped) = game::player_ped(&g) {
-                                player::heal(&g, ped);
-                            }
+                            player::heal_player(&g);
                         }
                         2 => finish(menu::run_action(&g, 30)),
                         3 => {
@@ -364,6 +364,7 @@ fn run() {
     guard("unload restore", || {
         profile::stop_all();
         training::reset();
+        mission::restore_now();
         scene::shutdown(&g);
         custom_radio::shutdown();
         toggles::clear_transient();
@@ -376,10 +377,13 @@ fn run() {
         if car::hazards_on() {
             car::hazards_off(&g);
         }
+        car::clear_no_key_jobs();
+        if player::GOD.swap(false, Ordering::Relaxed) {
+            player::release_player_god(&g);
+        }
         if let Ok(ped) = game::player_ped(&g) {
             for (f, set) in [
-                (&player::GOD, player::set_god as fn(&locate::Game, u64, bool)),
-                (&player::AMMO, player::set_ammo),
+                (&player::AMMO, player::set_ammo as fn(&locate::Game, u64, bool)),
                 (&player::STAMINA, player::set_stamina),
             ] {
                 if f.swap(false, Ordering::Relaxed) {

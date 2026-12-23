@@ -30,6 +30,8 @@ Most static lists come from Kerosene (MIT, ACDevkit) and are solid as-is:
 
 - vehicles.cache.txt — named vehicle catalog (runtime-validated)
 - vehicles.names.txt — model TAB display (joaat overlay for scan caches)
+- police.vehicles.txt — police, sheriff and coast-guard spawn versions
+  (base model hash, display name, preset ids). Spawn Vehicle > Police.
 - peds.cache.txt / ped-models.tsv — ped display names (MurmurHash3_x64_128 lo64)
 - weapons.tsv — Weapon List names, categories and item IDs (from Kerosene
   src/weapons_catalog.inc, MIT)

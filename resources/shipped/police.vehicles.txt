@@ -1,0 +1,30 @@
+# Police spawn versions for MKTrainerVI.
+# Each row is a base model plus one or more game presets. Applying a preset
+# switches the car onto its police kit and fits the lightbar, sirens and livery.
+# Format: model_hash  name  preset[,preset...]
+# Hashes and preset ids are from the public Kerosene vehicle research (MIT).
+# Bodyless kits (Police Stockade, police-kit Tempesta) are left out.
+
+3e44c05a19e2ebbd	Police APC	c1445b20
+090032e09079f6fe	Police Bison 1800	272b583f,916e4c03
+fda9bea1d416f987	Police Blast	825481b7
+813b4b530e463889	Police Brigade	86a3b6ed
+006fb8715d528cae	Police Buffalo	845c4327,84f29776,6fcfc207
+4a107770fe63d53a	Police Buffalo Classic	1fd2cc6c
+964e35f77d2e6f77	Police Buzzard	fb5578d8,e1681937,a9d7b3af,edacb07b,5630c72c
+96f79e5e3405b7e9	Police Coquette	5e3e0034
+1e4c5b339626c217	Police Gauntlet	087d0bc4,829df565
+1226efafee3cce80	Police Granger	f6263cca
+0969e976d376e60b	Police Landstalker	82d4a58c
+e72c86983fef4c16	Police Lowline	25a217e7,feb8ca15,f8c7de61,a8ce1ef9,8fad92a8,aa183385
+4788466d317ac90c	Police Predator	283e04d0
+ab8a9425d879b1c4	Police Montagne	b6213fb3
+0bb9fdefc4bde3db	Police Riot	0948ac66,178648e1,07ec61dc
+bf0a70c52349c98f	Police Stanier	8bde041c,2ca274de,7f8ae636,d75192a7
+c5dfeb180225a12a	Police Tempesta	aa5c6802
+58fc7079f9a30aba	Police Maverick	eec56aeb,78e2871e,fe2fbd2c,6c9538c4,3f2f2c27,1c273a58,54ae2b65,22dbc7c1,91367d67,5582ebc7
+eaa63c6e490a96d5	Coast Guard Granger	09bb8533
+12ad0beccb5de87c	Police Garda	c2198d73,34f77311,1f83156b,5ee19c45
+ca0d7cd291657c2a	Police Como	157486c9
+9b5ffa9d722ef2d7	Police Rhode	ad63973a
+4b82320cc5293143	Police Verus	b129588a

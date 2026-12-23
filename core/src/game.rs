@@ -63,3 +63,37 @@ pub fn player_ped(g: &Game) -> Result<u64, String> {
     }
     Err(why.join("; "))
 }
+
+pub fn ped_from_handle(g: &Game, handle: u32) -> Option<u64> {
+    if handle == 0 {
+        return None;
+    }
+    let idx = handle & HANDLE_IDX;
+    if idx == HANDLE_IDX {
+        return None;
+    }
+    let o = &g.build.offsets;
+    for rva in [o.entity_pools + 3 * 8, o.ped_pool] {
+        let Some(pool) = read::<u64>(g.base + rva).filter(|&p| ptr_ok(p)) else {
+            continue;
+        };
+        let storage: u64 = read(pool).unwrap_or(0);
+        let elem = u64::from(read::<u32>(pool + 0x08).unwrap_or(0));
+        let cap: u32 = read(pool + 0x0c).unwrap_or(0);
+        let flags: u64 = read(pool + 0x28).unwrap_or(0);
+        let occ: u32 = read(pool + 0x30).unwrap_or(0);
+        if !ptr_ok(storage) || !ptr_ok(flags) || occ == 0 || !(1..=0x4_0000).contains(&elem) || (cap != 0 && idx >= cap) {
+            continue;
+        }
+        let flag: u32 = read(flags + u64::from(idx) * 4).unwrap_or(0);
+        let ped = storage + u64::from(idx) * elem;
+        if !ptr_ok(ped) {
+            continue;
+        }
+        let ty = read::<u8>(ped + 0x30).unwrap_or(0xff);
+        if flag & occ == occ && ty == ENTITY_TYPE_PED {
+            return Some(ped);
+        }
+    }
+    None
+}

@@ -46,6 +46,74 @@ pub struct Discovered {
     pub joaat: u32,
 }
 
+/// A police, sheriff or coast-guard look: the base model plus game presets.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PoliceVersion {
+    pub name: String,
+    pub hash: u64,
+    pub presets: Vec<u32>,
+}
+
+const POLICE_LIST: &str = include_str!("../../resources/shipped/police.vehicles.txt");
+
+pub fn police_versions() -> &'static [PoliceVersion] {
+    static LIST: OnceLock<Vec<PoliceVersion>> = OnceLock::new();
+    LIST.get_or_init(|| parse_police(POLICE_LIST))
+}
+
+pub fn police_looks(name: &str) -> Option<&'static [u32]> {
+    police_versions().iter().find(|v| v.name == name).map(|v| v.presets.as_slice())
+}
+
+pub fn is_police_name(name: &str) -> bool {
+    police_looks(name).is_some()
+}
+
+fn parse_police(text: &str) -> Vec<PoliceVersion> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut parts = line.split('\t');
+        let (Some(hash), Some(name), Some(presets)) = (parts.next(), parts.next(), parts.next()) else {
+            continue;
+        };
+        let Ok(hash) = u64::from_str_radix(hash.trim(), 16) else { continue };
+        let name = name.trim();
+        let presets: Vec<u32> = presets
+            .split(',')
+            .filter_map(|p| u32::from_str_radix(p.trim().trim_start_matches("0x"), 16).ok())
+            .filter(|&p| p != 0)
+            .collect();
+        if name.is_empty() || presets.is_empty() {
+            continue;
+        }
+        out.push(PoliceVersion { name: name.to_string(), hash, presets });
+    }
+    out
+}
+
+/// Keep spawn-menu groups together. Police sits with the other emergency rows.
+#[cfg(test)]
+fn group_rank(category: &str) -> u8 {
+    match category {
+        "Supercars" | "Super" | "Compact" => 0,
+        "Sports" | "Coupe" | "Classic" => 1,
+        "Muscle" => 2,
+        "Aircraft" | "Helicopter" | "Plane" => 3,
+        "Boats" | "Boat" => 4,
+        "Motorcycles" | "Motorcycle" | "Bicycle" => 5,
+        "Emergency" | "Military" | "Armored" | "Weaponized" => 6,
+        "Police" => 7,
+        "SUVs" | "SUV" | "Pickup" | "Off-road" => 8,
+        "Sedans" | "Sedan" => 9,
+        "Commercial" | "Industrial" | "Utility" | "Van" | "Service" | "Train" => 10,
+        _ => 11,
+    }
+}
+
 static LIVE_NAMES: Mutex<Option<HashMap<u64, String>>> = Mutex::new(None);
 static LIVE_JOAAT: Mutex<Option<HashMap<u32, String>>> = Mutex::new(None);
 
@@ -385,5 +453,20 @@ mod tests {
         let map = parse_names("zz_test\tTest Plane\n# skip\n\n");
         assert_eq!(map.get(&crate::garage::joaat("zz_test")).copied(), Some("Test Plane"));
         assert!(parse_names("").is_empty());
+    }
+
+    #[test]
+    fn police_catalog_lists_named_versions_and_looks() {
+        let list = police_versions();
+        assert!(list.len() >= 20);
+        let lowline = list.iter().find(|v| v.name == "Police Lowline").expect("Police Lowline");
+        assert_eq!(lowline.hash, 0xe72c_8698_3fef_4c16);
+        assert_eq!(lowline.presets.len(), 6);
+        assert_eq!(police_looks("Police Lowline").map(|p| p.len()), Some(6));
+        assert!(is_police_name("Police Stanier"));
+        assert!(!is_police_name("Vapid Lowline"));
+        assert!(list.iter().all(|v| !v.presets.is_empty() && v.hash != 0));
+        assert_eq!(group_rank("Police"), 7);
+        assert!(group_rank("Emergency") < group_rank("Police"));
     }
 }

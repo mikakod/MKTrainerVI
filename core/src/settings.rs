@@ -441,7 +441,11 @@ pub fn load(g: &Game) {
     crate::menu::CORNER.store(get("menu_corner").and_then(|v| v.parse::<usize>().ok()).unwrap_or(2) % 4, Ordering::Relaxed);
     crate::menu::THEME.store(get("menu_theme").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0) % crate::menu::THEMES.len(), Ordering::Relaxed);
     if let Ok(ped) = crate::game::player_ped(g) {
-        for (k, f, set) in [("god", &crate::player::GOD, crate::player::set_god as fn(&Game, u64, bool)), ("ammo", &crate::player::AMMO, crate::player::set_ammo), ("stamina", &crate::player::STAMINA, crate::player::set_stamina)] {
+        if on("god") {
+            crate::player::GOD.store(true, Ordering::Relaxed);
+            crate::player::set_player_god(g, true);
+        }
+        for (k, f, set) in [("ammo", &crate::player::AMMO, crate::player::set_ammo as fn(&Game, u64, bool)), ("stamina", &crate::player::STAMINA, crate::player::set_stamina)] {
             if on(k) {
                 f.store(true, Ordering::Relaxed);
                 set(g, ped, true);

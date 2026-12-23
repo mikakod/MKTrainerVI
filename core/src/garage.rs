@@ -932,6 +932,9 @@ pub fn bring_car(g: &Game, ped: u64, root: u64) -> Result<String, String> {
     let (name, veh) = spawn_owned(g, ped, car.hash)?;
     let linked = link_record(g, veh, key);
     let looks = apply_record(g, veh, key);
+    if let Some(car) = crate::spawn::VehicleId::capture(g, veh) {
+        crate::car::allow_spawned_start(g, car);
+    }
     crate::log!("garage: brought {name} {veh:#x}, record {key:08x}: linked {linked}, look {looks}");
     Ok(format!("{name} brought (record {key:08x}: linked {linked}, look {looks})"))
 }
@@ -952,8 +955,9 @@ fn spawn_owned(g: &Game, ped: u64, item_hash: u32) -> Result<(String, u64), Stri
     if !crate::nap(std::time::Duration::from_millis(1500)) {
         return Err("cancelled".into());
     }
-    let veh = crate::spawn::vehicle_to_world(g, veh, at, dir).ok_or("the car could not enter the world")?.ptr;
-    Ok((name, veh))
+    let car = crate::spawn::vehicle_to_world(g, veh, at, dir).ok_or("the car could not enter the world")?;
+    crate::car::allow_spawned_start(g, car);
+    Ok((name, car.ptr))
 }
 
 // Delivery only. The game has no verified atomic swap here. Removing either
@@ -983,7 +987,10 @@ pub(crate) fn call_car(g: &Game, ped: u64, selected: ItemSelection) -> Result<St
         return Err("garage changed, select the car again".into());
     }
     let h = crate::scriptspawn::vehicle_from_record(g, key, at, heading).ok_or("delivery unconfirmed, check nearby before retrying")?;
-    vehicle_of_handle(g, at, h).ok_or("delivery unconfirmed, check nearby before retrying")?;
+    let veh = vehicle_of_handle(g, at, h).ok_or("delivery unconfirmed, check nearby before retrying")?;
+    if let Some(car) = crate::spawn::VehicleId::capture(g, veh) {
+        crate::car::allow_spawned_start(g, car);
+    }
     Ok(crate::lang::tr("Temporary vehicle delivered. Your active car is unchanged.").into())
 }
 

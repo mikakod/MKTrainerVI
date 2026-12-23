@@ -383,10 +383,10 @@ CUSTOM RADIO SETUP (EXPERIMENTAL)
 FAVOURITES, ACTIVE EFFECTS AND 11 MENU SECTIONS
 ------------------------------------------------------------------------
   - Active Effects  View active toggles and overrides on the main menu and
-                    turn them off individually. Turn Off All Cheats and
-                    Reveal Map require two separate presses on the same row.
-                    Moving away or closing the menu cancels the prompt.
-  - Player       God Mode, Heal, Armor, Regen, Stamina, Focus, Breath, Strength,
+                    turn them off individually. Turn Off All Cheats, Reveal Map
+                    and Complete Mission require two separate presses on the
+                    same row. Moving away or closing the menu cancels the prompt.
+  - Player       God Mode and Heal (you and partner), Armor, Regen, Stamina, Focus, Breath, Strength,
                  No Ragdoll, Protections, Movement (Run Speed, Noclip, Jetpack),
                  Camera & HUD (First Person, Free Camera, Hide HUD, Ghost)
   - Character    Switch Jason/Lucia, Play as Nearest NPC, Restore Original
@@ -406,8 +406,8 @@ FAVOURITES, ACTIVE EFFECTS AND 11 MENU SECTIONS
                  clear Irredeemable, block future locks or hold a tier.
                  Natural stops controls and keeps current values. Back up
                  first and check a separate save with the trainer disabled.
-  - Vehicles     Repair Vehicle, Flip Upright, Spawn Vehicle with previews,
-                 Saved Vehicles, Bring, Warp, Lock, Garage, Customization
+  - Vehicles     Repair Vehicle, Flip Upright, Spawn Vehicle with Police looks and previews,
+                 Saved Vehicles, Bring, Warp, Lock, No Key Needed, Garage, Customization
                  (experimental Parts & Liveries and Paint Studio; auto-loads the
                  current vehicle, Enter applies), Performance & Repair, Speed
                  Controls, Vehicle Controls (Autopilot, Engine, Lights, Doors,
@@ -430,8 +430,10 @@ FAVOURITES, ACTIVE EFFECTS AND 11 MENU SECTIONS
                  Experimental deposits may fail or disappear after reloading.
   - World        Weather & Time, Population, Chaos (Riot, Killable Story NPCs,
                  Ignite Nearby NPCs with 5-100 m range), ESP, Scene Editor,
-                 Props, Buildings, Story & Missions, Reveal Map (permanent,
-                 confirm twice). Some object and part names are incomplete.
+                 Props, Buildings, Story & Missions (Complete Mission is
+                 experimental: save first, confirm twice), Reveal Map
+                 (permanent, confirm twice). Some object and part names
+                 are incomplete.
   - NPCs         Quick Pick, NPC Model, Spawn Count, Spawn NPC, Spawn Enemies,
                  Saved NPCs, Copy Nearest NPC, NPC Inspector (NPC Clothes
                  Catalog), Nearby NPCs, Nearby Outfits, Crowd Outfits,

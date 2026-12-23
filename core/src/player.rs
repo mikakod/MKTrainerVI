@@ -1,8 +1,19 @@
 
 use crate::locate::Game;
 use crate::mem::{ptr_ok, read};
-use crate::scriptthread::cmd;
+use crate::scriptthread::{PLAYER_PED_ID, cmd, native};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Instant;
+
+const GET_SECONDARY_PLAYER_PED: u64 = 0xDA47_D31E_9BE2_9968;
+const GET_PARTNER_CHARACTER_HASH: u64 = 0xD619_914E_19AA_62DD;
+const QUERY_PERSCHAR_INDEX_FROM_HASH: u64 = 0xCFF4_391A_EED2_20A9;
+const GET_PERSCHAR_PED_INDEX: u64 = 0x9351_E011_CE38_F58E;
+const DOES_ENTITY_EXIST: u64 = 0xD1F0_E988_2BD4_2914;
+const IS_PED_DEAD_OR_DYING: u64 = 0x7736_AFC7_CCE8_2124;
+const IS_PLAYER_SWITCH_IN_PROGRESS: u64 = 0xAD68_86E2_12DF_34E0;
+const CHARACTER_IS_SWITCHING: u64 = 0xDDDB_538E_4C47_4272;
+static PARTNER_GOD: AtomicU64 = AtomicU64::new(0);
 
 const DAMAGE_TYPES: i32 = 19;
 const INFINITE_STAMINA_FLAG: u32 = 540;
@@ -124,6 +135,98 @@ pub fn set_stamina(g: &Game, ped: u64, on: bool) {
     });
 }
 
+fn yes(id: u64, args: &[u64]) -> bool {
+    native(id, args).is_some_and(|r| r[0] & 0xff != 0)
+}
+
+fn handle_pair(r: Option<[u64; 4]>) -> Option<[u64; 2]> {
+    r.map(|v| [v[0], v[1]]).filter(|h| h[0] != 0)
+}
+
+pub(crate) fn partner_z_ok(z: f32) -> bool {
+    z.is_finite() && (-100.0..=2000.0).contains(&z)
+}
+
+fn partner_handle() -> Option<[u64; 2]> {
+    if yes(IS_PLAYER_SWITCH_IN_PROGRESS, &[]) || yes(CHARACTER_IS_SWITCHING, &[]) {
+        return None;
+    }
+    let me = handle_pair(native(PLAYER_PED_ID, &[]))?;
+    let mut partner = handle_pair(native(GET_SECONDARY_PLAYER_PED, &[]));
+    if partner.is_none() {
+        partner = native(GET_PARTNER_CHARACTER_HASH, &[])
+            .map(|r| r[0] as u32)
+            .filter(|&h| h != 0)
+            .and_then(|hash| handle_pair(native(QUERY_PERSCHAR_INDEX_FROM_HASH, &[u64::from(hash)])))
+            .and_then(|idx| handle_pair(native(GET_PERSCHAR_PED_INDEX, &idx)));
+    }
+    let partner = partner.filter(|&h| h != me)?;
+    (yes(DOES_ENTITY_EXIST, &partner) && !yes(IS_PED_DEAD_OR_DYING, &[partner[0], partner[1], 1])).then_some(partner)
+}
+
+fn partner_entity(g: &Game, me: u64) -> Option<u64> {
+    let g2 = *g;
+    let ped = crate::scriptthread::call(move || {
+        let handle = partner_handle()?;
+        let ped = crate::game::ped_from_handle(&g2, handle[0] as u32)?;
+        let got = crate::scriptthread::handle_of(g2.base, ped);
+        (got[0] != 0 && (got == handle || got[0] == handle[0])).then_some(ped)
+    })
+    .flatten()?;
+    if ped == me || !crate::spawn::is_live_ped(g, ped) {
+        return None;
+    }
+    crate::game::world_position(ped).filter(|p| partner_z_ok(p[2])).map(|_| ped)
+}
+
+fn switching() -> bool {
+    crate::scriptthread::call(|| yes(IS_PLAYER_SWITCH_IN_PROGRESS, &[]) || yes(CHARACTER_IS_SWITCHING, &[])).unwrap_or(false)
+}
+
+fn sync_partner_god(g: &Game, me: u64) {
+    if switching() {
+        return;
+    }
+    let now = partner_entity(g, me);
+    let last = PARTNER_GOD.load(Ordering::Relaxed);
+    if last != 0 && Some(last) != now && last != me && crate::spawn::is_live_ped(g, last) {
+        set_god(g, last, false);
+    }
+    if let Some(ped) = now {
+        set_god(g, ped, true);
+        PARTNER_GOD.store(ped, Ordering::Relaxed);
+    } else if last != 0 && (last == me || !crate::spawn::is_live_ped(g, last)) {
+        PARTNER_GOD.store(0, Ordering::Relaxed);
+    }
+}
+
+pub fn set_player_god(g: &Game, on: bool) {
+    if on {
+        if let Ok(ped) = crate::game::player_ped(g) {
+            set_god(g, ped, true);
+            sync_partner_god(g, ped);
+        }
+        return;
+    }
+    release_player_god(g);
+}
+
+pub fn release_player_god(g: &Game) {
+    let me = crate::game::player_ped(g).ok();
+    if let Some(ped) = me {
+        set_god(g, ped, false);
+    }
+    let last = PARTNER_GOD.swap(0, Ordering::Relaxed);
+    if last != 0 && Some(last) != me && crate::spawn::is_live_ped(g, last) {
+        set_god(g, last, false);
+    }
+    if let Some(ped) = me.and_then(|me| partner_entity(g, me))
+        && Some(ped) != me
+    {
+        set_god(g, ped, false);
+    }
+}
+
 pub fn heal(g: &Game, ped: u64) -> bool {
     if !crate::spawn::is_live_ped(g, ped) {
         return false;
@@ -163,6 +266,19 @@ pub fn heal(g: &Game, ped: u64) -> bool {
         }
     })
     .unwrap_or(false)
+}
+
+pub fn heal_player(g: &Game) -> bool {
+    let Ok(me) = crate::game::player_ped(g) else { return false };
+    let healed = heal(g, me);
+    if let Some(partner) = partner_entity(g, me) {
+        let g2 = *g;
+        let ready = crate::scriptthread::call(move || crate::world::ensure_ped_health(g2.base, partner)).unwrap_or(false);
+        if ready {
+            let _ = heal(g, partner);
+        }
+    }
+    healed
 }
 
 pub fn fix_car(g: &Game, veh: u64) -> bool {
@@ -230,9 +346,10 @@ pub fn set_time(g: &Game, hour: i32) {
 }
 
 pub fn tick(g: &Game) {
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
     static LAST: AtomicU64 = AtomicU64::new(0);
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    if now < LAST.load(Ordering::Relaxed) + 2 {
+    let now = START.get_or_init(Instant::now).elapsed().as_millis() as u64;
+    if now < LAST.load(Ordering::Relaxed) + 500 {
         return;
     }
     LAST.store(now, Ordering::Relaxed);
@@ -243,11 +360,26 @@ pub fn tick(g: &Game) {
     let Ok(ped) = crate::game::player_ped(g) else { return };
     if god {
         set_god(g, ped, true);
+        sync_partner_god(g, ped);
     }
     if ammo {
         set_ammo(g, ped, true);
     }
     if stamina {
         set_stamina(g, ped, true);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::partner_z_ok;
+
+    #[test]
+    fn partner_world_z_accepts_in_world_heights_and_rejects_parked() {
+        assert!(partner_z_ok(12.5));
+        assert!(partner_z_ok(-20.0));
+        assert!(!partner_z_ok(-100.1));
+        assert!(!partner_z_ok(2000.1));
+        assert!(!partner_z_ok(f32::NAN));
     }
 }

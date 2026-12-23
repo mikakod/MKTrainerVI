@@ -369,9 +369,7 @@ pub(crate) fn disable(g: &Game, effect: Effect) -> String {
     match effect {
         Effect::GodMode => {
             crate::player::GOD.store(false, Ordering::Relaxed);
-            if let Ok(ped) = crate::game::player_ped(g) {
-                crate::player::set_god(g, ped, false);
-            }
+            crate::player::release_player_god(g);
             format!("{} {}", tr("God Mode"), tr("off"))
         }
         Effect::InfiniteAmmo => {
@@ -518,9 +516,11 @@ pub(crate) fn turn_off_all_cheats(g: &Game) -> (usize, Option<String>) {
         crate::toggles::set_weather(0);
     }
     let ped = crate::game::player_ped(g).ok();
+    if crate::player::GOD.swap(false, Ordering::Relaxed) {
+        crate::player::release_player_god(g);
+    }
     for (f, set) in [
-        (&crate::player::GOD, crate::player::set_god as fn(&Game, u64, bool)),
-        (&crate::player::AMMO, crate::player::set_ammo),
+        (&crate::player::AMMO, crate::player::set_ammo as fn(&Game, u64, bool)),
         (&crate::player::STAMINA, crate::player::set_stamina),
     ] {
         if f.swap(false, Ordering::Relaxed)

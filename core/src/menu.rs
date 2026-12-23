@@ -853,7 +853,7 @@ const MAIN_ORDER: [usize; TOP] = [0, 8, 1, 3, 4, 2, 5, 6, 7, 9, 10];
 const SECTIONS: [(&str, &str, &[usize]); 62] = [
     // 0..10: main pages in stable ID order
     ("Player", "Manage health, abilities, movement and player protections.", &[26, 29, 51, TOGGLE + 16, 28, TOGGLE + 3, 148, TOGGLE + 38, TOGGLE + 1, SUB + 11, SUB + 12, SUB + 13]),
-    ("Vehicles", "Spawn, repair and customize vehicles or manage your garage.", &[30, 36, 2, 229, 3, 10, 40, SUB + 14, SUB + 16, SUB + 15, SUB + 49, SUB + 17, SUB + 52]),
+    ("Vehicles", "Spawn, repair and customize vehicles or manage your garage.", &[30, 36, 2, 229, 3, 10, 40, 22, SUB + 14, SUB + 16, SUB + 15, SUB + 49, SUB + 17, SUB + 52]),
     ("Police", "Control wanted levels, police behaviour and pursuits.", &[23, 24, 87, 25, 133, 137, SUB + 57, SUB + 58]),
     ("Teleport", "Travel to a waypoint, objective or saved location.", &[9, 53, SUB + 32, 7, 232, 231, 5, 279, 6, 74]),
     ("Weapons", "Choose a loadout and adjust ammo and reload settings.", &[WEAPON_LIST, 49, SUB + 29, 27, TOGGLE, TOGGLE + 37, TOGGLE + 10, TOGGLE + 24]),
@@ -876,7 +876,7 @@ const SECTIONS: [(&str, &str, &[usize]); 62] = [
     ("Body", "Chest Physics, Butt Physics, Muscle, Weight, Body Type, Apply Body Shape", &[83, 84, 95, 94, 96, 97]),
     // 21..29: world, shortcuts, condition, radio and loadouts
     ("Population", "Adjust pedestrian and traffic density or enable aggressive driving.", &[TOGGLE + 5, TOGGLE + 6, TOGGLE + 34]),
-    ("Story & Missions", "Skip Checkpoint, Auto-Skip Checkpoint on Fail, Skip Cutscenes", &[62, TOGGLE + 28, TOGGLE + 27]),
+    ("Story & Missions", "Skip Checkpoint, Complete Mission, Auto-Skip Checkpoint on Fail, Skip Cutscenes", &[62, COMPLETE_MISSION, TOGGLE + 28, TOGGLE + 27]),
     ("ESP", "ESP, ESP Range, ESP Box Style, Loot Style, ESP Colours, Box Proportions, ESP Labels", &[55, 56, 105, 106, 107, 108, 109]),
     ("Hotkeys", "Menu Toggle, Prompt Action, First Person, Quick Menu, and 38 quick-binds grouped by Player, Camera & World, Vehicles, Teleport, Police & Combat, and Radio", &[280, 92, 93, 112, 234, SUB + 36, SUB + 37, SUB + 38, SUB + 39, SUB + 40, SUB + 41]),
     ("Condition", "Adjust sweat, wetness and facial expression or clean up.", &[145, 146, 147, 149]),
@@ -958,7 +958,7 @@ fn var_group(v: &(String, u32, bool)) -> &'static str {
 }
 
 const ROOT: [&str; 300] = [
-    "Props", "Buildings", "Spawn Vehicle", "Bring Nearest Vehicle", "Delete Last Spawned Vehicle", "Teleport Forward", "Teleport Up 20m", "Saved Positions", "(retired: Go to saved position)", "Teleport to Waypoint", "Warp Into Last Spawn", "Delete All Spawned Vehicles", "Dirt Colour", "Fill Wallet", "Next Paint Colour", "Next Paint Finish", "Respawn as Next Variant", "Respawn with Next Upgrade", "Next Unique Look", "Randomize Looks", "Copy Owned Car to Free Garage", "Remove Owned Car", "(retired: Claim Vehicle)", "Clear Wanted Level & Heat", "Wanted Level +1", "Never Wanted",
+    "Props", "Buildings", "Spawn Vehicle", "Bring Nearest Vehicle", "Delete Last Spawned Vehicle", "Teleport Forward", "Teleport Up 20m", "Saved Positions", "(retired: Go to saved position)", "Teleport to Waypoint", "Warp Into Last Spawn", "Delete All Spawned Vehicles", "Dirt Colour", "Fill Wallet", "Next Paint Colour", "Next Paint Finish", "Respawn as Next Variant", "Respawn with Next Upgrade", "Next Unique Look", "Randomize Looks", "Copy Owned Car to Free Garage", "Remove Owned Car", "No Key Needed", "Clear Wanted Level & Heat", "Wanted Level +1", "Never Wanted",
     "God Mode", "Infinite Ammo", "Infinite Stamina", "Heal", "Repair Vehicle", "Time of Day",
     "Remove Tracker", "Max Out Upgrades", "Call Vehicle from Garage", "Fill Bank",
     "Flip Upright", "Boost Forward", "Refuel", "Max Dirt",
@@ -1631,7 +1631,8 @@ pub(crate) fn harvest_world_tick(g: &Game) {
 }
 
 fn vehicle_entries(found: Vec<crate::vehicles::Discovered>) -> Vec<Entry> {
-    found
+    let sizes: std::collections::HashMap<u64, f32> = found.iter().map(|d| (d.hash, d.size)).collect();
+    let mut entries: Vec<Entry> = found
         .into_iter()
         .map(|d| Entry {
             path: vec![d.category.to_string(), d.name.clone()],
@@ -1639,24 +1640,67 @@ fn vehicle_entries(found: Vec<crate::vehicles::Discovered>) -> Vec<Entry> {
             hash: d.hash,
             size: d.size,
         })
-        .collect()
+        .collect();
+    let police: Vec<Entry> = crate::vehicles::police_versions()
+        .iter()
+        .map(|v| Entry {
+            path: vec!["Police".into(), v.name.clone()],
+            name: v.name.clone(),
+            hash: v.hash,
+            size: sizes.get(&v.hash).copied().unwrap_or(5.0),
+        })
+        .collect();
+    let at = entries
+        .iter()
+        .rposition(|e| e.path.first().map(String::as_str) == Some("Emergency"))
+        .map(|i| i + 1)
+        .unwrap_or(entries.len());
+    entries.splice(at..at, police);
+    entries
+}
+
+fn vehicle_plus(e: &Entry) -> bool {
+    if let Some(looks) = crate::vehicles::police_looks(&e.name) {
+        looks.len() > 1
+    } else {
+        crate::spawn::has_unique_variants(e.hash)
+    }
+}
+
+fn police_var_rows(name: &str) -> Option<Vec<(String, u32, bool)>> {
+    let looks = crate::vehicles::police_looks(name)?;
+    Some(
+        looks
+            .iter()
+            .enumerate()
+            .map(|(i, &preset)| (format!("{} {}", tr("Look"), i + 1), preset, false))
+            .collect(),
+    )
+}
+
+fn same_vehicle(a: &Entry, hash: u64, name: &str, group: &str) -> bool {
+    a.hash == hash && a.name == name && a.path.first().map(String::as_str) == Some(group)
 }
 
 fn apply_vehicles(found: Vec<crate::vehicles::Discovered>) {
     let entries = vehicle_entries(found);
     let mut m = MENU.lock().unwrap_or_else(|p| p.into_inner());
     let old_recent = std::mem::take(&mut m.recent[Kind::Vehicle as usize]);
-    let old_hashes: Vec<u64> = old_recent
+    let old_keys: Vec<(u64, String, String)> = old_recent
         .iter()
-        .filter_map(|&idx| m.cats[Kind::Vehicle as usize].get(idx).map(|e| e.hash))
+        .filter_map(|&idx| {
+            m.cats[Kind::Vehicle as usize].get(idx).map(|e| {
+                (e.hash, e.name.clone(), e.path.first().cloned().unwrap_or_default())
+            })
+        })
         .collect();
-    m.recent[Kind::Vehicle as usize] = old_hashes
+    m.recent[Kind::Vehicle as usize] = old_keys
         .into_iter()
-        .filter_map(|h| entries.iter().position(|e| e.hash == h))
+        .filter_map(|(h, name, group)| entries.iter().position(|e| same_vehicle(e, h, &name, &group)))
         .collect();
     if let Some((old_i, vars)) = m.var.take() {
-        if let Some(h) = m.cats[Kind::Vehicle as usize].get(old_i).map(|e| e.hash)
-            && let Some(new_i) = entries.iter().position(|e| e.hash == h)
+        if let Some(old) = m.cats[Kind::Vehicle as usize].get(old_i)
+            && let Some(new_i) = entries.iter().position(|e| same_vehicle(e, old.hash, &old.name, old.path.first().map(String::as_str).unwrap_or("")))
         {
             m.var = Some((new_i, vars));
         } else {
@@ -1745,7 +1789,7 @@ fn finish_variants(m: &mut Menu, hash: u64, variants: Vec<(String, u32, bool)>) 
     if m.variant_pending != Some(hash) { return; }
     m.variant_pending = None;
     if let Some((i, list)) = &mut m.var
-        && m.cats[Kind::Vehicle as usize].get(*i).is_some_and(|e| e.hash == hash)
+        && m.cats[Kind::Vehicle as usize].get(*i).is_some_and(|e| e.hash == hash && !crate::vehicles::is_police_name(&e.name))
     {
         *list = variants;
         rebuild(m);
@@ -1948,6 +1992,7 @@ const ACTIVE_EFFECTS: usize = EXTRA;
 const TURN_OFF_ALL_CHEATS: usize = EXTRA + 1;
 const UPDATE: usize = EXTRA + 2;
 const FIRST_TIME_HELP: usize = EXTRA + 3;
+const COMPLETE_MISSION: usize = EXTRA + 4;
 
 pub fn pad_pin() {
     if !CAPTURING.load(Ordering::Relaxed)
@@ -2104,12 +2149,17 @@ fn rebuild(m: &mut Menu) {
         m.rows = (0..l.len()).map(Row::Car).collect();
         return;
     }
-    if let Some((_, l)) = &m.var {
-        m.rows = match m.var_group {
-            Some(g) => (1..=l.len()).filter(|&k| var_group(&l[k - 1]) == g).map(Row::Var).collect(),
-            None => std::iter::once(Row::Var(0))
-                .chain(VAR_GROUPS.iter().map(|&g| Row::VarGroup(g, l.iter().filter(|v| var_group(v) == g).count())).filter(|r| matches!(r, Row::VarGroup(_, n) if *n > 0)))
-                .collect(),
+    if let Some((i, l)) = &m.var {
+        let police = m.cats[Kind::Vehicle as usize].get(*i).is_some_and(|e| crate::vehicles::is_police_name(&e.name));
+        m.rows = if police {
+            (1..=l.len()).map(Row::Var).collect()
+        } else {
+            match m.var_group {
+                Some(g) => (1..=l.len()).filter(|&k| var_group(&l[k - 1]) == g).map(Row::Var).collect(),
+                None => std::iter::once(Row::Var(0))
+                    .chain(VAR_GROUPS.iter().map(|&g| Row::VarGroup(g, l.iter().filter(|v| var_group(v) == g).count())).filter(|r| matches!(r, Row::VarGroup(_, n) if *n > 0)))
+                    .collect(),
+            }
         };
         return;
     }
@@ -2173,7 +2223,7 @@ fn row_label(m: &Menu, r: &Row) -> String {
         Row::Group(t, n) => format!("{t}  \u{25b8}  ({n})"),
         Row::RecentGroup(n) => format!("{}  \u{25b8}  ({n})", tr("Recent")),
         Row::Leaf(i) => m.at.and_then(|k| m.cats[k as usize].get(*i)).map_or(String::new(), |e| {
-            if m.at == Some(Kind::Vehicle) && crate::spawn::has_unique_variants(e.hash) { format!("{}  +", e.name) } else { e.name.clone() }
+            if m.at == Some(Kind::Vehicle) && vehicle_plus(e) { format!("{}  +", e.name) } else { e.name.clone() }
         }),
         Row::Var(0) if m.variant_pending.is_some() => format!("{}  ({}...)", tr("Default (traffic look)"), tr("scanning")),
         Row::Var(0) => tr("Default (traffic look)").into(),
@@ -2248,6 +2298,7 @@ fn row_label(m: &Menu, r: &Row) -> String {
                 None => tr("Update").into(),
             },
             FIRST_TIME_HELP => tr("First-Time Help").into(),
+            COMPLETE_MISSION => tr("Complete Mission").into(),
             CARS | OUTFITS | HISTORY | FAVOURITES | 7 | 20 | 21 | 34 | 89 | 127 => format!("{}  \u{25b8}", tr(ROOT[*i])),
             50 => format!("{}: {}  \u{25b8}", tr(ROOT[50]), HERE.lock().unwrap_or_else(|p| p.into_inner()).bond),
             65 | 79 => {
@@ -2419,11 +2470,15 @@ impl SpawnOutcome {
 fn spawn_variant(g: &Game, name: &str, hash: u64, size: f32, item: u32, preset: bool) -> Result<bool, String> {
     spawn_target(g, Kind::Vehicle, name, hash, size, Some(Default::default())).variant(|car| {
         if !car.live(g) || crate::spawn::vehicle_model_hash(car.ptr) != Some(hash) { return false; }
-        if preset {
+        let ok = if preset {
             crate::spawn::apply_vehicle_preset(g, car, item) > 0
         } else {
             crate::spawn::install_item_checked(g, car.ptr, car.generation, item)
+        };
+        if ok {
+            crate::car::allow_spawned_start(g, car);
         }
+        ok
     })
 }
 
@@ -2494,6 +2549,7 @@ pub(crate) fn spawn_saved(
     if !car.live(g) || crate::spawn::vehicle_model_hash(car.ptr) != Some(hash) {
         return tr("Vehicle unavailable").into();
     }
+    crate::car::allow_spawned_start(g, car);
     if !paint_wanted {
         format!("{name}: {matched}/{} {}", parts.len(), tr("saved parts matched"))
     } else if paint_matches {
@@ -2508,8 +2564,21 @@ pub(crate) fn spawn_entry(g: &Game, kind: Kind, name: &str, hash: u64, size: f32
 }
 
 fn spawn_configured(g: &Game, kind: Kind, name: &str, hash: u64, size: f32, options: crate::spawn::VehicleOptions) -> String {
+    let mut options = options;
+    if kind == Kind::Vehicle
+        && let Some(looks) = crate::vehicles::police_looks(name)
+        && (options.preset == 0 || !looks.contains(&options.preset))
+    {
+        options.preset = looks[0];
+    }
+    let preset = options.preset;
     match spawn_target(g, kind, name, hash, size, Some(options)) {
-        SpawnOutcome::Drivable(_) => format!("spawned {name} (drivable)"),
+        SpawnOutcome::Drivable(car) => {
+            if crate::vehicles::is_police_name(name) {
+                crate::spawn::apply_police_preset(g, car, preset);
+            }
+            format!("spawned {name} (drivable)")
+        }
         SpawnOutcome::Message(msg) => msg,
     }
 }
@@ -2545,7 +2614,10 @@ fn spawn_target(g: &Game, kind: Kind, name: &str, hash: u64, size: f32, options:
                 return Message(tr("Vehicle unavailable").into());
             }
             return match crate::spawn::vehicle_to_world(g, pending, at, dir) {
-                Some(car) => Drivable(car),
+                Some(car) => {
+                    crate::car::allow_spawned_start(g, car);
+                    Drivable(car)
+                }
                 None => Message(tr("Vehicle unavailable").into()),
             };
         }
@@ -2735,7 +2807,7 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
 
 fn run_action_inner(g: &Game, i: usize, defer: bool, section: Option<usize>) -> String {
     // Only activate() can dispatch these after two presses on the same row.
-    if matches!(i, 80 | 86 | 91 | 161 | TURN_OFF_ALL_CHEATS) {
+    if matches!(i, 80 | 86 | 91 | 161 | TURN_OFF_ALL_CHEATS | COMPLETE_MISSION) {
         return String::new();
     }
     if i == 287 {
@@ -2870,6 +2942,7 @@ fn run_action_inner(g: &Game, i: usize, defer: bool, section: Option<usize>) -> 
         t if t == TOGGLE + 43 => crate::toggles::step_vignette(true),
         t if t == TOGGLE + crate::toggles::JETPACK && !crate::toggles::is_on(crate::toggles::JETPACK) && crate::toggles::in_vehicle() => "get out of the car first".into(),
         k @ TOGGLE..EXTRA => crate::toggles::NAMES.get(k - TOGGLE).map_or_else(String::new, |&name| format!("{} {}", tr(name), if crate::toggles::toggle(k - TOGGLE) { tr("on") } else { tr("off") })),
+        22 => crate::car::no_key_needed(g),
         40 => match crate::spawn::nearest_vehicle(g, 3.0) {
             Some(v) => {
                 let game = *g;
@@ -3028,13 +3101,13 @@ fn run_action_inner(g: &Game, i: usize, defer: bool, section: Option<usize>) -> 
             let f = [&crate::player::GOD, &crate::player::AMMO, &crate::player::STAMINA][i - 26];
             let on = !f.fetch_xor(true, std::sync::atomic::Ordering::Relaxed);
             match i {
-                26 => crate::player::set_god(g, ped, on),
+                26 => crate::player::set_player_god(g, on),
                 27 => crate::player::set_ammo(g, ped, on),
                 _ => crate::player::set_stamina(g, ped, on),
             }
             format!("{} {}", tr(ROOT[i]), if on { tr("on") } else { tr("off") })
         }
-        29 => if crate::player::heal(g, ped) { "healed".into() } else { "could not heal".into() },
+        29 => if crate::player::heal_player(g) { "healed".into() } else { "could not heal".into() },
         30 => match crate::spawn::nearest_vehicle(g, 3.0) {
             Some(v) if crate::player::fix_car(g, v) => "car repaired".into(),
             _ => "get in or next to a car first".into(),
@@ -3510,7 +3583,7 @@ fn dim_reason(i: usize, h: &Here) -> Option<&'static str> {
         30 if !h.damaged => Some("fine"),
         36 if !h.car => Some("no car"),
         36 if !h.flipped => Some("upright"),
-        37 | 38 | 39 | 40 | 14 | 15 | 19 | 33 if !h.car => Some("no car"),
+        22 | 37 | 38 | 39 | 40 | 14 | 15 | 19 | 33 if !h.car => Some("no car"),
         12 | 16 | 17 | 18 if !crate::spawn::has_last_vehicle() => Some("spawned car"),
         267 if !h.inside && !crate::workshop::loaded() => Some("in car"),
         70 if crate::car::hazards_on() => None,
@@ -4584,7 +4657,8 @@ fn set_search(m: &mut Menu, text: String) {
                             "plane" | "heli" | "helicopter" | "jet" | "aircraft" => grp.contains("aircraft"),
                             "car" | "supercar" | "super" => grp.contains("supercar"),
                             "bike" | "motorcycle" => grp.contains("motorcycle"),
-                            "cop" | "police" => grp.contains("emergency"),
+                            "cop" | "cops" | "police" | "sheriff" | "vcpd" => grp.contains("police") || grp.contains("emergency"),
+                            "coast" | "coastguard" => grp.contains("police"),
                             _ => false,
                         })
             };
@@ -4785,6 +4859,7 @@ fn confirmation_prompt(id: usize) -> &'static str {
         86 => "Press again to empty the bank (the money is gone for good)",
         91 => "Press again to unload MKTrainerVI (back after a game restart)",
         161 => "Press Reveal Map again to clear the fog from the whole map. It can't be undone",
+        COMPLETE_MISSION => tr("Press Complete Mission again to finish the current story mission. Save first; this cannot be undone"),
         TURN_OFF_ALL_CHEATS => tr("Press again to turn off all cheats"),
         _ => unreachable!(),
     }
@@ -4845,19 +4920,23 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
     }
     match row {
         Row::Empty => {}
-        Row::Action(i @ (80 | 86 | 91 | 161 | TURN_OFF_ALL_CHEATS)) => {
-            if matches!(i, 161 | TURN_OFF_ALL_CHEATS) && (!m.open || selected_action(m) != Some(i)) {
+        Row::Action(i @ (80 | 86 | 91 | 161 | TURN_OFF_ALL_CHEATS | COMPLETE_MISSION)) => {
+            if matches!(i, 161 | TURN_OFF_ALL_CHEATS | COMPLETE_MISSION) && (!m.open || selected_action(m) != Some(i)) {
                 return None;
             }
             if i == 161 && crate::world::revealing_map() {
                 m.status = crate::world::REVEAL_BUSY.into();
                 return None;
             }
+            if i == COMPLETE_MISSION && crate::mission::completing() {
+                m.status = tr("complete mission already running").into();
+                return None;
+            }
             if i == TURN_OFF_ALL_CHEATS && crate::active_effects::cheat_count() == 0 {
                 m.status = tr("No active cheats to turn off").into();
                 return None;
             }
-            let timeout = std::time::Duration::from_secs(if i == 161 { 4 } else { 3 });
+            let timeout = std::time::Duration::from_secs(if matches!(i, 161 | COMPLETE_MISSION) { 4 } else { 3 });
             if !pending_settings.is_some_and(|(id, t)| id == i && t.elapsed() < timeout) {
                 m.confirm_settings = Some((i, std::time::Instant::now()));
                 m.status = confirmation_prompt(i).into();
@@ -4868,6 +4947,7 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
             let g = *g;
             job = Some(Box::new(move || match i {
                 161 => crate::world::reveal_map(ConfirmedReveal(())),
+                COMPLETE_MISSION => crate::mission::complete(),
                 91 => request_unload(),
                 _ if me(&g).is_none() => "no player".into(),
                 80 => crate::settings::reset_all(&g),
@@ -5022,17 +5102,32 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
                 return Some(Box::new(move || crate::places::go_index(&g, hash as usize)));
             }
             let vehicle = kind == Kind::Vehicle;
-            let cold = vehicle && !crate::spawn::appearance_ready();
-            let variants = if vehicle && !cold { crate::spawn::unique_variants(g, hash) } else { vec![] };
-            if !cold && variants.is_empty() {
-                let g = *g;
-                job = Some(Box::new(move || spawn_entry(&g, kind, &name, hash, size)));
+            if vehicle && let Some(looks) = crate::vehicles::police_looks(&name) {
+                if looks.len() <= 1 {
+                    let preset = looks[0];
+                    let g = *g;
+                    job = Some(Box::new(move || {
+                        spawn_configured(&g, Kind::Vehicle, &name, hash, size, crate::spawn::VehicleOptions { preset, part: None })
+                    }));
+                } else if let Some(rows) = police_var_rows(&name) {
+                    m.var = Some((i, rows));
+                    m.variant_pending = None;
+                    m.sel.push(0);
+                    rebuild(m);
+                }
             } else {
-                m.var = Some((i, variants));
-                m.variant_pending = cold.then_some(hash);
-                if cold { start_variants(g, m); }
-                m.sel.push(0);
-                rebuild(m);
+                let cold = vehicle && !crate::spawn::appearance_ready();
+                let variants = if vehicle && !cold { crate::spawn::unique_variants(g, hash) } else { vec![] };
+                if !cold && variants.is_empty() {
+                    let g = *g;
+                    job = Some(Box::new(move || spawn_entry(&g, kind, &name, hash, size)));
+                } else {
+                    m.var = Some((i, variants));
+                    m.variant_pending = cold.then_some(hash);
+                    if cold { start_variants(g, m); }
+                    m.sel.push(0);
+                    rebuild(m);
+                }
             }
         }
         Row::VarGroup(g, _) => {
@@ -5047,9 +5142,16 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
                 let (name, hash, size) = (e.name.clone(), e.hash, e.size);
                 let item = k.checked_sub(1).and_then(|j| l.get(j).cloned());
                 let g = *g;
-                job = Some(Box::new(move || match item {
-                    None => spawn_entry(&g, Kind::Vehicle, &name, hash, size),
-                    Some((set, item, preset)) => spawn_unique(&g, &name, hash, size, &set, item, preset),
+                job = Some(Box::new(move || {
+                    if crate::vehicles::is_police_name(&name) {
+                        let preset = item.map(|(_, preset, _)| preset).or_else(|| crate::vehicles::police_looks(&name).and_then(|l| l.first().copied())).unwrap_or(0);
+                        spawn_configured(&g, Kind::Vehicle, &name, hash, size, crate::spawn::VehicleOptions { preset, part: None })
+                    } else {
+                        match item {
+                            None => spawn_entry(&g, Kind::Vehicle, &name, hash, size),
+                            Some((set, item, preset)) => spawn_unique(&g, &name, hash, size, &set, item, preset),
+                        }
+                    }
                 }));
             }
         }
@@ -5311,7 +5413,7 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             23 => "Clears your wanted stars and heat",
             24 => "Adds one wanted star",
             25 => "Keeps your wanted level at zero",
-            26 => "Nothing can hurt you",
+            26 => "Nothing can hurt you or your partner",
             27 => "Ammo never runs out",
             28 => "Stamina never runs out",
             7 => "10 slots: Enter saves an empty one or takes you to a saved one; Right saves over it",
@@ -5322,6 +5424,7 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             9 => "Jump to the waypoint you set on the map (your car comes along)",
             53 => "Jump to the end of the mission's GPS route",
             62 => "Skips the current mission stage, as the game's own skip",
+            COMPLETE_MISSION => "Experimental. Save first: finishes the story mission running now, as if you completed it. Your story save changes. Press twice to confirm; this cannot be undone",
             54 => "Left / Right: next action; Enter: everyone within 30 m",
             55 => "Left / Right: Off, People, Vehicles, People & vehicles, Loot (guns, ammo, cash, drugs), or Everything",
             56 => "How far ESP looks: Left / Right",
@@ -5335,6 +5438,7 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             37 => "A big push forward",
             38 => "Fills the tank",
             39 => "Every dirt layer maxed: dirt, mud, inside, wet",
+            22 => "Unlocks the car you are in or next to and lets the engine start without cloning a key or hotwiring",
             40 => "Locks or unlocks the car you are in or next to",
             41 => "Left / Right: weather; Game hands it back",
             42 => "Where the menu sits on screen: Left / Right",
@@ -5403,7 +5507,7 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             51 => "Puts a vest on if you have none and fills it",
             52 => "How the law knows you (suspect stars): Left / Right",
             31 => "Game, morning, noon, evening, midnight: Left / Right",
-            29 => "Full health",
+            29 => "Full health for you and your partner",
             13 => "Tops your wallet up to $20,000, or adds $1,000,000 with No Wallet Limit on",
             35 => "Top up to $400,000 without reducing a higher balance",
             281 => "Left / Right selects the amount. Enter adds it to the bank",
@@ -6166,7 +6270,7 @@ fn prepare_menu_frame(client_h: i32) -> MenuFrame {
                 Row::Search => (
                     is_sel,
                     match m.at {
-                        Some(Kind::Vehicle) => tr("search by class, e.g. plane, boat"),
+                        Some(Kind::Vehicle) => tr("search by class, e.g. plane, boat, police"),
                         Some(Kind::Song) => tr("type a song name, e.g. night"),
                         Some(Kind::Person) => tr("type a name or group, e.g. swat, bear"),
                         Some(Kind::Prop) => tr("type a prop name, e.g. chair, barrel"),
@@ -6283,15 +6387,15 @@ fn prepare_menu_frame(client_h: i32) -> MenuFrame {
                     let entries = &m.cats[kind as usize];
                     lines.extend(s.hits.iter().enumerate().skip(first).take(win).filter_map(|(i, &h)| {
                         let e = entries.get(h)?;
-                        let suffix = if kind == Kind::Vehicle && crate::spawn::has_unique_variants(e.hash) { "  +" } else { "" };
+                        let suffix = if kind == Kind::Vehicle && vehicle_plus(e) { "  +" } else { "" };
                         let grp = e.path.first().map(String::as_str).unwrap_or("");
                         Some((i == s.sel, format!("{}{suffix}  \u{00b7} {grp}", e.name), Tail::None, false, false))
                     }));
                     let (t, em, dh) = match kind {
                         Kind::Vehicle => (
                             tr("Search Vehicles"),
-                            tr("No vehicles match. Try plane, boat, bike"),
-                            tr("Type a class (plane, boat, bike); Enter to spawn"),
+                            tr("No vehicles match. Try plane, boat, bike, police"),
+                            tr("Type a class (plane, boat, bike, police); Enter to spawn"),
                         ),
                         Kind::Song => (
                             tr("Search Songs"),
@@ -8129,7 +8233,7 @@ mod tests {
 
     #[test]
     fn compact_sections_keep_group_boundaries() {
-        for (k, mask) in [(1, 1 << 7), (45, (1 << 4) | (1 << 9))] {
+        for (k, mask) in [(1, 1 << 8), (45, (1 << 4) | (1 << 9))] {
             let rows = SECTIONS[k].2.iter().copied().map(item_row).collect();
             let mut m = Menu { section: Some(k), rows, ..Default::default() };
             let (first, win) = viewport(&mut m);
@@ -8501,6 +8605,34 @@ mod tests {
     }
 
     #[test]
+    fn police_rows_sit_after_emergency_and_search_as_police() {
+        let found = vec![
+            crate::vehicles::Discovered { name: "Police Riot".into(), hash: 0x0bb9_fdef_c4bd_e3db, size: 7.4, category: "Emergency", class: 6, joaat: 0 },
+            crate::vehicles::Discovered { name: "veh_57a536c6".into(), hash: 0xe72c_8698_3fef_4c16, size: 5.33, category: "Other", class: 10, joaat: 0 },
+        ];
+        let entries = vehicle_entries(found);
+        let police: Vec<_> = entries.iter().filter(|e| e.path.first().map(String::as_str) == Some("Police")).collect();
+        assert!(police.iter().any(|e| e.name == "Police Lowline" && e.hash == 0xe72c_8698_3fef_4c16 && (e.size - 5.33).abs() < 0.01));
+        assert!(police.iter().any(|e| e.name == "Police Stanier"));
+        let emergency_at = entries.iter().rposition(|e| e.path.first().map(String::as_str) == Some("Emergency")).unwrap();
+        let police_at = entries.iter().position(|e| e.path.first().map(String::as_str) == Some("Police")).unwrap();
+        assert_eq!(police_at, emergency_at + 1);
+        let riot: Vec<_> = entries.iter().filter(|e| e.hash == 0x0bb9_fdef_c4bd_e3db).collect();
+        assert_eq!(riot.len(), 2);
+        assert_ne!(riot[0].path[0], riot[1].path[0]);
+
+        let mut m = Menu { open: true, at: Some(Kind::Vehicle), ..Menu::default() };
+        m.cats[Kind::Vehicle as usize] = entries;
+        let hits = remote_results(&mut m, "police");
+        assert!(hits.contains("Police Lowline"), "{hits}");
+        assert!(hits.contains("Police Stanier"), "{hits}");
+        let cop = remote_results(&mut m, "cop");
+        assert!(cop.contains("Police Lowline"), "{cop}");
+        let lowline = remote_results(&mut m, "lowline");
+        assert!(lowline.contains("Police Lowline"), "{lowline}");
+    }
+
+    #[test]
     fn search_buffers_preserve_unicode_and_reset_between_rows() {
         let mut buf = String::new();
         for text in ["LONG NAME", "X", "ΟΣ", "İ", "", "Beach"] {
@@ -8734,7 +8866,7 @@ mod tests {
         let g = Game { base: 0, build: &crate::build::BUILDS[0] };
         let held = std::sync::atomic::AtomicU32::new(0);
         for vk in [0x0d, 0x27, 0x65, 0x66, 0x2e] {
-            for id in [80, 86, 91, 161, TURN_OFF_ALL_CHEATS] {
+            for id in [80, 86, 91, 161, TURN_OFF_ALL_CHEATS, COMPLETE_MISSION] {
                 let mut m = Menu { open: true, sel: vec![0], rows: vec![Row::Action(id)], ..Menu::default() };
                 let mut confirmed = 0;
                 for (i, down) in [true, true, true, false, true, true, false].into_iter().enumerate() {
@@ -8757,7 +8889,7 @@ mod tests {
         }
         crate::player::GOD.store(previous, Ordering::Relaxed);
         let mut m = Menu { sel: vec![0], ..Menu::default() };
-        for row in [Row::Car(0), Row::Build(CARS, 0), Row::Build(OUTFITS, 0), Row::Action(86), Row::Action(161)] {
+        for row in [Row::Car(0), Row::Build(CARS, 0), Row::Build(OUTFITS, 0), Row::Action(86), Row::Action(161), Row::Action(COMPLETE_MISSION)] {
             m.rows = vec![row];
             for k in [4, 5] {
                 assert_eq!(activation_key(&m, Some(Key::RunRepeat(k))), None);
@@ -8774,7 +8906,7 @@ mod tests {
         let _guard = STATE.lock().unwrap_or_else(|p| p.into_inner());
         let previous = crate::player::GOD.swap(true, Ordering::Relaxed);
         let g = Game { base: 0, build: &crate::build::BUILDS[0] };
-        for (id, section, seconds) in [(161, 6, 4), (TURN_OFF_ALL_CHEATS, 10, 3)] {
+        for (id, section, seconds) in [(161, 6, 4), (TURN_OFF_ALL_CHEATS, 10, 3), (COMPLETE_MISSION, 22, 4)] {
             let mut m = Menu { open: true, ..Menu::default() };
             let arm = |m: &mut Menu| {
                 assert!(activate(&g, m, Row::Action(id), false).is_none());
@@ -9027,6 +9159,7 @@ mod tests {
         assert!(SECTIONS[6].2.contains(&0) && SECTIONS[6].2.contains(&1));
         assert!(SECTIONS[12].2.contains(&164) && SECTIONS[0].2.contains(&148));
         assert_eq!(SECTIONS[6].2.last(), Some(&161));
+        assert_eq!(SECTIONS[22].2, [62, COMPLETE_MISSION, TOGGLE + 28, TOGGLE + 27]);
         assert_eq!(SECTIONS[59].2, [57, 58, 59]);
         assert_eq!(chain(61), [7, 61]);
         assert_eq!(SECTIONS[61].2, [292, 293, 294, 295]);
@@ -9345,7 +9478,7 @@ mod tests {
             let m = MENU.lock().unwrap();
             let rows = (0..SECTIONS.len()).map(Row::Section).chain((0..TOGGLE + toggles::NAMES.len()).map(Row::Action));
             v.extend(profile_menu::ROWS.map(ProfileItem::help));
-            for r in rows.chain([Row::Search, Row::Slot(0), Row::Saved(0), Row::Track(0), Row::TrackPage, Row::Bond(0), Row::Bond(1), Row::Action(ACTIVE_EFFECTS), Row::Action(TURN_OFF_ALL_CHEATS), Row::Action(UPDATE), Row::Action(FIRST_TIME_HELP), Row::Active(crate::active_effects::Effect::GodMode)]) {
+            for r in rows.chain([Row::Search, Row::Slot(0), Row::Saved(0), Row::Track(0), Row::TrackPage, Row::Bond(0), Row::Bond(1), Row::Action(ACTIVE_EFFECTS), Row::Action(TURN_OFF_ALL_CHEATS), Row::Action(UPDATE), Row::Action(FIRST_TIME_HELP), Row::Action(COMPLETE_MISSION), Row::Active(crate::active_effects::Effect::GodMode)]) {
                 v.push(help_en(&m, &r));
             }
             TRACKED.store(true, Ordering::Relaxed);

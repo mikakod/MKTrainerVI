@@ -5,6 +5,7 @@ use crate::scriptthread::{PLAYER_PED_ID, native};
 use crate::spawn::{EntitySlot, VehicleId};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 const GET_VEHICLE_PED_IS_USING: u64 = 0xE5D1_5782_9F6B_52FE;
 const SET_VEHICLE_ENGINE_ON: u64 = 0x3465_D187_49B3_05EB;
@@ -14,6 +15,13 @@ const SET_VEHICLE_INDICATOR_LIGHTS: u64 = 0x1561_A233_A564_614A;
 const SET_VEHICLE_DOOR_OPEN: u64 = 0x5B98_DBED_AAF3_1C6D;
 const SET_VEHICLE_DOORS_SHUT: u64 = 0xA4EE_0DA5_5B00_329B;
 const GET_VEHICLE_DOOR_ANGLE_RATIO: u64 = 0x098A_5D55_219F_EBD4;
+const SET_VEHICLE_DOORS_LOCKED: u64 = 0xF8A2_AA26_6908_7595;
+// Unnamed immobilizer flags. FALSE clears the bits that block Clone Key / hotwire.
+const CLEAR_IMMOBILIZER_A: u64 = 0xE0EF_4FFB_6A7C_23C7;
+const CLEAR_IMMOBILIZER_B: u64 = 0xEF71_85CF_3B34_C7C6;
+const UNLOCKED: u64 = 1;
+const NO_KEY_AGAIN: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(4)];
+const NO_KEY_JOBS_MAX: usize = 64;
 
 pub const LIGHTS: [(&str, u64); 3] = [("game", 0), ("on", 2), ("off", 1)];
 pub static LIGHT: AtomicUsize = AtomicUsize::new(0);
@@ -173,6 +181,97 @@ pub fn hazards_off(g: &Game) -> String {
     }
 }
 
+fn no_key_ready() -> bool {
+    crate::scriptthread::has_native(SET_VEHICLE_DOORS_LOCKED)
+        && crate::scriptthread::has_native(CLEAR_IMMOBILIZER_A)
+        && crate::scriptthread::has_native(CLEAR_IMMOBILIZER_B)
+}
+
+fn apply_no_key(handle: [u64; 2]) -> bool {
+    handle[0] != 0
+        && no_key_ready()
+        && native(SET_VEHICLE_DOORS_LOCKED, &[handle[0], handle[1], UNLOCKED]).is_some()
+        && native(CLEAR_IMMOBILIZER_A, &[handle[0], handle[1], 0]).is_some()
+        && native(CLEAR_IMMOBILIZER_B, &[handle[0], handle[1], 0]).is_some()
+}
+
+fn apply_no_key_to(g: &Game, car: VehicleId) -> bool {
+    let g = *g;
+    crate::scriptthread::call(move || {
+        if !car.live(&g) {
+            return false;
+        }
+        apply_no_key(crate::scriptthread::handle_of(g.base, car.ptr))
+    })
+    .unwrap_or(false)
+}
+
+#[derive(Clone, Copy)]
+struct NoKeyJob {
+    car: VehicleId,
+    born: Instant,
+    next: usize,
+}
+
+static NO_KEY_JOBS: Mutex<Vec<NoKeyJob>> = Mutex::new(Vec::new());
+
+fn watch_no_key(car: VehicleId) {
+    let mut jobs = NO_KEY_JOBS.lock().unwrap_or_else(|p| p.into_inner());
+    jobs.retain(|job| job.car != car);
+    if jobs.len() >= NO_KEY_JOBS_MAX {
+        jobs.remove(0);
+    }
+    jobs.push(NoKeyJob { car, born: Instant::now(), next: 0 });
+}
+
+pub fn allow_spawned_start(g: &Game, car: VehicleId) {
+    let _ = apply_no_key_to(g, car);
+    watch_no_key(car);
+}
+
+pub fn tick_no_key(g: &Game) {
+    let due: Vec<VehicleId> = {
+        let mut jobs = NO_KEY_JOBS.lock().unwrap_or_else(|p| p.into_inner());
+        let now = Instant::now();
+        let mut due = Vec::new();
+        jobs.retain_mut(|job| {
+            if !job.car.live(g) {
+                return false;
+            }
+            if now >= job.born + NO_KEY_AGAIN[job.next] {
+                due.push(job.car);
+                job.next += 1;
+            }
+            job.next < NO_KEY_AGAIN.len()
+        });
+        due
+    };
+    for car in due {
+        let _ = apply_no_key_to(g, car);
+    }
+}
+
+pub fn clear_no_key_jobs() {
+    NO_KEY_JOBS.lock().unwrap_or_else(|p| p.into_inner()).clear();
+}
+
+pub fn no_key_needed(g: &Game) -> String {
+    let Some(ptr) = crate::spawn::nearest_vehicle(g, 3.0) else {
+        return "get in or next to a car first".into();
+    };
+    let Some(car) = VehicleId::capture(g, ptr) else {
+        return "get in or next to a car first".into();
+    };
+    if !no_key_ready() {
+        return "no key bypass unavailable".into();
+    }
+    if apply_no_key_to(g, car) {
+        "car starts without a key".into()
+    } else {
+        "could not start the car without a key".into()
+    }
+}
+
 const SET_VEHICLE_ON_GROUND_PROPERLY: u64 = 0xFE1F_80AD_8D9C_CCDA;
 
 pub fn bring_mine(g: &crate::locate::Game) -> String {
@@ -259,6 +358,23 @@ mod tests {
         assert!(release_hazards(&mut owner, Some(true), live, handle_of, |h| h == target.handle));
         assert_eq!(owner, None);
         assert!(release_hazards(&mut owner, Some(true), live, handle_of, |_| panic!("duplicate cleanup")));
+    }
+
+    #[test]
+    fn no_key_watch_replaces_the_same_car_and_caps_the_queue() {
+        clear_no_key_jobs();
+        let first = VehicleId { ptr: 1, generation: 1 };
+        watch_no_key(first);
+        watch_no_key(first);
+        assert_eq!(NO_KEY_JOBS.lock().unwrap().len(), 1);
+        for i in 2..=NO_KEY_JOBS_MAX as u64 + 1 {
+            watch_no_key(VehicleId { ptr: i, generation: 1 });
+        }
+        let jobs = NO_KEY_JOBS.lock().unwrap();
+        assert_eq!(jobs.len(), NO_KEY_JOBS_MAX);
+        assert_eq!(jobs[0].car.ptr, 2);
+        drop(jobs);
+        clear_no_key_jobs();
     }
 
     #[test]
