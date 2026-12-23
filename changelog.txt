@@ -1,5 +1,12 @@
 MKTrainerVI
 
+0.2.2
+- Police vehicles — Spawn Vehicle now lists police, sheriff and coast-guard versions. Search police or cop. A version with more than one look opens a look list, and the spawned car gets the lights, siren and livery for that look.
+- Complete Mission — Under World > Story & Missions, press twice to finish the story mission running now. Experimental. Save first; this cannot be undone.
+- Partner cover — God Mode and Heal now apply to you and your partner.
+- No Key Needed — Unlock the car you are in or next to and start the engine without cloning a key or hotwiring. Spawned cars and garage deliveries also start without a key.
+- Fitness & Stats — Training edits keep working when the displayed level or body ranks lag behind the saved values.
+
 0.2.1
 - ESP classification — Bodyguards now highlight as allies, armed NPCs stand out from unarmed bystanders, wrecked vehicles are marked distinctly from drivable ones, and the ped selected in NPC Inspector gets a mint highlight and overhead marker.
 - ESP readability — Distant and dead targets fade smoothly behind nearby threats so close dangers stay on top. Label pills avoid overlapping one another, relocate important callouts above their box when crowded, and combine vehicle names, status, and distance onto a single cleaner pill.
