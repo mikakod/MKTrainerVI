@@ -29,7 +29,7 @@ pub struct Stats {
     pub tracks: [Track; 3],
     pub weight: u32,
     pub shape: u32,
-    pub ranks: [u32; 4],
+    pub ranks: [u32; 5],
 }
 
 pub fn top(who: usize, k: usize) -> u32 {
@@ -46,8 +46,8 @@ impl Stats {
             && self.tracks.iter().enumerate().all(|(i, t)| t.tier <= top(who, i)
                 && t.points <= 10000 && t.workouts <= if i == 2 { 0 } else { 3 })
             && self.shape == self.body_type()
-            && self.ranks[..2].iter().all(|v| (1..=1000).contains(v))
-            && self.ranks[2..].iter().all(|&v| v <= 100)
+            && self.ranks[..2].iter().chain(self.ranks[4..].iter()).all(|v| (1..=1000).contains(v))
+            && self.ranks[2..4].iter().all(|&v| v <= 100)
     }
 
     pub fn body_type(self) -> u32 {
@@ -78,10 +78,10 @@ impl Stats {
         let prev = self.tracks.get(k)?.tier;
         if tier > top(who, k) { return None; }
         if tier == prev { return Some(()); }
-        if k < 2 {
-            let cap = self.ranks[k].checked_add(10 * tier.min(3))?.checked_sub(10 * prev.min(3))?;
+        if let Some(cap_at) = [Some(0), Some(1), Some(4)].get(k).copied().flatten() {
+            let cap = self.ranks[cap_at].checked_add(10 * tier.min(3))?.checked_sub(10 * prev.min(3))?;
             if !(1..=1000).contains(&cap) { return None; }
-            self.ranks[k] = cap;
+            self.ranks[cap_at] = cap;
         }
         self.tracks[k] = Track::new(tier, 0, 0);
         if k == 0 { self.reshape(who, true); }
@@ -103,9 +103,10 @@ impl Stats {
         Some(self)
     }
 
-    pub fn base_caps(self) -> Option<[u32; 2]> {
-        let base = |i: usize| self.ranks[i].checked_sub(10 * self.tracks[i].tier.min(3)).filter(|n| (1..=970).contains(n));
-        Some([base(0)?, base(1)?])
+    pub fn base_caps(self) -> Option<[u32; 3]> {
+        let base = |rank: u32, tier: u32| rank.checked_sub(10 * tier.min(3)).filter(|n| (1..=970).contains(n));
+        Some([base(self.ranks[0], self.tracks[0].tier)?, base(self.ranks[1], self.tracks[1].tier)?,
+            base(self.ranks[4], self.tracks[2].tier)?])
     }
 }
 
@@ -113,7 +114,7 @@ impl Stats {
 impl Stats {
     pub fn sample() -> Self {
         Self { tracks: [Track::new(1, 21, 1), Track::new(1, 42, 1), Track::new(1, 32, 0)],
-            weight: 1, shape: 5, ranks: [117, 110, 60, 60] }
+            weight: 1, shape: 5, ranks: [117, 110, 60, 60, 120] }
     }
 }
 
@@ -136,7 +137,7 @@ mod tests {
                             if j != k || from == to { assert_eq!(s.tracks[j],prev.tracks[j]); }
                             else { assert_eq!(s.tracks[j],Track::new(to,0,0)); }
                         }
-                        assert_eq!(s.base_caps(),Some([107,100]));
+                        assert_eq!(s.base_caps(),Some([107,100,110]));
                         let applied = s;
                         s.level(who,k,to).unwrap();
                         assert_eq!(s,applied);
@@ -161,15 +162,15 @@ mod tests {
                     s.weight(who,grade);
                     assert_eq!(s.tracks,before.tracks);
                     assert_eq!(s.ranks[..3],before.ranks[..3]);
-                    assert_eq!(s.ranks[2..],s.appearance(who));
+                    assert_eq!(s.ranks[2..4],s.appearance(who));
                     assert!(s.valid(who));
                     if id == 16 {
                         assert_eq!(s.shape,16);
                         let mut max = s.preset(who,6).unwrap();
                         assert_eq!(max.tracks[0].tier,4);
-                        assert_eq!(max.ranks,[137,130,100,40]);
+                        assert_eq!(max.ranks,[137,130,100,40,140]);
                         max.level(who,0,3).unwrap();
-                        assert_eq!(max.ranks,[137,130,90,40 + grade * 20]);
+                        assert_eq!(max.ranks,[137,130,90,40 + grade * 20,140]);
                     }
                 }
             }

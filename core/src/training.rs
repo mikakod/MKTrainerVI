@@ -21,14 +21,14 @@ pub enum Mode {
 pub struct View {
     pub live: Option<Live>,
     pub meters: [Option<u32>; 2],
-    pub base: Option<[u32; 2]>,
+    pub base: Option<[u32; 3]>,
     pub original: Option<Stats>,
     pub history: [Option<Edit>; 5],
-    pub checks: [Check; 13],
+    pub checks: [Check; 14],
     pub(crate) mirrors: Option<Mirrors>,
     // Expected base after a verified manual override, independent of the
     // starting values used by Use Training Values.
-    pub(crate) expected: Option<[u32; 2]>,
+    pub(crate) expected: Option<[u32; 3]>,
     pub slots: [Option<Stats>; 3],
     pub modes: [Mode; 3],
     pub blocked: bool,
@@ -58,7 +58,8 @@ impl Edit {
         let mut mask = 0;
         for i in 0..3 {
             if a.tracks[i] != b.tracks[i] || (i < 2 && a.ranks[i] != b.ranks[i])
-                || (i == 0 && a.ranks[2] != b.ranks[2]) { mask |= 1 << i; }
+                || (i == 0 && a.ranks[2] != b.ranks[2])
+                || (i == 2 && a.ranks[4] != b.ranks[4]) { mask |= 1 << i; }
         }
         if a.weight != b.weight || a.ranks[3] != b.ranks[3] { mask |= 8; }
         mask
@@ -76,8 +77,9 @@ impl Edit {
             s.tracks[i] = self.before.tracks[i];
             if i < 2 { s.ranks[i] = self.before.ranks[i]; }
             if i == 0 { s.shape = s.body_type(); s.ranks[2] = self.before.ranks[2]; }
+            if i == 2 { s.ranks[4] = self.before.ranks[4]; }
         }
-        (s.valid(who) && s.ranks[2..] == s.appearance(who)).then_some(s)
+        (s.valid(who) && s.ranks[2..4] == s.appearance(who)).then_some(s)
     }
 }
 
@@ -182,7 +184,7 @@ impl View {
         let compare = |value: Option<u32>, expected| match value {
             None => Unknown, Some(v) if v == expected => Match, _ => bad,
         };
-        let mut checks = [Unknown; 13];
+        let mut checks = [Unknown; 14];
         checks[0] = if s.valid(who) { Match } else { bad };
         for i in 0..3 { checks[1+i] = compare(mirrors.levels[i],s.tracks[i].tier); }
         let looks = s.appearance(who);
@@ -196,7 +198,7 @@ impl View {
         // A single read cannot establish a reference. This only establishes
         // session consistency, never the original values of a saved game.
         if self.base.is_none() && same && checks.iter().enumerate().all(|(i,c)|
-            matches!(i, 1..=5 | 8..=11) || matches!(c,Match|Inactive)) {
+            matches!(i, 1..=5 | 8..=11 | 13) || matches!(c,Match|Inactive)) {
             self.base = s.base_caps();
             self.expected = self.base;
         }
@@ -205,6 +207,8 @@ impl View {
                 checks[4+i] = if s.ranks[i] != expected[i] + 10*s.tracks[i].tier.min(3) { bad }
                     else if expected[i] != base[i] { Override } else { Match };
             }
+            checks[13] = if s.ranks[4] != expected[2] + 10*s.tracks[2].tier.min(3) { bad }
+                else if expected[2] != base[2] { Override } else { Match };
         }
         self.checks = checks;
     }
@@ -446,7 +450,7 @@ fn apply(v: &mut View, live: Live, target: Stats) -> Result<(), Failure> {
     v.stop_effort();
     if !v.ready() || !target.valid(live.who()) || target.base_caps().is_none()
         || v.mirrors != Some(live.mirrors())
-        || target.ranks[2..] != target.appearance(live.who()) {
+        || target.ranks[2..4] != target.appearance(live.who()) {
         v.modes = [Mode::Natural; 3];
         return Err(Failure::Unavailable);
     }
@@ -490,7 +494,8 @@ fn correction(who: usize, old: Stats, now: Stats, modes: [Mode; 3]) -> Option<St
     for (i, mode) in modes.into_iter().enumerate() {
         if mode == Mode::Natural { continue; }
         let (a, b) = (old.tracks[i], now.tracks[i]);
-        if i < 2 && old.ranks[i] + 10 * b.tier.min(3) != now.ranks[i] + 10 * a.tier.min(3) { return None; }
+        let cap = if i < 2 { i } else { 4 };
+        if old.ranks[cap] + 10 * b.tier.min(3) != now.ranks[cap] + 10 * a.tier.min(3) { return None; }
         if a == b { continue; }
         if a.tier != b.tier {
             if a.tier.abs_diff(b.tier) != 1 || a.tier.max(b.tier) > 3 { return None; }

@@ -21,7 +21,8 @@ pub fn configure(g: &crate::locate::Game) {
 const CHAR: [u32; 2] = [0x072b_3ff4, 0xd058_819f];
 const SCOPE: [u32; 2] = [0x2535_0e5c, 0xb363_4b85];
 const TRACK: [u32; 3] = [0xba36_579a, 0x151f_a137, 0xe391_e9e5];
-const ATTR: [u32; 4] = [30, 31, 29, 14]; // capacity, then appearance
+const ATTR: [u32; 5] = [30, 31, 29, 14, 33]; // capacity, appearance, max focus
+const FOCUS: u32 = 3;
 const GET_ID: u64 = 0x0CDE_8ACB_5D22_736D;
 const GET: u64 = 0x5BEA_2E0B_9957_1F5A;
 const SET: u64 = 0xC944_1974_E6FA_0BD7;
@@ -145,7 +146,7 @@ impl Binding {
         if !self.attached() { return None; }
         let words = read::<[u32; 14]>(self.object + 8)?;
         if words[0] != CHAR[self.who] || !f32::from_bits(words[4]).is_finite() { return None; }
-        let mut ranks = [0; 4];
+        let mut ranks = [0; 5];
         for (r, attr) in ranks.iter_mut().zip(ATTR) { *r = self.rank(attr)?; }
         let stats = Stats {
             shape: words[1], weight: words[2],
@@ -257,7 +258,7 @@ fn changes(before: Stats, after: Stats, active: bool) -> Vec<Change> {
     for i in 0..3 {
         push(Field::Level(i), before.tracks[i].tier, after.tracks[i].tier);
     }
-    for i in 0..4 {
+    for i in 0..5 {
         push(Field::Rank(i), before.ranks[i], after.ranks[i]);
         if active { push(Field::Ped(i), before.ranks[i], after.ranks[i]); }
     }
@@ -302,7 +303,7 @@ impl Live {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Mirrors {
     pub levels: [Option<u32>; 3],
-    pub ped: Option<[Option<u32>; 4]>,
+    pub ped: Option<[Option<u32>; 5]>,
     pub body: Option<[u32; 2]>,
 }
 
@@ -423,10 +424,29 @@ fn transact(io: &mut impl Store, before: Stats, after: Stats, active: bool) -> R
 pub fn commit(mut live: Live, after: Stats) -> Result<(), Failure> {
     let before = live.stats;
     if !before.valid(live.who()) || !after.valid(live.who()) || !live.valid() { return Err(Failure::Changed); }
-    if (before.shape != after.shape || before.weight != after.weight || before.ranks[2..] != after.ranks[2..])
+    if (before.shape != after.shape || before.weight != after.weight || before.ranks[2..4] != after.ranks[2..4])
         && live.body_entry(after) != Some(after.appearance(live.who())) { return Err(Failure::Unavailable); }
     let active = live.ctx.active == live.who();
-    transact(&mut live, before, after, active)
+    // Read current Focus before Max Focus moves. The game can adjust the
+    // live meter itself, and a later read would double-apply that change.
+    let focus = (before.ranks[4] != after.ranks[4]).then(|| live.binding.rank(FOCUS)).flatten();
+    transact(&mut live, before, after, active)?;
+    if let Some(old) = focus { live.sync_focus(before.ranks[4], after.ranks[4], old); }
+    Ok(())
+}
+
+impl Live {
+    fn sync_focus(self, old_max: u32, new_max: u32, old_cur: u32) {
+        if old_cur > 1000 { return; }
+        let target = new_max.saturating_sub(old_max.saturating_sub(old_cur)).min(new_max);
+        if let Some(id) = self.binding.id() {
+            let _ = native(SET, &[id, FOCUS as u64, target as u64]);
+        }
+        if self.ctx.active == self.who() {
+            let [lo, hi] = self.ctx.ped;
+            let _ = native(PED_SET, &[lo, hi, FOCUS as u64, target as u64]);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -565,10 +585,11 @@ mod tests {
         assert_eq!(fields(s,t), [Word(0x30)]);
         t = s;
         t.level(0, 2, 3).unwrap();
-        assert_eq!(fields(s,t), [Word(0x38), Word(0x34), Level(2)]);
+        assert_eq!(t.ranks[4], s.ranks[4] + 20);
+        assert_eq!(fields(s,t), [Word(0x38), Word(0x34), Level(2), Rank(4)]);
         let all = changes(s, s.preset(0,6).unwrap(), true);
         assert!(!all.iter().any(|c| matches!(c.field, Word(0x14 | 0x18 | 0x3c..))));
-        assert_eq!(all.iter().filter(|c| matches!(c.field, Ped(_))).count(), 3);
+        assert_eq!(all.iter().filter(|c| matches!(c.field, Ped(_))).count(), 4);
     }
 
     struct Sim {
@@ -639,7 +660,7 @@ mod tests {
         let mut sim = Sim::new(&list);
         sim.mirror = true;
         transact(&mut sim,a,b,true).unwrap();
-        assert_eq!(sim.count, list.len() - 3);
+        assert_eq!(sim.count, list.len() - 4);
         assert!(list.iter().all(|c| sim.get(c.field) == Some(c.new)));
         let n = sim.count;
         transact(&mut sim,b,b,true).unwrap();

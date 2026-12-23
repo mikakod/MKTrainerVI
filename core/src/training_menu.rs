@@ -111,7 +111,7 @@ impl Editor {
             Page::Attributes => vec![Meter(0), Cap(0), Meter(1), Cap(1), Weight, Muscle, BodyType, Looks, Derived],
             Page::Library => vec![LevelSlot, SaveLevels, LoadLevels],
             Page::Snapshots => vec![Slot, Save, Scope, Load, Original],
-            Page::Checks => return (0..13).map(|i| Row::Training(CheckRow(i))).collect(),
+            Page::Checks => return (0..14).map(|i| Row::Training(CheckRow(i))).collect(),
             Page::History => return [Entry,Scope,Undo].into_iter()
                 .chain((0..14).filter(|i| !matches!(i,10|12)).map(Difference))
                 .map(Row::Training).collect(),
@@ -202,8 +202,9 @@ impl Editor {
             Derived => {
                 let base = v.base?;
                 for i in 0..2 { s.ranks[i] = base[i] + 10 * s.tracks[i].tier.min(3); }
+                s.ranks[4] = base[2] + 10 * s.tracks[2].tier.min(3);
                 let appearance = s.appearance(who);
-                s.ranks[2..].copy_from_slice(&appearance);
+                s.ranks[2..4].copy_from_slice(&appearance);
             }
             Load | Original => {
                 let old = if item == Load { v.slots[self.slot]? } else { v.original? };
@@ -214,6 +215,7 @@ impl Editor {
                         s.level(who, i, old.tracks[i].tier)?;
                         s.tracks[i] = old.tracks[i];
                         if i < 2 { s.ranks[i] = old.ranks[i]; }
+                        if i == 2 { s.ranks[4] = old.ranks[4]; }
                     }
                     _ => s.weight(who, old.weight),
                 }
@@ -226,8 +228,8 @@ impl Editor {
         // Don't stack a second full set of rewards on top of a hand-edited
         // capacity. The player can restore training values before levelling.
         if !matches!(item, Original | Load | Undo) && let Some(base) = v.base {
-            for i in 0..2 {
-                if s.ranks[i] != live.stats.ranks[i] && !(base[i]..=base[i]+30).contains(&s.ranks[i]) {
+            for (rank, base) in [(0, base[0]), (1, base[1]), (4, base[2])] {
+                if s.ranks[rank] != live.stats.ranks[rank] && !(base..=base+30).contains(&s.ranks[rank]) {
                     self.preset = None;
                     return None;
                 }
@@ -271,6 +273,7 @@ impl Item {
                 tr("Story Body Type"), tr("Recorded Strength"), tr("Recorded Cardio"), tr("Recorded Focus"),
                 tr("Character Health"), tr("Character Stamina"), tr("Character Muscle"), tr("Character Weight"),
                 tr("Player Health"), tr("Player Stamina"), tr("Player Muscle"), tr("Player Weight"), tr("Body Mapping"),
+                tr("Maximum Focus"),
             ][i],
             Review => tr("Review Changes"), Change(i) => change_name(i),
             Apply | Commit => tr("Apply Changes"), Discard => tr("Discard Preview"), Summary => tr("Strength / Cardio / Focus"),
@@ -392,7 +395,7 @@ pub(super) fn view(m: &Menu, item: Item, body: bool) -> (Tail, bool) {
     if let CheckRow(i) = item {
         use training::Check;
         let label = match v.checks[i] {
-            Check::Unknown if matches!(i,4|5) => tr("Unknown baseline"),
+            Check::Unknown if matches!(i,4|5|13) => tr("Unknown baseline"),
             Check::Unknown => tr("Unavailable"), Check::Pending => tr("Pending update"),
             Check::Match => tr("Match"), Check::Mismatch => tr("Verified mismatch"),
             Check::Override => tr("Manual override"), Check::Inactive => tr("Inactive"),
@@ -689,7 +692,7 @@ mod tests {
         assert_eq!(ready.tracks[1], Track::new(1,59,2));
         let next = adjust(NextWorkout,ready).unwrap();
         assert_eq!(next.tracks[1], Track::new(2,0,0));
-        assert_eq!(next.ranks,[117,120,60,60]);
+        assert_eq!(next.ranks,[117,120,60,60,120]);
         assert_eq!(next.tracks[0],s.tracks[0]);
         assert_eq!(next.tracks[2],s.tracks[2]);
         let max = adjust(Max,s).unwrap();
@@ -725,7 +728,7 @@ mod tests {
         let a = fixture(0,s);
         let b = ed.adjust(Load,a,s,v,true).unwrap();
         assert_eq!(b.tracks,[s.tracks[0],max.tracks[1],s.tracks[2]]);
-        assert_eq!(b.ranks,[117,130,60,60]);
+        assert_eq!(b.ranks,[117,130,60,60,120]);
         assert_eq!(ed.adjust(Undo,a,s,v,true),None);
         let mut scoped = max;
         scoped.tracks[1] = s.tracks[1];

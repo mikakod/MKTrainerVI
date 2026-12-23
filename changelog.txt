@@ -1,5 +1,9 @@
 MKTrainerVI
 
+0.2.3
+- Fitness & Stats — Training records load again, and Strength, Cardio and Focus edits apply.
+- Focus — Level 4 now lasts longer than level 1, and later edits stay in step. Saves from the earlier Focus edits can keep a short bar until you reload one from before those edits.
+
 0.2.2
 - Police vehicles — Spawn Vehicle now lists police, sheriff and coast-guard versions. Search police or cop. A version with more than one look opens a look list, and the spawned car gets the lights, siren and livery for that look.
 - Complete Mission — Under World > Story & Missions, press twice to finish the story mission running now. Experimental. Save first; this cannot be undone.
