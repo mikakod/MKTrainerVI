@@ -1,0 +1,26 @@
+# Base and preset IDs from Kerosene by ACDevkit and contributors (MIT).
+# MKTrainerVI supplies the descriptions and generic illustration types.
+# Base ID, menu label, preset IDs, preview type (tab separated).
+3e44c05a19e2ebbd	Police Armored Carrier	c1445b20	Armored
+090032e09079f6fe	Police Pickup	272b583f,916e4c03	Pickup
+fda9bea1d416f987	Police Off-Road 1	825481b7	Off-road
+813b4b530e463889	Police Response Truck	86a3b6ed	Armored
+006fb8715d528cae	Police Interceptor 1	845c4327,84f29776,6fcfc207	Sports
+4a107770fe63d53a	Police Interceptor 2	1fd2cc6c	Muscle
+964e35f77d2e6f77	Police Helicopter 1	fb5578d8,e1681937,a9d7b3af,edacb07b,5630c72c	Helicopter
+96f79e5e3405b7e9	Police Sports Car	5e3e0034	Sports
+1e4c5b339626c217	Police Muscle Car	087d0bc4,829df565	Muscle
+1226efafee3cce80	Police SUV 1	f6263cca	SUV
+0969e976d376e60b	Police SUV 2	82d4a58c	SUV
+e72c86983fef4c16	Police Patrol 1	25a217e7,feb8ca15,f8c7de61,a8ce1ef9,8fad92a8,aa183385	Sedan
+4788466d317ac90c	Police Patrol Boat	283e04d0	Boat
+ab8a9425d879b1c4	Police SUV 3	b6213fb3	SUV
+0bb9fdefc4bde3db	Police Riot Truck	0948ac66,178648e1,07ec61dc	Armored
+bf0a70c52349c98f	Police Patrol 2	8bde041c,2ca274de,7f8ae636,d75192a7	Sedan
+c5dfeb180225a12a	Police Supercar	aa5c6802	Super
+58fc7079f9a30aba	Police Helicopter 2	eec56aeb,78e2871e,fe2fbd2c,6c9538c4,3f2f2c27,1c273a58,54ae2b65,22dbc7c1,91367d67,5582ebc7	Helicopter
+eaa63c6e490a96d5	Coast Guard SUV	09bb8533	SUV
+12ad0beccb5de87c	Police Unit 1	c2198d73,34f77311,1f83156b,5ee19c45	Police
+ca0d7cd291657c2a	Police Unit 2	157486c9	Police
+9b5ffa9d722ef2d7	Police Marine Unit	ad63973a	Boat
+4b82320cc5293143	Police Off-Road 2	b129588a	Off-road

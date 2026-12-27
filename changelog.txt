@@ -1,0 +1,8 @@
+MKTrainerVI
+
+0.3.0
+- Vehicle previews - Highlight a model in Spawn Vehicle to see an original drawing in your menu colours. Each model keeps the same illustration. Bodywork, paint and parts can differ when you spawn it.
+- Police search - Search for police or cop to see the full selection. You can also search by the base vehicle name when the trainer knows it.
+- Local lists - Vehicles and NPCs appear after a background scan. Props and buildings appear as you explore. Find Song adds tracks as you listen. Some entries show IDs or station numbers until a label is available.
+- Menu choices - Police vehicles and weapon presets have short descriptions. The workshop lists parts for your current vehicle. Wardrobe and Scenarios offer fewer choices than in earlier versions.
+- Potential fixes awaiting confirmation - Please report passengers left behind after teleporting (#4), stalled Skip Checkpoint or Complete Mission (#20) and in-car jitter (#21). Crashes while driving spawned cars (#22) are still under investigation.

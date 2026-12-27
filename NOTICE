@@ -1,0 +1,32 @@
+MKTrainerVI
+Copyright (C) 2026 mikakod and contributors
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License along with
+this program. If not, see <https://www.gnu.org/licenses/>.
+
+MKTrainerVI incorporates research, data, and select features inspired by or
+adapted from WorldSmithTrainer by worldsmithh and the worldsmith contributors
+(GPL-3.0-or-later), Kerosene by ACDevkit and the Kerosene contributors (MIT),
+and openrage by the OpenRage contributors (MIT) for its merged native table,
+plus GTA VI Landmarks Data by gtadb.org and contributors (CC BY 4.0).
+See THIRD_PARTY_NOTICES.md for the notices and license references.
+
+This independent project is unaffiliated with Rockstar Games and Take-Two
+Interactive. The software license covers the trainer. Rights in game content
+and trademarks remain with their respective owners. The project is intended
+for offline single-player use only.
+
+MKTrainerVI is created by mikakod and contributors and licensed under
+GPL-3.0-or-later. If you use or adapt this code, keep the author credits and
+the notices in this file and THIRD_PARTY_NOTICES.md, including worldsmith by
+worldsmithh, Kerosene, openrage, and gtadb.org. Release your changes under the
+same license and see LICENSE for the full terms.

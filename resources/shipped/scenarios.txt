@@ -1,0 +1,49 @@
+# MKTrainerVI action picks. Each row gives a numeric action, group and trainer label.
+03f4c5c7 0 Fold arms
+9dff1839 0 Look through binoculars
+c6315488 0 Wait around
+34609dac 0 Take notes
+1edc8d07 1 Relax in a chair
+1e0970e9 1 Sit impatiently
+3ece1504 1 Eat while seated
+22244739 2 Lean into the bar
+cc6aff08 2 Rest against the bar
+256e182a 3 Sunbathe face down
+aed6a34c 3 Sunbathe on back
+c82a72ee 3 Read on a lounger
+70a9ecd3 4 Rock at the bar
+da153b54 4 Hip-hop by the rail
+45507444 4 Techno by the rail
+981e65d0 5 Drink at the bar
+a1397a50 5 Drink by a railing
+f3343a59 6 Use phone at railing
+7ccd8c4e 6 Take a photo at railing
+e85bcc38 6 Check phone in chair
+b16f0a09 7 Stretch against railing
+30cf8238 7 Do sit-ups
+281e9f1e 7 Do a burpee
+65591abb 7 Standing stretch
+d59f2af0 8 Check clipboard by wall
+a5644c72 8 Write while seated
+f71f5eff 8 Water the grass
+a1784d18 8 Inspect something
+978f91cc 9 Rest elbows on rail
+3a3debc6 9 Rest against wall
+c5704764 9 Lean forward on bench
+33e40ac8 10 Sit with hands on knees
+3265f0f6 10 Sit at end of sofa
+7e1043f0 11 Check phone by counter
+81bdca66 11 Bench press
+234b0955 11 Read on sofa
+0a7e6674 12 Kneeling pose 1
+0b61331a 12 Kneeling pose 2
+087cd49c 13 Defensive pose 1
+2de83fa1 13 Defensive pose 2
+988ba86e 14 Watch TV on sofa
+ad56a1d8 14 Put feet on desk
+089650ee 15 Vehicle pose 1
+0be92a15 15 Vehicle pose 2
+039cac23 16 Swim pose 1
+0901d91e 16 Swim pose 2
+03006886 17 Bird action
+38978e4e 17 Mammal action

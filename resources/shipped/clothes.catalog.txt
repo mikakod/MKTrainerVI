@@ -1,0 +1,92 @@
+# MKTrainerVI wardrobe picks. The names below are trainer descriptions.
+# CATS Tops|Outerwear|Trousers and shorts|Footwear|Headwear|Accessories|Protective gear
+# NAMES_COUNT 45
+N
+N White printed tee
+N White graphic tee
+N Dark floral shirt
+N Blue striped shirt
+N Two-tone zip sweater
+N Plain black pullover
+N Black hoodie
+N Blue hoodie with zip
+N Black flight jacket
+N Worn leather jacket
+N Dark denim jacket
+N Two-tone sports jacket
+N Black track bottoms
+N Loose cargo trousers
+N Red joggers
+N Grey jeans
+N Charcoal cargo shorts
+N Blue beach shorts
+N Navy high-tops
+N Blue high-tops
+N Black boots
+N Leather work boots
+N Black socks
+N White socks
+N Black sun hat
+N Dark brimmed hat
+N Two-tone beanie
+N Light blue cap
+N Blue cycle helmet
+N Two-tone cycle helmet
+N Dark sunglasses
+N Black winged frames
+N Black headphones
+N Dark headphones
+N Blue watch
+N Watch with brown strap
+N Orange striped pack
+N Grey pack
+N Orange racing gloves
+N Printed racing gloves
+N Black protective vest
+N Dark protective vest
+N Green motocross guard
+N Red motocross guard
+cf26aba1 0 1 0 1
+7b585c0f 0 2 0 2
+6c7b677e 0 3 0 1
+f11c5d68 0 4 0 2
+7b8e374a 0 5 0 1
+324745ad 0 6 0 2
+2468b0c7 1 7 0 1
+f183cfbf 1 8 0 2
+cc330494 1 9 0 1
+315c9c28 1 10 0 2
+f8c83f3b 1 11 0 1
+59700496 1 12 0 2
+9d58b3a0 2 13 0 1
+e088ad64 2 14 0 2
+3bee6d39 2 15 0 1
+0161ca1e 2 16 0 2
+7c4a60be 2 17 0 1
+94271553 2 18 0 2
+32eddee1 3 19 0 1
+402a97eb 3 20 0 2
+b4c7e277 3 21 0 1
+af3b792a 3 22 0 2
+00663c84 3 23 0 1
+12510f45 3 24 0 2
+a71f3e5d 4 25 0 1
+09e213de 4 26 0 2
+e5b653c3 4 27 0 1
+d8f1cc83 4 28 0 2
+62bd9906 4 29 0 1
+0b8eb58b 4 30 0 2
+614a7a58 5 31 0 1
+25ac7b5a 5 32 0 2
+de6de310 5 33 0 1
+fd5152d1 5 34 0 2
+484bb7db 5 35 0 1
+4f490bf6 5 36 0 2
+916416e4 5 37 0 0
+4e50a4a8 5 38 0 0
+d63d6549 6 39 0 1
+51a1206f 6 40 0 2
+2a434c52 6 41 0 1
+aa9decef 6 42 0 2
+c07229a3 6 43 0 1
+6ef3077f 6 44 0 2

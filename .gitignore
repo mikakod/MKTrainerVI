@@ -1,0 +1,75 @@
+# Player data and local catalogs
+*.cache.txt
+*.idx
+*.vec
+*.dmp
+*.awc
+*.ytd
+*.yft
+*.ydr
+world-models*.tsv
+world-names.txt
+names.txt
+names2.txt
+props.txt
+vehicles.names.txt
+ped-models.tsv
+radio_names.txt
+radio_songs.txt
+radio_stations.txt
+/resources/private/
+/research/
+
+# Build outputs
+/target/
+**/target/
+/dist/
+__pycache__/
+*.pyc
+*.pyo
+
+# Binaries / packages
+*.dll
+*.exe
+*.pdb
+*.exp
+*.lib
+*.rpf
+*.zip
+*.7z
+*.obj
+*.o
+*.a
+
+# Local packaging scratch
+/snapshot-build/
+snapshot-build*/
+*.tmp
+*.cache.tmp
+
+# Runtime / local trainer files
+*.log
+settings.txt
+*.dev
+AGENTS.md
+rules.md
+
+# IDE / OS
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.swp
+*~
+Thumbs.db
+Desktop.ini
+.DS_Store
+.cursor/
+agent-transcripts/
+
+# Secrets
+.env
+.env.*
+*.pem
+*.key
