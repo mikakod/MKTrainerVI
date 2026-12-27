@@ -2,7 +2,7 @@
 
 <img src="resources/LogoBanner.png" alt="MKTrainerVI" width="280">
 
-<h3>A free, open-source single-player trainer</h3>
+<h3>A free, open-source single-player trainer for GTA 6</h3>
 
 <p>
   Customize vehicles, save outfits, build scenes and play your own music with Custom Radio.<br>
