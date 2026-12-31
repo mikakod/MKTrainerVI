@@ -86,12 +86,14 @@ def readme_body(*, shipped: bool, vehicles: bool) -> str:
     )
     if shipped or vehicles:
         note = (
-            "Vehicle, NPC and world lists can take time to fill. The trainer saves\n"
-            "discoveries beside settings.txt. Find Song learns from local playback.\n"
-            "Some entries show an ID or station number. Vehicle drawings vary by\n"
-            "model and illustrate the general type. The public menu uses short weapon\n"
-            "and police labels and a selection of clothes and scenarios. Keep local\n"
-            "lists and caches out of reports and releases.\n\n"
+            "Keep your vehicle list and custom names. Public checks for more models\n"
+            "when you enter the world. You don't need to encounter each vehicle first.\n"
+            "It looks up vehicle and weapon names, including individual weapon variants.\n"
+            "Some names may still appear as IDs or short labels. If your list still\n"
+            "looks short after the scan, report the count in issue #24.\n"
+            "Discoveries stay beside settings.txt. Find Song learns from local playback.\n"
+            "Vehicle drawings illustrate the general type. Keep local lists and caches\n"
+            "out of reports and releases.\n\n"
         )
     return (
         "========================================================================\n"
@@ -227,8 +229,8 @@ CONTROLS (saved in mods\\mktrainervi\\settings.txt)
     Add Prop / Add Building places a frozen object at the camera target.
     Props and buildings appear as you explore. Unknown objects show dimensions
     and a short ID. Optional labels go in world-names.txt beside settings.txt.
-    Use one lowercase model name per line, then restart. The trainer can also
-    read an existing local list. Use only names you have permission to use.
+    Use one lowercase model name per line, then restart. Use only names
+    you have permission to use.
     You can use the menu without downloading lists or extracting game files.
     Object Transform > Carry with Camera moves it with your aim. Reopen the menu
     to place, or press Esc to cancel. Left / Right fine-tunes transforms.
@@ -465,8 +467,9 @@ FAQ
     prompts are missing, check Settings > Input & Controls > Gameplay Prompts too.
 
   Why are some menu items still in English?
-    Labels without a translation use English. You can change the language
-    under Settings > Language without restarting the game.
+    Labels without a translation use English. Vehicle search examples keep
+    English terms like plane and bike because the search recognizes them.
+    Change languages under Settings > Language without restarting the game.
 
 Note: Back up your saves before experimenting. MKTrainerVI verifies the host
 executable before attaching and stays inactive on unsupported builds.

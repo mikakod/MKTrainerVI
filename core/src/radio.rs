@@ -323,7 +323,7 @@ fn read_cstr(p: u64) -> Option<String> {
 }
 
 /// Strip GXT control codes (`~n~`, `~COLOR_â€¦~`, â€¦) and collapse whitespace.
-fn scrub_gxt(s: &str) -> String {
+pub(crate) fn scrub_gxt(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars();
     while let Some(c) = chars.next() {

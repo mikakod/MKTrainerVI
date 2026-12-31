@@ -37,6 +37,7 @@ fn class_label(class: u8) -> &'static str {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
 pub struct Discovered {
     pub name: String,
     pub hash: u64,
@@ -122,7 +123,17 @@ static LIVE_JOAAT: Mutex<Option<HashMap<u32, String>>> = Mutex::new(None);
 
 fn remember(list: &[Discovered]) {
     let names: HashMap<u64, String> = list.iter().map(|d| (d.hash, d.name.clone())).collect();
-    let joaats: HashMap<u32, String> = list.iter().filter(|d| d.joaat != 0).map(|d| (d.joaat, d.name.clone())).collect();
+    // The garage builds spec identifiers from tokens. Never feed it a localized title.
+    let joaats = list.iter().filter_map(|d| {
+        if d.joaat == 0 { return None; }
+        let token = if cfg!(bundled_lists) || crate::model_names::model_id(&d.name) == d.hash {
+            &d.name
+        } else {
+            crate::model_names::lookup(d.hash)
+        };
+        (cfg!(bundled_lists) || (!token.is_empty() && crate::garage::joaat(token) == d.joaat))
+            .then(|| (d.joaat, token.to_owned()))
+    }).collect();
     *LIVE_NAMES.lock().unwrap_or_else(|p| p.into_inner()) = Some(names);
     *LIVE_JOAAT.lock().unwrap_or_else(|p| p.into_inner()) = Some(joaats);
 }
@@ -138,7 +149,30 @@ fn ensure_cache() {
 
 pub fn name_by_hash(model_hash: u64) -> Option<String> {
     ensure_cache();
-    LIVE_NAMES.lock().unwrap_or_else(|p| p.into_inner()).as_ref()?.get(&model_hash).cloned()
+    let raw = cached_name(model_hash)?;
+    Some(display_name(model_hash, &raw))
+}
+
+pub(crate) fn cached_name(hash: u64) -> Option<String> {
+    LIVE_NAMES.lock().unwrap_or_else(|p| p.into_inner()).as_ref()?.get(&hash).cloned()
+}
+
+fn automatic_name(hash: u64, name: &str) -> bool {
+    if name.is_empty() || crate::model_names::model_id(name) == hash {
+        return true;
+    }
+    let Some((class, suffix)) = name.rsplit_once(' ') else { return false };
+    (0..32).any(|c| class_label(c) == class)
+        && matches!(suffix.len(), 8 | 16) && suffix.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+pub(crate) fn display_name(hash: u64, raw: &str) -> String {
+    if !cfg!(bundled_lists) && automatic_name(hash, raw)
+        && let Some(title) = crate::catalog_labels::vehicle(hash)
+    {
+        return title;
+    }
+    raw.to_owned()
 }
 
 pub fn name_for_joaat(joaat_hash: u32) -> Option<String> {
@@ -159,6 +193,10 @@ pub fn hash_by_model(g: &Game, model: &str) -> Option<u64> {
     if let Some(h) = LIVE_NAMES.lock().unwrap_or_else(|p| p.into_inner()).as_ref().and_then(|map| map.iter().find(|(_, v)| matches(v)).map(|(&h, _)| h)) {
         return Some(h);
     }
+    if !cfg!(bundled_lists) {
+        let hash = crate::model_names::model_id(&want.to_ascii_lowercase());
+        return cached_name(hash).map(|_| hash);
+    }
     discover(g).into_iter().find(|d| matches(&d.name)).map(|d| d.hash)
 }
 
@@ -167,6 +205,14 @@ fn scan_header() -> &'static str {
 }
 
 const CATALOG_HEADER: &str = "# mktrainervi-vehicles-cache v1";
+
+// Generated scans only. A previous scanner accepted thousands of unrelated
+// objects. Never expose a suspect snapshot to the menu, even during startup.
+pub(crate) const MAX_SCAN: usize = 1024;
+
+fn oversized_scan(text: &str) -> bool {
+    text.lines().skip(1).filter(|s| !s.is_empty() && !s.starts_with('#')).nth(MAX_SCAN).is_some()
+}
 
 /// Menu groups for the named catalog. Search matches these words
 /// (`super`, `plane`, `boat`, `bike`, and the group name itself).
@@ -250,9 +296,13 @@ fn display_for(joaat_hash: u32) -> Option<&'static str> {
     NAMES.get_or_init(|| parse_names(local_vehicle_names())).get(&joaat_hash).copied()
 }
 
+fn scan_label_fallback(hash: u64, joaat: u32, class: &str) -> String {
+    if joaat == 0 { format!("{class} {hash:016x}") } else { format!("{class} {joaat:08x}") }
+}
+
 // Enrich automatic scan labels on every load. A user-supplied label wins.
 fn scan_label(hash: u64, joaat: u32, class: &str, cached: &str) -> String {
-    let fallback = if joaat == 0 { format!("{class} {hash:016x}") } else { format!("{class} {joaat:08x}") };
+    let fallback = scan_label_fallback(hash, joaat, class);
     if !cached.is_empty() && cached != fallback {
         return cached.to_owned();
     }
@@ -277,7 +327,7 @@ fn parse_catalog(text: &str) -> Vec<Discovered> {
             continue;
         };
         let name = name.trim();
-        if !size.is_finite() || name.is_empty() {
+        if hash == 0 || !size.is_finite() || name.is_empty() {
             continue;
         }
         let category = catalog_group(rank);
@@ -306,7 +356,7 @@ fn parse_cache(text: &str) -> Vec<Discovered> {
             continue;
         };
         let name = scan_label(hash, joaat, class_label(class), name.trim());
-        if !size.is_finite() || name.is_empty() {
+        if hash == 0 || !size.is_finite() || name.is_empty() {
             continue;
         }
         let class = class & 0x1f;
@@ -341,6 +391,7 @@ fn bundled_cache() -> &'static str {
 fn read_cache_text(text: &str) -> Option<(Vec<Discovered>, bool)> {
     let header = text.lines().next().map(str::trim).unwrap_or("");
     if header == scan_header() {
+        if oversized_scan(text) { return None; }
         let list = parse_cache(text);
         return (!list.is_empty()).then_some((list, false));
     }
@@ -355,13 +406,20 @@ pub fn load_cache() -> Option<Vec<Discovered>> {
     let from_file = crate::log::beside("vehicles.cache.txt").and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| read_cache_text(&t));
     let from_dll = read_cache_text(bundled_cache());
     // A named catalog beats a hash-only scan, whether the catalog is the file or the optional DLL.
-    let (list, catalog) = match (from_file, from_dll) {
+    let (mut list, catalog) = match (from_file, from_dll) {
         (Some((file, true)), _) => (file, true),
         (_, Some((bundled, true))) => (bundled, true),
         (Some((file, _)), _) => (file, false),
         (_, Some((bundled, false))) => (bundled, false),
         _ => return None,
     };
+    if catalog && !cfg!(bundled_lists)
+        && let Some(extra) = crate::log::beside("vehicles.scan.cache.txt")
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|s| read_cache_text(&s)).filter(|(_, named)| !named)
+    {
+        list = merge_rows(extra.0, list, true);
+    }
     remember(&list);
     if catalog {
         log!("vehicles: loaded {} from the named catalog", list.len());
@@ -371,24 +429,134 @@ pub fn load_cache() -> Option<Vec<Discovered>> {
     Some(list)
 }
 
-fn save_cache(list: &[Discovered]) {
-    if list.is_empty() {
-        return;
+// A scan is a snapshot. A car temporarily absent from the model registry must
+// not disappear from an older cache. Keep explicit names and improve metadata.
+fn merge_rows(old: Vec<Discovered>, new: Vec<Discovered>, named: bool) -> Vec<Discovered> {
+    let mut rows: HashMap<u64, Discovered> = old.into_iter().map(|d| (d.hash, d)).collect();
+    for mut d in new {
+        if !named && let Some(prev) = rows.get(&d.hash) {
+            if d.joaat == 0 && prev.joaat != 0 { d.joaat = prev.joaat; }
+            if d.class == 31 && prev.class != 31 {
+                d.category = prev.category;
+                d.class = prev.class;
+                d.size = prev.size;
+            }
+            let placeholder = scan_label_fallback(prev.hash, prev.joaat, prev.category);
+            if !prev.name.is_empty() && prev.name != placeholder {
+                d.name = prev.name.clone();
+            } else if d.name == scan_label_fallback(d.hash, 0, "Other") {
+                d.name = scan_label(d.hash, d.joaat, d.category, "");
+            }
+        }
+        rows.insert(d.hash, d);
     }
-    let Some(path) = crate::log::beside("vehicles.cache.txt") else { return };
-    if std::fs::read_to_string(&path).is_ok_and(|t| t.lines().next().is_some_and(|l| l.trim().starts_with(CATALOG_HEADER))) {
-        return;
-    }
-    let data = format_cache(list);
-    let tmp = path.with_file_name("vehicles.cache.tmp");
-    if std::fs::write(&tmp, &data).is_ok() && std::fs::rename(&tmp, &path).is_ok() {
-        return;
-    }
-    let _ = std::fs::remove_file(&tmp);
-    let _ = std::fs::write(path, data);
+    let mut rows: Vec<_> = rows.into_values().collect();
+    rows.sort_by_cached_key(|d| (d.class, d.name.to_lowercase(), d.hash));
+    rows
 }
 
-/// Walk models the running game already has loaded. Nothing here is a shipped list.
+fn save_cache(list: &[Discovered]) {
+    if list.is_empty() || crate::stopping() { return; }
+    let Some(path) = crate::log::beside("vehicles.cache.txt") else { return };
+    if std::fs::read_to_string(&path).is_ok_and(|s| s.trim_start().starts_with(CATALOG_HEADER)) {
+        return;
+    }
+    crate::catalog_labels::save(&path, &format_cache(list));
+}
+
+fn combine_scan(path: &std::path::Path, fresh: Vec<Discovered>) -> Vec<Discovered> {
+    if fresh.len() > MAX_SCAN { return Vec::new(); }
+    let original = std::fs::read_to_string(path);
+    let named = original.as_ref().is_ok_and(|s| s.trim_start().starts_with(CATALOG_HEADER));
+    // Keep an imported catalog byte-for-byte, with a separate scan for new IDs.
+    let scan = if named { path.with_file_name("vehicles.scan.cache.txt") } else { path.to_owned() };
+    let supplement;
+    let previous = if named {
+        supplement = std::fs::read_to_string(&scan);
+        &supplement
+    } else { &original };
+    let rows = match previous {
+        Ok(text) if text.lines().next().is_some_and(|h| h.trim() == scan_header()) && oversized_scan(text) => {
+            if fresh.is_empty() || crate::stopping() { return Vec::new(); }
+            // Keep the entire old file for recovery, including any hand edits.
+            // Carry labels forward only for independently verified vehicles.
+            let backup = scan.with_extension("txt.pre-refresh.bak");
+            if let Ok(mut file) = std::fs::File::create_new(&backup) {
+                use std::io::Write;
+                if file.write_all(text.as_bytes()).and_then(|_| file.sync_all()).is_err() { return fresh; }
+            } else if std::fs::read_to_string(backup).as_ref().ok() != Some(text) {
+                return fresh;
+            }
+            let ids: HashSet<_> = fresh.iter().map(|d| d.hash).collect();
+            parse_cache(text).into_iter().filter(|d| ids.contains(&d.hash)).collect()
+        }
+        Ok(text) if text.lines().next().is_some_and(|h| h.trim() == scan_header()) => parse_cache(text),
+        Ok(text) if text.trim().is_empty() => Vec::new(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        _ => return fresh, // Never overwrite an unreadable or unknown format.
+    };
+    let merged = merge_rows(rows, fresh, false);
+    if merged.len() > MAX_SCAN { return Vec::new(); }
+    let data = format_cache(&merged);
+    if !merged.is_empty() && previous.as_deref().ok() != Some(data.as_str()) && !crate::stopping() {
+        crate::catalog_labels::save(&scan, &data);
+    }
+    if named {
+        return merge_rows(merged, parse_catalog(&original.unwrap_or_default()), true);
+    }
+    merged
+}
+
+/// Enumerate registered vehicles independently of the customization table.
+/// The script and game callbacks are bounded and never hold the menu lock.
+pub(crate) fn registered(g: &Game, models: &crate::catalog_labels::Models) -> Option<Vec<Discovered>> {
+    if models.is_empty() || models.len() > MAX_SCAN || crate::stopping() { return None; }
+    let mut out = Vec::new();
+    let mut candidates: Vec<_> = models.keys().copied().collect();
+    candidates.sort_unstable();
+    for chunk in candidates.chunks(48) {
+        if crate::stopping() { return None; }
+        let part = chunk.to_vec();
+        let game = *g;
+        let found = crate::gamethread::call(move || {
+            part.into_iter().map(|h| (h, crate::spawn::model_by_hash_here(&game, h))).collect::<Vec<_>>()
+        })?;
+        for (hash, model) in found {
+            let mi = model.and_then(|m| crate::spawn::model_info(g, m));
+            let mut size = 4.5;
+            let mut class = 31;
+            let mut joaat = 0;
+            if let Some(mi) = mi {
+                if read::<u32>(mi + 0x18).is_none_or(|f| f & 0x4000 != 0)
+                    || read::<u64>(mi + 0x60) != Some(hash) { continue; }
+                joaat = read::<u32>(mi + 0x68).unwrap_or(0);
+                // This flag alone is also set on many world objects. Only
+                // read class/size on models confirmed by the vehicle query.
+                if read::<u8>(mi + 0x84).is_some_and(|v| v & 8 != 0) {
+                    if let (Some(lo), Some(hi)) = (read::<[f32; 3]>(mi + 0x30), read::<[f32; 3]>(mi + 0x40))
+                        && lo.iter().chain(&hi).all(|v| v.is_finite())
+                    {
+                        size = (hi[0] - lo[0]).abs().max((hi[1] - lo[1]).abs()).clamp(1.5, 25.0);
+                    }
+                    class = read::<u8>(mi + 0x3da).unwrap_or(31) & 31;
+                }
+            }
+            let category = class_label(class);
+            let name = scan_label(hash, joaat, category, "");
+            out.push(Discovered { name, hash, size, category, class, joaat });
+        }
+    }
+    if out.is_empty() || crate::stopping() { return None; }
+    let out = match crate::log::beside("vehicles.cache.txt") {
+        Some(path) => combine_scan(&path, out),
+        None => merge_rows(Vec::new(), out, false),
+    };
+    if out.is_empty() { return None; }
+    remember(&out);
+    Some(out)
+}
+
+/// Legacy fallback for development builds with a supplied catalog.
 pub fn discover(g: &Game) -> Vec<Discovered> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
@@ -479,6 +647,96 @@ mod tests {
         assert_eq!(scan_label(42, 0, "Boat", "My boat"), "My boat");
         assert_eq!(scan_label(42, 0, "Boat", ""), "Boat 000000000000002a");
         assert_eq!(scan_label(42, 123, "Boat", ""), "Boat 0000007b");
+    }
+
+    fn synthetic(h: u64) -> Discovered {
+        Discovered { hash: h, class: 3, category: "Coupe", joaat: h as u32, size: 4.25,
+            name: scan_label_fallback(h, h as u32, "Coupe") }
+    }
+
+    #[test]
+    fn scan_expands_an_old_cache_and_is_idempotent() {
+        let dir = std::env::temp_dir().join(format!("mk-vehicle-refresh-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("vehicles.cache.txt");
+        let mut old: Vec<_> = (1..=117).map(synthetic).collect();
+        old[7].name = "My own label".into();
+        std::fs::write(&path, format_cache(&old)).unwrap();
+        let fresh: Vec<_> = (1..=327).rev().chain([1, 2, 3]).map(synthetic).collect();
+        let expanded = combine_scan(&path, fresh.clone());
+        assert_eq!(expanded.len(), 327);
+        assert_eq!(expanded.iter().find(|r| r.hash == 8).unwrap().name, "My own label");
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(parse_cache(&saved), expanded);
+        assert_eq!(combine_scan(&path, fresh), expanded);
+        assert_eq!(combine_scan(&path, vec![synthetic(31)]), expanded);
+        assert_eq!(combine_scan(&path, vec![]), expanded);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn oversize_scan_never_reaches_menu_and_repairs_only_after_confirmation() {
+        let dir = std::env::temp_dir().join(format!("mk-vehicle-repair-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("vehicles.cache.txt");
+        let backup = dir.join("vehicles.cache.txt.pre-refresh.bak");
+        let mut bogus: Vec<_> = (1..=6603).map(synthetic).collect();
+        bogus[200].name = "Custom name".to_owned();
+        let bad = format_cache(&bogus);
+        std::fs::write(&path, &bad).unwrap();
+        assert!(read_cache_text(&bad).is_none());
+        assert!(combine_scan(&path, Vec::new()).is_empty());
+        assert!(combine_scan(&path, bogus).is_empty());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), bad);
+        assert!(!backup.exists());
+        let fresh: Vec<_> = (1..=327).map(synthetic).collect();
+        let repaired = combine_scan(&path, fresh.clone());
+        assert_eq!(repaired.len(), 327);
+        assert!(repaired.iter().all(|d| d.hash <= 327));
+        assert_eq!(repaired.iter().find(|d| d.hash == 201).unwrap().name, "Custom name");
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), bad);
+        assert_eq!(read_cache_text(&std::fs::read_to_string(&path).unwrap()).unwrap().0, repaired);
+        assert_eq!(combine_scan(&path, fresh), repaired);
+        std::fs::remove_file(backup).unwrap();
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn named_file_stays_unchanged_while_new_models_are_remembered() {
+        let dir = std::env::temp_dir().join(format!("mk-vehicle-named-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("vehicles.cache.txt");
+        let raw = format!("{CATALOG_HEADER}\n0000000000000001\t4.00\t2\t3\tCustom car\n");
+        std::fs::write(&path, &raw).unwrap();
+        let rows = combine_scan(&path, vec![synthetic(1), synthetic(2)]);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows.iter().find(|r| r.hash == 1).unwrap().name, "Custom car");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), raw);
+        let sidecar = dir.join("vehicles.scan.cache.txt");
+        assert_eq!(parse_cache(&std::fs::read_to_string(&sidecar).unwrap()).len(), 2);
+        std::fs::remove_file(sidecar).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn cached_tokens_and_unknown_ids_can_be_upgraded_but_edits_win() {
+        let hash = crate::model_names::model_id("test_auto_12");
+        assert!(automatic_name(hash, "test_auto_12"));
+        assert!(automatic_name(hash, "Off-road 00aabbcc"));
+        assert!(automatic_name(hash, "Sedan 0011223344556677"));
+        assert!(!automatic_name(hash, "my_car"));
+        assert!(!automatic_name(hash, "Coupe Custom"));
+        let mut empty = synthetic(3);
+        empty.joaat = 0;
+        empty.class = 31;
+        empty.category = "Other";
+        empty.size = 4.5;
+        empty.name = scan_label_fallback(3, 0, "Other");
+        assert_eq!(merge_rows(vec![synthetic(3)], vec![empty], false), vec![synthetic(3)]);
     }
 
     #[test]

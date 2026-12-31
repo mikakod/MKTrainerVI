@@ -109,10 +109,10 @@ fn carried(p: [u64; 2], w: u32) -> Option<bool> {
 
 /// A single pick leaves other slots alone. Only an explicit, confirmed swap
 /// allows the game's remove-on-full behaviour. Never use the drop mode.
-pub fn pick(g: &Game, weapon: Weapon, swap: bool) -> String {
+pub fn pick(g: &Game, weapon: Weapon, name: &str, swap: bool) -> String {
     use crate::scriptthread::call;
     use std::time::Duration;
-    let Weapon { base, preset, name, .. } = weapon;
+    let Weapon { base, preset, .. } = weapon;
     let Some((p, valid, already)) = call(move || {
         let p = me()?;
         let valid = native(IS_WEAPON_VALID, &[u64::from(base)])?[0] & 0xff != 0;

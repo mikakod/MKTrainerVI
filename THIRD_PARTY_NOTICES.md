@@ -37,9 +37,12 @@ MKTrainerVI also builds on Kerosene by **ACDevkit** and the Kerosene
 contributors, using their research, native information and catalog data.
 The Public controls use item and preset IDs, action IDs, groupings and a
 small set of police vehicle selections. Kerosene also documents the unarmed
-selection and weather controls used for loadouts and visual moods.
-The Public clothing, scenario,
-police vehicle and weapon labels are trainer descriptions. The MIT license below applies to
+selection and weather controls used for loadouts and visual moods. The local
+name lookup uses their descriptions of [text tables](https://kerosene.gg/research/formats/text-tables/),
+[item records](https://kerosene.gg/research/formats/item-catalog/) and
+[weapon label types](https://github.com/ACDevkit/Kerosene/blob/main/tools/re/gen_weapons.py).
+The bundled Public clothing, scenario, police vehicle and weapon labels are
+trainer descriptions. The MIT license below applies to
 Kerosene's contributions. It does not license the underlying game assets.
 
 - Source: <https://github.com/ACDevkit/Kerosene>
@@ -74,7 +77,9 @@ SOFTWARE.
 
 The trainer uses openrage's merged script table for native names, identifiers
 and calling conventions for law, character condition, save status, ammunition,
-world time, graphics, doors and streaming. Teleport checks use `_IS_FOCUS_SET`
+world time, graphics, doors, streaming, vehicles and item names. The model
+and product lookups use its registry field descriptions. The weapon name
+lookup uses its item component registry location. Teleport checks use `_IS_FOCUS_SET`
 and `IS_LOAD_SCENE_ACTIVE`. No openrage code is included.
 
 - Source: <https://github.com/ragetools/openrage>

@@ -1,5 +1,12 @@
 MKTrainerVI
 
+0.3.2
+- Vehicle spawner — Older, shorter lists now refresh automatically when you enter the world. The trainer checks for more models without waiting for you to encounter them and keeps your custom names (#24).
+- Vehicle and weapon names — The trainer looks up display names in the running game, including names for individual weapon variants. Some trailers get a readable label from their model identifier. Short labels or IDs can still appear when a name is unavailable.
+- Menu translations — All 16 non-English menus now include the latest vehicle preview, share code, Custom Radio and weather controls, plus save warnings.
+- Fixes: Corrected confusing labels for weather, wetness and police pursuit. Vehicle search examples now use words the search recognizes. The hotkey prompt shows that Backspace turns a binding off.
+- Awaiting in-game confirmation — Mission passenger warnings after teleporting (#4), stalled Skip Checkpoint or Complete Mission (#20) and in-car jitter (#21). Crashes while driving spawned cars (#22) are still under investigation.
+
 0.3.1
 - Vehicle customization — Live Preview is on by default. Scroll through parts, liveries, colours and finishes to see them on your vehicle. Press Enter to keep a change or Back to cancel. Paint Studio also adds Restore Original Paint.
 - Share codes — Copy a saved vehicle, outfit, scene or appearance theme to the clipboard. Import the code from the matching menu. Check saved names before sharing.

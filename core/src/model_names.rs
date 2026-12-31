@@ -2,7 +2,7 @@
 //! The menu and ESP only consult the published snapshot. No I/O on either path.
 use crate::fingerprint::sha256;
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::OnceLock;
 
 static INDEX: OnceLock<Index> = OnceLock::new();
@@ -181,9 +181,8 @@ fn load(path: &Path, cache: &Path) -> Option<Index> {
 fn local_index() -> Option<Index> {
     let cache = crate::log::beside("world-names.idx")?;
     let custom = crate::log::beside("world-names.txt")?;
-    let configured = std::env::var_os("VICERPF_NAMES").map(PathBuf::from);
-    let default = std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("vicerpf").join("names.txt"));
-    [Some(custom), configured, default]
+    let sources = [Some(custom)];
+    sources
         .into_iter()
         .flatten()
         .filter(|p| p.is_absolute() && p.is_file())

@@ -20,6 +20,7 @@ mod training;
 mod training_presets;
 mod build;
 mod car;
+mod catalog_labels;
 mod workshop;
 mod character;
 mod clothes;

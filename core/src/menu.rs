@@ -1679,13 +1679,20 @@ fn vehicle_entries(found: Vec<crate::vehicles::Discovered>) -> Vec<Entry> {
     let sizes: std::collections::HashMap<u64, f32> = found.iter().map(|d| (d.hash, d.size)).collect();
     let mut entries: Vec<Entry> = found
         .into_iter()
-        .map(|d| Entry {
-            path: vec![d.category.to_string(), d.name.clone()],
-            name: d.name,
-            hash: d.hash,
-            size: d.size,
+        .map(|d| {
+            let name = crate::vehicles::display_name(d.hash, &d.name);
+            Entry { path: vec![d.category.to_string(), name.clone()], name, hash: d.hash, size: d.size }
         })
         .collect();
+    if !cfg!(bundled_lists) {
+        // Keep class groups contiguous when combining a named and a scanned list.
+        let mut order = std::collections::HashMap::new();
+        for e in &entries {
+            let next = order.len();
+            order.entry(e.path[0].clone()).or_insert(next);
+        }
+        entries.sort_by_cached_key(|e| (order[&e.path[0]], e.name.to_lowercase(), e.hash));
+    }
     let police: Vec<Entry> = crate::vehicles::police_versions()
         .iter()
         .map(|v| Entry {
@@ -1724,12 +1731,21 @@ fn police_var_rows(name: &str) -> Option<Vec<(String, u32, bool)>> {
 }
 
 fn same_vehicle(a: &Entry, hash: u64, name: &str, group: &str) -> bool {
-    a.hash == hash && a.name == name && a.path.first().map(String::as_str) == Some(group)
+    if a.hash != hash { return false; }
+    let police = a.path.first().is_some_and(|s| s == "Police");
+    police == (group == "Police") && (!police || a.name == name)
 }
 
 fn apply_vehicles(found: Vec<crate::vehicles::Discovered>) {
     let entries = vehicle_entries(found);
     let mut m = MENU.lock().unwrap_or_else(|p| p.into_inner());
+    let selected = if m.at == Some(Kind::Vehicle) && m.search.is_none() {
+        m.sel.last().and_then(|&sel| m.rows.get(sel)).and_then(|row| match row {
+            Row::Leaf(i) => m.cats[Kind::Vehicle as usize].get(*i)
+                .map(|e| (e.hash, e.name.clone(), e.path.first().cloned().unwrap_or_default())),
+            _ => None,
+        })
+    } else { None };
     let old_recent = std::mem::take(&mut m.recent[Kind::Vehicle as usize]);
     let old_keys: Vec<(u64, String, String)> = old_recent
         .iter()
@@ -1771,7 +1787,10 @@ fn apply_vehicles(found: Vec<crate::vehicles::Discovered>) {
         rebuild(&mut m);
         if let Some(level) = m.sel.len().checked_sub(1) {
             let max = m.rows.len().saturating_sub(1);
-            m.sel[level] = m.sel[level].min(max);
+            m.sel[level] = selected.and_then(|(id, name, group)| {
+                m.rows.iter().position(|row| matches!(row, Row::Leaf(i)
+                    if same_vehicle(&m.cats[Kind::Vehicle as usize][*i], id, &name, &group)))
+            }).unwrap_or_else(|| m.sel[level].min(max));
         }
         if let Some(q) = m.search.as_ref().filter(|s| s.cat == Some(Kind::Vehicle)).map(|s| s.text.clone()) {
             set_search(&mut m, q);
@@ -1893,6 +1912,10 @@ pub(crate) fn preload_vehicles(g: &Game) {
             #[cfg(not(all(bundled_lists, feature = "shipped")))]
             crate::model_names::prepare();
             if crate::stopping() { return; }
+            if !cfg!(bundled_lists) {
+                refresh_public_catalogs(&g_copy);
+                return;
+            }
             if let Some(cached) = crate::vehicles::load_cache() {
                 apply_vehicles(cached);
                 if !crate::spawn::appearance_ready() {
@@ -1908,6 +1931,45 @@ pub(crate) fn preload_vehicles(g: &Game) {
         VEH_SCANNING.store(false, Ordering::SeqCst);
     });
     store_bg_thread(&VEH_SCAN_THREAD, t);
+}
+
+fn refresh_public_catalogs(g: &Game) {
+    use crate::{catalog_labels, vehicles};
+    catalog_labels::load();
+    apply_weapon_names();
+    let mut previous = vehicles::load_cache().unwrap_or_default();
+    if !previous.is_empty() { apply_vehicles(previous.clone()); }
+    if !crate::spawn::appearance_ready() && !crate::stopping() {
+        start_variants(g, &mut MENU.lock().unwrap_or_else(|p| p.into_inner()));
+    }
+    // Let late-streaming tables settle. Keep the menu usable during retries,
+    // even on upgrade from a small but otherwise valid first-run cache.
+    for delay in [0, 5, 25] {
+        if !crate::nap(std::time::Duration::from_secs(delay)) { return; }
+        let models = catalog_labels::models(g).unwrap_or_default();
+        if let Some(rows) = vehicles::registered(g, &models)
+            && rows != previous
+        {
+            previous = rows;
+            apply_vehicles(previous.clone());
+        }
+        if catalog_labels::refresh(g, &previous, &models) {
+            if !previous.is_empty() { apply_vehicles(previous.clone()); }
+            apply_weapon_names();
+        }
+    }
+}
+
+fn apply_weapon_names() {
+    let entries = weapon_entries();
+    let mut menu = MENU.lock().unwrap_or_else(|p| p.into_inner());
+    menu.cats[Kind::Weapon as usize] = entries;
+    if menu.at == Some(Kind::Weapon) {
+        rebuild(&mut menu);
+        if let Some(q) = menu.search.as_ref().filter(|s| s.cat == Some(Kind::Weapon)).map(|s| s.text.clone()) {
+            set_search(&mut menu, q);
+        }
+    }
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -1982,6 +2044,7 @@ fn load_catalogs() -> [Vec<Entry>; CATALOG_COUNT] {
 }
 
 fn weapon_entries() -> Vec<Entry> {
+    let mut names = std::collections::HashMap::new();
     crate::loadouts::WEAPONS.iter().enumerate().map(|(i, w)| {
         let mut path = match w.group {
             Some(group) => vec![tr("Unique Weapons").into(), tr(group).into()],
@@ -1990,8 +2053,12 @@ fn weapon_entries() -> Vec<Entry> {
         if w.group.is_none() || w.group == Some("Named Weapons") {
             path.push(tr(w.category).into());
         }
-        path.push(w.name.into());
-        Entry { name: w.name.into(), hash: i as u64, size: 0.0, path }
+        let mut name = crate::catalog_labels::weapon(w);
+        let count = names.entry(name.to_lowercase()).or_insert(0);
+        *count += 1;
+        if *count > 1 { name.push_str(&format!(" #{count}")); }
+        path.push(name.clone());
+        Entry { name, hash: i as u64, size: 0.0, path }
     }).collect()
 }
 
@@ -5007,11 +5074,16 @@ fn set_search(m: &mut Menu, text: String) {
                     search_lowercase(&mut group, category);
                     extra.clear();
                     if kind == Kind::Weapon && let Some(w) = crate::loadouts::WEAPONS.get(e.hash as usize) {
-                        let base = crate::loadouts::WEAPONS.iter().find(|b| b.base == w.base && b.preset == 0);
-                        extra = format!("{} {} {}", w.category, w.group.unwrap_or(""), base.map_or("", |b| b.name)).to_lowercase();
+                        let base = crate::loadouts::WEAPONS.iter().position(|b| b.base == w.base && b.preset == 0);
+                        let title = base.and_then(|j| entries.get(j)).map_or("", |b| b.name.as_str());
+                        let alias = base.map_or("", |j| crate::loadouts::WEAPONS[j].name);
+                        extra = format!("{} {} {} {} {}", w.category, w.group.unwrap_or(""), w.name, alias, title).to_lowercase();
                         if w.preset != 0 {
                             extra.push_str(" legendary");
                         }
+                    }
+                    if kind == Kind::Vehicle && let Some(alias) = crate::vehicles::cached_name(e.hash) {
+                        search_lowercase(&mut extra, &alias);
                     }
                     // A generic police label remains searchable by its locally learned base model.
                     if kind == Kind::Vehicle && category == "Police"
@@ -5447,7 +5519,7 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
                     return None;
                 }
                 let g = *g;
-                return Some(Box::new(move || crate::loadouts::pick(&g, weapon, right)));
+                return Some(Box::new(move || crate::loadouts::pick(&g, weapon, &name, right)));
             }
             if m.section == Some(44) && matches!(kind, Kind::Prop | Kind::Building) {
                 go_to(m, Some(44), Row::Section(45));
@@ -6659,7 +6731,7 @@ impl FooterKeys {
     fn text(self, close: &str, fits: impl Fn(&str) -> bool) -> String {
         let mut keys = match self {
             Self::Search => return format!("{}  ↑↓ {}  Enter {}  Esc {}", tr("Type to search"), tr("Move"), tr("Run"), tr("Cancel")),
-            Self::Capture => return format!("{}  Esc {}  Bksp {}", tr("Press any key"), tr("Cancel"), tr("Clear")),
+            Self::Capture => return format!("{}  Esc {}  Bksp {}", tr("Press any key"), tr("Cancel"), tr("Off")),
             Self::Rename | Self::Deposit => {
                 let action = if self == Self::Rename { tr("Rename") } else { tr("Add") };
                 return format!("Enter {action}  Bksp {}  Esc {}", tr("Delete"), tr("Cancel"));
@@ -8759,6 +8831,7 @@ mod tests {
             assert_eq!(adjust, "←→ Change  Tab Rename  Bksp Back");
             let wide = FooterKeys::Select { rename: false }.text("F11", |_| true);
             assert!(wide.contains("Tab Search") && wide.contains("F11 Close"));
+            assert_eq!(FooterKeys::Capture.text("F11", |_| true), "Press any key  Esc Cancel  Bksp Off");
             assert_eq!(FooterKeys::Rename.text("F11", |_| true), "Enter Rename  Bksp Delete  Esc Cancel");
         });
     }

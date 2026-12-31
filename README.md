@@ -24,6 +24,10 @@
   <a href="https://fluxer.gg/9HgAOUcb">
     <img src="https://img.shields.io/badge/FLUXER-JOIN%20COMMUNITY-4641d9?style=for-the-badge&labelColor=0e1117" alt="Join MKTrainerVI on Fluxer" height="32">
   </a>
+  &nbsp;
+  <a href="https://ko-fi.com/mikakod">
+    <img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Ko-fi" height="32">
+  </a>
 </p>
 
 <p>
@@ -49,7 +53,7 @@
 
 ## Highlights
 
-**New in 0.3.1** — Preview vehicle parts and paint live as you scroll, share vehicles, outfits, scenes and themes with compact clipboard codes, listen to Custom Radio anywhere with **Headphones Mode** and a **10-band Equalizer**, adjust the clock in five-minute steps or sync to your PC, toggle bottom-bar **Row Descriptions**, and try **Pause-Safe Teleport**, **Mission-Safe Weather**, and **Save Guard While Morphed**. See [what to expect on first use](docs/local-data.md) and the [changelog](changelog.txt).
+**New in 0.3.2** — The vehicle spawner checks for more models when you enter the world. Keep your existing list and custom names. The trainer also looks up vehicle and weapon names, including individual weapon variants. All 16 non-English menu translations now cover the latest options and messages. See [what to expect on first use](docs/local-data.md) and the [changelog](changelog.txt).
 
 | Capability | Details |
 | :--- | :--- |
@@ -94,7 +98,7 @@ On a fresh install, some menus start empty. Allow the background scan to finish 
 
 Use **Undo Last Loadout** on the character who changed loadouts. If the trainer cannot confirm the restore, you can retry it.
 
-**Upgrading from an earlier version?** A list you used before may now show fewer names. Keep your local files if you want to retain your labels. See [Managing your lists](docs/local-data.md#managing-your-lists) before resetting a cache.
+**Upgrading from an earlier version?** Keep your local files. The trainer checks for additional vehicles and refreshes vehicle and weapon names in the background after you enter the world. You can use the menu while it works. See [Managing your lists](docs/local-data.md#managing-your-lists) for details.
 
 ---
 
@@ -532,13 +536,15 @@ Open the menu with `F11` (or your assigned key) and turn off **Settings > Record
 
 **Why are some menu items still in English after I change the language?**
 
-MKTrainerVI uses English for any label that hasn't been translated yet. You can change the menu language under **Settings > Language** without restarting the game.
+MKTrainerVI uses English for any label that hasn't been translated yet. Vehicle search examples keep English terms like `plane` and `bike` because those are the words the search recognizes. You can change the menu language under **Settings > Language** without restarting the game.
 
 ### Vehicles and radio
 
 **Why are the vehicle, NPC, prop or building lists empty?**
 
-On first use, allow time for the background vehicle and NPC scans. The results are saved in `vehicles.cache.txt` and `peds.cache.txt` beside `settings.txt`. To rebuild an outdated list, close the game and rename just that cache by adding `.bak`. Existing named lists can take priority over scan results. A model without a label may show its class or ID instead.
+Allow time for the background vehicle and NPC scans. The trainer saves discoveries in `vehicles.cache.txt` and `peds.cache.txt` beside `settings.txt`. Older vehicle lists update automatically. The trainer saves vehicle and weapon names it finds in loaded text tables to `catalog-names.cache.txt`. Missing names appear as a vehicle class and ID or a short weapon description.
+
+You don't need to encounter each vehicle first. If your list still looks short after the scan, report the count in [issue #24](https://github.com/mikakod/MKTrainerVI/issues/24). Keep your cache files local.
 
 Props and buildings appear as you explore. The trainer saves them in `props.cache.txt` and `buildings.cache.txt` beside `settings.txt`. Existing labels are kept. You can still spawn objects shown by size and ID.
 

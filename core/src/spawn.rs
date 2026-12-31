@@ -1554,7 +1554,9 @@ pub fn appearance(g: &Game) -> &'static std::collections::HashMap<u64, Vec<(u32,
         let (vt_obj, vt_e1, vt_e2) = (g.base + 0x063e_3020, g.base + 0x063e_2240, g.base + 0x063e_21f0);
         let mut objs = Vec::new();
         let mut slot_of = std::collections::HashMap::new();
+        let mut tables = crate::catalog_labels::TableScan::default();
         scan_model_data(g, |o, q| {
+            if !cfg!(bundled_lists) { tables.observe(o, q); }
             if q == vt_obj {
                 objs.push(o);
             } else if (q == vt_e1 || q == vt_e2)
@@ -1563,6 +1565,7 @@ pub fn appearance(g: &Game) -> &'static std::collections::HashMap<u64, Vec<(u32,
                 slot_of.entry(it).or_insert(sl);
             }
         });
+        if !cfg!(bundled_lists) { tables.finish(); }
         let mut map = std::collections::HashMap::new();
         for o in objs {
             if crate::stopping() { return Default::default(); }
