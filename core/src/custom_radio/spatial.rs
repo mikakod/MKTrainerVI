@@ -7,6 +7,8 @@
 //! near-field stereo width, multi-emitter power-summing, smooth crossfading,
 //! RMS normalization, and soft peak limiting.
 
+use crate::custom_radio::eq::Equalizer;
+
 pub const MODE_INTERIOR: u32 = 1 << 0;
 pub const MODE_DIALOGUE: u32 = 1 << 1;
 pub const MODE_CINEMATIC: u32 = 1 << 2;
@@ -289,6 +291,9 @@ pub fn combine_spatial(items: &[SpatialParams]) -> SpatialParams {
 
 pub struct SpatialProcessor {
     settings: SpatialSettings,
+    sample_rate_hz: f32,
+    eq: Equalizer,
+    use_global_eq: bool,
     lp1_l: f32,
     lp2_l: f32,
     lp1_r: f32,
@@ -304,9 +309,21 @@ pub struct SpatialProcessor {
 
 impl SpatialProcessor {
     pub fn new(settings: SpatialSettings) -> Self {
+        Self::with_sample_rate(settings, 44_100.0)
+    }
+
+    pub fn with_sample_rate(settings: SpatialSettings, sample_rate_hz: f32) -> Self {
+        let fs = if sample_rate_hz.is_finite() {
+            sample_rate_hz.clamp(8_000.0, 384_000.0)
+        } else {
+            44_100.0
+        };
         let init_cutoff = settings.exterior_cutoff_hz.clamp(250.0, 18000.0);
         Self {
             settings,
+            sample_rate_hz: fs,
+            eq: Equalizer::new(fs),
+            use_global_eq: false,
             lp1_l: 0.0,
             lp2_l: 0.0,
             lp1_r: 0.0,
@@ -321,6 +338,39 @@ impl SpatialProcessor {
         }
     }
 
+    /// Creates a `SpatialProcessor` wired to the live lock-free global Custom Radio EQ.
+    pub fn with_global_eq(settings: SpatialSettings, sample_rate_hz: f32) -> Self {
+        let mut proc = Self::with_sample_rate(settings, sample_rate_hz);
+        proc.use_global_eq = true;
+        proc.eq.sync_from_global();
+        proc
+    }
+
+    pub fn set_sample_rate(&mut self, sample_rate_hz: f32) {
+        let fs = if sample_rate_hz.is_finite() {
+            sample_rate_hz.clamp(8_000.0, 384_000.0)
+        } else {
+            44_100.0
+        };
+        self.sample_rate_hz = fs;
+        self.eq.set_sample_rate(fs);
+    }
+
+    pub fn sample_rate(&self) -> f32 {
+        self.sample_rate_hz
+    }
+
+    pub fn enable_global_eq(&mut self, enabled: bool) {
+        self.use_global_eq = enabled;
+        if enabled {
+            self.eq.sync_from_global();
+        }
+    }
+
+    pub fn eq_mut(&mut self) -> &mut Equalizer {
+        &mut self.eq
+    }
+
     pub fn set_radio_volume(&mut self, volume: f32) {
         self.settings.radio_volume = volume.clamp(0.0, 2.0);
     }
@@ -329,8 +379,8 @@ impl SpatialProcessor {
         self.settings
     }
 
-    /// Resets smoothed gain, filter state, and cabin blend to zero so resuming
-    /// after pause/underrun ramps cleanly from silence without clicks.
+    /// Resets smoothed gain, filter state, EQ delay lines, and cabin blend to zero so
+    /// resuming after pause/underrun ramps cleanly from silence without clicks.
     pub fn reset_ramp(&mut self) {
         self.bass = StereoGain::ZERO;
         self.bass_cut = StereoGain::ZERO;
@@ -340,6 +390,7 @@ impl SpatialProcessor {
         self.lp1_r = 0.0;
         self.lp2_r = 0.0;
         self.cabin = 0.0;
+        self.eq.reset();
     }
 
     /// Processes `frames` stereo frames (2 * frames `i16` samples) at 44.1 kHz
@@ -381,9 +432,15 @@ impl SpatialProcessor {
             self.lp2_l = 0.0;
             self.lp1_r = 0.0;
             self.lp2_r = 0.0;
+            self.eq.reset();
             output[..frames * 2].fill(0);
             return false;
         }
+
+        if self.use_global_eq {
+            self.eq.sync_from_global();
+        }
+        let sample_rate = self.sample_rate_hz;
 
         let mut peak = 0.0f32;
         let mut energy = 0.0f64;
@@ -396,7 +453,7 @@ impl SpatialProcessor {
             }
         }
 
-        let seconds = frames as f32 / 44100.0;
+        let seconds = frames as f32 / sample_rate;
         let block_power = (energy / (2 * frames) as f64) as f32;
         if block_power > 0.0001 {
             if self.power <= 0.0 {
@@ -423,13 +480,13 @@ impl SpatialProcessor {
         let target_width = params.stereo_width.clamp(0.0, 1.0);
         self.current_cutoff_hz += (target_cutoff - self.current_cutoff_hz) * blend;
         self.current_width += (target_width - self.current_width) * blend;
-        let lp_coeff = 1.0 - (-std::f32::consts::TAU * self.current_cutoff_hz / 44100.0).exp();
+        let lp_coeff = 1.0 - (-std::f32::consts::TAU * self.current_cutoff_hz / sample_rate).exp();
         let w = self.current_width;
-        // One-pole 160 Hz high-pass by subtracting the low band at 44.1 kHz.
+        // One-pole 160 Hz high-pass by subtracting the low band.
         // Ramp only on source changes. Pure car/Clef blocks skip the filter.
         let cut = params.bass_cut;
         let filter = cut != StereoGain::ZERO || self.bass_cut != StereoGain::ZERO;
-        const BASS_COEFF: f32 = 0.022_538_5; // 1 - exp(-2? * 160 / 44100)
+        let bass_coeff = 1.0 - (-std::f32::consts::TAU * 160.0 / sample_rate).exp();
 
         let gain_peak = self
             .previous
@@ -445,7 +502,7 @@ impl SpatialProcessor {
         };
 
         for i in 0..frames {
-            let (left, right) = if let Some(inp) = input {
+            let (raw_left, raw_right) = if let Some(inp) = input {
                 let idx = i * 2;
                 if idx + 1 < inp.len() {
                     (inp[idx] as f32 / 32768.0, inp[idx + 1] as f32 / 32768.0)
@@ -455,6 +512,7 @@ impl SpatialProcessor {
             } else {
                 (0.0, 0.0)
             };
+            let (left, right) = self.eq.process_sample(raw_left, raw_right);
             let mono = (left + right) * 0.5;
             let src_l = mono + (left - mono) * w;
             let src_r = mono + (right - mono) * w;
@@ -471,8 +529,8 @@ impl SpatialProcessor {
             let gr = self.previous.right + (next.right - self.previous.right) * t;
             let (mut l, mut r) = (self.lp2_l, self.lp2_r);
             if filter {
-                self.bass.left += (l - self.bass.left) * BASS_COEFF;
-                self.bass.right += (r - self.bass.right) * BASS_COEFF;
+                self.bass.left += (l - self.bass.left) * bass_coeff;
+                self.bass.right += (r - self.bass.right) * bass_coeff;
                 l -= self.bass.left * (self.bass_cut.left + (cut.left - self.bass_cut.left) * t);
                 r -= self.bass.right * (self.bass_cut.right + (cut.right - self.bass_cut.right) * t);
             }
@@ -762,5 +820,39 @@ mod tests {
         assert!(dsp.render_params(Some(&input), &mut resumed, 1024, SpatialParams::DIRECT));
         // Very first sample starts near zero and ramps up cleanly rather than jumping to full scale
         assert!(resumed[0].abs() < resumed[2046].abs() / 4);
+    }
+
+    #[test]
+    fn spatial_processor_applies_eq_and_supports_48khz() {
+        let rms_at = |sample_rate: f32, band_1k_db: i8| {
+            let mut dsp = SpatialProcessor::with_sample_rate(SpatialSettings::default(), sample_rate);
+            let mut gains = [0i8; crate::custom_radio::eq::NUM_BANDS];
+            gains[5] = band_1k_db; // 1 kHz
+            dsp.eq_mut().set_gains(gains);
+            let frames = 2048usize;
+            let mut input = vec![0i16; frames * 2];
+            for i in 0..frames {
+                let phase = std::f32::consts::TAU * 1000.0 * i as f32 / sample_rate;
+                let v = (phase.sin() * 4000.0) as i16;
+                input[i * 2] = v;
+                input[i * 2 + 1] = v;
+            }
+            let mut out = vec![0i16; frames * 2];
+            for _ in 0..6 {
+                assert!(dsp.render_params(Some(&input), &mut out, frames, SpatialParams::DIRECT));
+            }
+            let sum_sq: f64 = out.iter().map(|&s| f64::from(s) * f64::from(s)).sum();
+            (sum_sq / out.len() as f64).sqrt()
+        };
+
+        for fs in [44_100.0_f32, 48_000.0_f32] {
+            let flat = rms_at(fs, 0);
+            let boost = rms_at(fs, 6);
+            let cut = rms_at(fs, -6);
+            let boost_db = 20.0 * (boost / flat).log10();
+            let cut_db = 20.0 * (cut / flat).log10();
+            assert!((boost_db - 6.0).abs() < 0.4, "1 kHz +6 dB via SpatialProcessor at {fs} Hz: {boost_db:.2} dB");
+            assert!((cut_db + 6.0).abs() < 0.4, "1 kHz -6 dB via SpatialProcessor at {fs} Hz: {cut_db:.2} dB");
+        }
     }
 }

@@ -15,9 +15,13 @@ MKTrainerVI is for offline single-player sessions. Use a lawfully obtained copy 
 
 The [resource inventory](../resources/shipped/README.txt) lists the controls, credits and community locations included in the Public build. The trainer checks GitHub for updates. That check does not send local catalogs or download missing entries.
 
+## Sharing a code
+
+Copying a code puts it on your clipboard. The trainer does not publish it. Vehicle, outfit and scene codes include the saved name and model IDs. Scenes also include in-game positions and rotations. Check names for personal information before sending a code. Theme codes contain appearance settings.
+
 ## Upgrading from an earlier version
 
-Version 0.3.0 builds vehicle, NPC, world object and song lists on your computer. An existing list can make a menu look different from a fresh install. Keep a backup of your own labels before resetting anything. You can use the trainer without downloading a catalog or extracting game files.
+Since 0.3.0, the trainer builds vehicle, NPC, world object and song lists on your computer. An existing list can make a menu look different from a fresh install. Keep a backup of your own labels before resetting anything. You can use the trainer without downloading a catalog or extracting game files.
 
 ## Managing your lists
 

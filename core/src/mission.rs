@@ -67,6 +67,11 @@ fn current_objective() -> Option<Objective> {
     cached_objective(read(st::game_base() + UI_LOG)?)
 }
 
+/// Script-thread only. Objectives can remain active after the GPS route ends.
+pub(crate) fn has_current_objective() -> bool {
+    current_objective().is_some()
+}
+
 struct Stage {
     objective: Objective,
     since: Instant,

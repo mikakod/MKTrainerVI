@@ -886,17 +886,17 @@ const OLD_RADIO: [(&str, &str, &[usize]); 3] = [
 
 // Page IDs are saved in Favourites. Change display order without renumbering pages.
 const MAIN_ORDER: [usize; TOP] = [0, 8, 1, 3, 4, 2, 5, 6, 7, 9, 10];
-const SECTIONS: [(&str, &str, &[usize]); 62] = [
+const SECTIONS: [(&str, &str, &[usize]); 63] = [
     // 0..10: main pages in stable ID order
     ("Player", "Manage health, abilities, movement and player protections.", &[26, 29, 51, TOGGLE + 16, 28, TOGGLE + 3, 148, TOGGLE + 38, TOGGLE + 1, SUB + 11, SUB + 12, SUB + 13]),
     ("Vehicles", "Spawn, repair and customize vehicles or manage your garage.", &[30, 36, 2, 229, 3, 10, 40, 22, SUB + 14, SUB + 16, SUB + 15, SUB + 49, SUB + 17, SUB + 52]),
     ("Police", "Control wanted levels, police behaviour and pursuits.", &[23, 24, 87, 25, 133, 137, SUB + 57, SUB + 58]),
-    ("Teleport", "Travel to a waypoint, objective or saved location.", &[9, 53, SUB + 32, 7, 232, 231, 5, 279, 6, 74]),
+    ("Teleport", "Travel to a waypoint, objective or saved location.", &[9, 53, SUB + 32, 7, 232, 231, PAUSE_SAFE_TELEPORT, 5, 279, 6, 74]),
     ("Weapons", "Choose a loadout and adjust ammo and reload settings.", &[WEAPON_LIST, 49, SUB + 29, 27, TOGGLE, TOGGLE + 37, TOGGLE + 10, TOGGLE + 24]),
     ("Money", "Check your balance or change your cash and bank funds.", &[85, 13, TOGGLE + 30, 281, 282, 35, 86]),
-    ("World", "Change the weather, manage crowds and build scenes.", &[SUB + 26, SUB + 21, SUB + 53, SUB + 23, SUB + 44, 0, 1, SUB + 22, 161]),
+    ("World", "Change the weather, manage crowds, unlock doors and build scenes.", &[SUB + 26, SUB + 21, SUB + 53, SUB + 23, UNLOCK_NEARBY_DOORS, SUB + 44, 0, 1, SUB + 22, 161]),
     ("NPCs", "Spawn NPCs, manage bodyguards and direct nearby characters.", &[64, 45, 46, 44, 63, 89, 88, SUB + 30, 54, SUB + 59, SUB + 61, SUB + 35, SUB + 31, 99]),
-    ("Character", "Switch characters and edit appearance or identity.", &[76, 77, 78, SUB + 18, SUB + 19, SUB + 20, SUB + 60, SUB + 25, SUB + 51]),
+    ("Character", "Switch characters and edit appearance or identity.", &[76, 77, 78, SAVE_GUARD_MORPHED, SUB + 18, SUB + 19, SUB + 20, SUB + 60, SUB + 25, SUB + 51]),
     ("Radio", "Find songs, control playback and manage your music library.", &[117, 120, 151, 125, SUB + 27, SUB + 34, SUB + 28, SUB + 43, 128, 286]),
     ("Settings", "Configure controls, appearance, language and shortcuts.", &[UPDATE, 98, SUB + 54, SUB + 55, SUB + 24, SUB + 56, SUB + 42, TURN_OFF_ALL_CHEATS, 80, 91]),
     // 11..20: player, vehicle and character tools
@@ -905,7 +905,7 @@ const SECTIONS: [(&str, &str, &[usize]); 62] = [
     ("Camera & HUD", "First Person, First Person in Vehicles, Free Camera, Hide HUD, Ghost Mode, Ghost Observer, Remove Letterbox, Vignette", &[TOGGLE + 29, TOGGLE + 44, TOGGLE + 35, TOGGLE + 36, TOGGLE + 33, 162, TOGGLE + 42, TOGGLE + 43]),
     ("Garage", "Summon Personal Vehicle, Call from Garage, Copy, Remove Owned Car, Remove Tracker", &[71, 34, 20, 21, 32]),
     ("Performance & Repair", "Max Out Upgrades, Refuel, Infinite Fuel, Invincible, Auto-Repair, Unlimited Nitrous", &[33, 38, TOGGLE + 21, TOGGLE + 11, TOGGLE + 12, TOGGLE + 7]),
-    ("Customization", "Parts, liveries, paint, finishes, dirt and alternate looks", &[SUB + 47, SUB + 48, 14, 15, 19, 18, 12, TOGGLE + 13, 39, 16, 17]),
+    ("Customization", "Parts, liveries, paint, finishes, live preview, dirt and alternate looks", &[SUB + 47, SUB + 48, LIVE_PREVIEW, 14, 15, 19, 18, 12, TOGGLE + 13, 39, 16, 17]),
     ("Vehicle Controls", "Autopilot to Waypoint, Toggle Engine, Lights, Toggle All Doors, Hazard Lights, Speedometer", &[72, 67, 68, 69, 70, TOGGLE + 31]),
     ("Character Models", "Play as Vicki or Play as Mandy", &[81, 82]),
     ("Wardrobe", "Manage saved outfits and clothing. Character Look also works on the selected NPC.", &[230, 176, 60, 90]),
@@ -916,10 +916,10 @@ const SECTIONS: [(&str, &str, &[usize]); 62] = [
     ("ESP", "Choose ESP targets, boxes and labels or highlight NPCs with Chams.", &[55, 56, 105, 106, 107, 108, 109, CHAMS, CHAMS_TARGETS, CHAMS_VISIBLE_COLOUR, CHAMS_VISIBLE_BRIGHTNESS, CHAMS_WALL_COLOUR, CHAMS_WALL_BRIGHTNESS, CHAMS_EMISSION, CHAMS_EMISSION_STRENGTH]),
     ("Hotkeys", "Menu Toggle, Prompt Action, First Person, Quick Menu, and 38 quick-binds grouped by Player, Camera & World, Vehicles, Teleport, Police & Combat, and Radio", &[280, 92, 93, 112, 234, SUB + 36, SUB + 37, SUB + 38, SUB + 39, SUB + 40, SUB + 41]),
     ("Condition", "Adjust sweat, wetness and facial expression or clean up.", &[145, 146, 147, 149]),
-    ("Weather & Time", "Weather, Time of Day, Date, Time Flow, Rain, Sea State, Lightning, Freeze Time, Slow Motion", &[41, 31, 138, 139, TOGGLE + 15, TOGGLE + 14, 141, 143, 144]),
+    ("Weather & Time", "Weather, Mission-Safe Weather, Time of Day, Hour, Minute, Sync to PC Clock, Date, Time Flow, Freeze Time, Slow Motion, Rain, Visual Mood, Distant Lights Blackout, Sea State, Lightning", &[41, MISSION_SAFE_WEATHER, 31, CLOCK_HOUR, CLOCK_MINUTE, SYNC_PC_CLOCK, 138, 139, TOGGLE + 15, TOGGLE + 14, 141, VISUAL_MOOD, MOOD_STRENGTH, DISTANT_LIGHTS_BLACKOUT, 143, 144]),
     ("Playback", "Next Song, Previous Song, Restart Track, Back 15s, Forward 15s, Repeat", &[124, 150, 121, 122, 123, 131]),
     ("Music Library", "Browse saved tracks or save the current track.", &[127, 126]),
-    ("Loadouts", "Built-in presets and your saved loadouts (clear places, then give — nothing dropped)", &[165, 166, 167]),
+    ("Loadouts", "Built-in presets and your saved loadouts (clear places, then give — nothing dropped)", &[165, 166, 167, UNDO_LAST_LOADOUT]),
     // 30..35: NPCs, locations and stations
     ("NPC Inspector", "Select an NPC, give commands or choose clothing from the catalog.", &[168, 169, SUB + 33]),
     ("Scenarios", "Play a scenario animation on you or the selected NPC", &[170, 171, 172, 173]),
@@ -936,14 +936,14 @@ const SECTIONS: [(&str, &str, &[usize]); 62] = [
     ("Radio", "Hotkeys for Next Song, Previous Song, Next Station, Previous Station, Radio On / Off, and Save Current Track", &[153, 154, 197, 198, 199, 200]),
     // 42..43: about and custom radio
     ("About", "Version, Author, License, Default Hotkeys, Build, Credits, GitHub", &[213, 214, 215, 216, 217, 218, 219]),
-    ("Custom Radio", "Source, Status, Volume, Shuffle, Subfolders, Spatial Audio, Jam Style, Rescan Folder, Open Music Folder, Choose Music Folder", &[221, 297, 222, 223, 224, 225, 228, 227, 298, 299]),
+    ("Custom Radio", "Source, Status, Volume, Headphones Mode, Equalizer, Spotify Alt-Tab Pause, Shuffle, Subfolders, Spatial Audio, Jam Style, Rescan Folder, Open Music Folder, Choose Music Folder", &[221, 297, 222, HEADPHONES_MODE, SUB + 62, SPOTIFY_ALT_TAB_PAUSE, 223, 224, 225, 228, 227, 298, 299]),
     // 44..46: scene editor
     ("Scene Editor", "Place objects with the camera, edit transforms and save scenes", &[236, 237, 238, 239, SUB + 45, 240, 241, 242, 243, SUB + 46, TOGGLE + 35, 246]),
     ("Object Transform", "Adjust position, rotation, precision and physics", &[266, 244, 245, 255, 257, 247, 249, 250, 251, 248, 252, 253, 254, 256, 265]),
-    ("Scene Library", "Save, rename, load or clear editor objects", &[258, 259, 260, 261, 263, 262, 264]),
+    ("Scene Library", "Save, rename, load, share or clear editor objects", &[258, 259, 260, 261, COPY_SCENE_CODE, IMPORT_SCENE_CODE, 263, 262, 264]),
     // 47..49: vehicle tools
     ("Parts & Liveries", "Choose a slot and fit one part to the current vehicle", &[268, 269, 270, 271, 267]),
-    ("Paint Studio", "Select an available colour or finish for the current vehicle", &[272, 273, 274, 275, 267]),
+    ("Paint Studio", "Select an available colour or finish for the current vehicle", &[272, 273, 274, 275, RESTORE_ORIGINAL_PAINT, 267]),
     ("Speed Controls", "Set forward speed, brake instantly or boost the current vehicle.", &[278, 276, 277, 37]),
 
     ("", "", &[]), // reserved page ID
@@ -952,7 +952,7 @@ const SECTIONS: [(&str, &str, &[usize]); 62] = [
     ("Spawned Vehicles", "Remove the last vehicle you spawned or clear all spawned vehicles.", &[4, 11]),
     ("Chaos", "Start a riot, change story NPC protection or affect nearby NPCs.", &[TOGGLE + 40, TOGGLE + 41, 73, 283, 284, 75]),
     // 54..56: settings
-    ("Appearance", "Choose the menu theme, size, opacity, screen position and button icons.", &[187, 42, 181, 182, 287]),
+    ("Appearance", "Choose the menu theme, size, opacity, screen position, button icons, row descriptions and share codes.", &[187, 42, 181, 182, 287, ROW_DESCRIPTIONS_ACT, COPY_THEME_CODE, IMPORT_THEME_CODE]),
     ("Input & Controls", "Configure the controller, mouse and gameplay prompts.", &[114, 211, 183, 115, FIRST_TIME_HELP]),
     ("Recording & Privacy", "Manage Streamer Mode and Clean Recording Mode.", &[116, 163]),
     // 57..59: police and nearby NPCs
@@ -961,6 +961,7 @@ const SECTIONS: [(&str, &str, &[usize]); 62] = [
     ("Nearby Outfits", "Targets the last NPC spawned within 10 m, otherwise the closest within 3 m.", &[57, 58, 59]),
     ("Fitness & Stats", "Review strength, cardio and focus for both characters. Keep a separate save before editing.", &[289, 290, 291]),
     ("Crowd Outfits", "Change clothing for nearby adult NPCs. Mission and story characters are excluded.", &[292, 293, 294, 295]),
+    ("Equalizer", "10-band stereo equalizer presets and per-band gain controls for Custom Radio audio", &[EQ_PRESET, EQ_BAND_0, EQ_BAND_0 + 1, EQ_BAND_0 + 2, EQ_BAND_0 + 3, EQ_BAND_0 + 4, EQ_BAND_0 + 5, EQ_BAND_0 + 6, EQ_BAND_0 + 7, EQ_BAND_0 + 8, EQ_BAND_0 + 9, EQ_RESET]),
 ];
 
 fn parent(k: usize) -> Option<usize> {
@@ -2050,6 +2051,64 @@ const CHAMS_WALL_BRIGHTNESS: usize = EXTRA + 9;
 const CHAMS_TARGETS: usize = EXTRA + 10;
 const CHAMS_EMISSION: usize = EXTRA + 11;
 const CHAMS_EMISSION_STRENGTH: usize = EXTRA + 12;
+const ROW_DESCRIPTIONS_ACT: usize = EXTRA + 13;
+const COPY_VEH_CODE: usize = EXTRA + 14;
+const IMPORT_VEH_CODE: usize = EXTRA + 15;
+const COPY_OUTFIT_CODE: usize = EXTRA + 16;
+const IMPORT_OUTFIT_CODE: usize = EXTRA + 17;
+const COPY_SCENE_CODE: usize = EXTRA + 18;
+const IMPORT_SCENE_CODE: usize = EXTRA + 19;
+const COPY_THEME_CODE: usize = EXTRA + 20;
+const IMPORT_THEME_CODE: usize = EXTRA + 21;
+const LIVE_PREVIEW: usize = EXTRA + 22;
+const RESTORE_ORIGINAL_PAINT: usize = EXTRA + 23;
+const UNDO_LAST_LOADOUT: usize = EXTRA + 24;
+const PAUSE_SAFE_TELEPORT: usize = EXTRA + 25;
+const SAVE_GUARD_MORPHED: usize = EXTRA + 26;
+const CLOCK_HOUR: usize = EXTRA + 27;
+const CLOCK_MINUTE: usize = EXTRA + 28;
+const SYNC_PC_CLOCK: usize = EXTRA + 29;
+const MISSION_SAFE_WEATHER: usize = EXTRA + 30;
+const VISUAL_MOOD: usize = EXTRA + 31;
+const MOOD_STRENGTH: usize = EXTRA + 32;
+const DISTANT_LIGHTS_BLACKOUT: usize = EXTRA + 33;
+const UNLOCK_NEARBY_DOORS: usize = EXTRA + 34;
+const HEADPHONES_MODE: usize = EXTRA + 35;
+const SPOTIFY_ALT_TAB_PAUSE: usize = EXTRA + 36;
+const EQ_PRESET: usize = EXTRA + 37;
+const EQ_BAND_0: usize = EXTRA + 38;
+const EQ_BAND_LAST: usize = EQ_BAND_0 + 9;
+const EQ_RESET: usize = EXTRA + 48;
+
+fn extra_name(i: usize) -> Option<&'static str> {
+    Some(match i {
+        ROW_DESCRIPTIONS_ACT => "Row Descriptions",
+        COPY_VEH_CODE | COPY_OUTFIT_CODE => "Copy Code",
+        IMPORT_VEH_CODE | IMPORT_OUTFIT_CODE => "Import Code",
+        COPY_SCENE_CODE => "Copy Scene Code",
+        IMPORT_SCENE_CODE => "Import Scene Code",
+        COPY_THEME_CODE => "Copy Theme Code",
+        IMPORT_THEME_CODE => "Import Theme Code",
+        LIVE_PREVIEW => "Live Preview",
+        RESTORE_ORIGINAL_PAINT => "Restore Original Paint",
+        UNDO_LAST_LOADOUT => "Undo Last Loadout",
+        PAUSE_SAFE_TELEPORT => "Pause-Safe Teleport",
+        SAVE_GUARD_MORPHED => "Save Guard While Morphed",
+        CLOCK_HOUR => "Hour",
+        CLOCK_MINUTE => "Minute",
+        SYNC_PC_CLOCK => "Sync to PC Clock",
+        MISSION_SAFE_WEATHER => "Mission-Safe Weather",
+        VISUAL_MOOD => "Visual Mood",
+        MOOD_STRENGTH => "Mood Strength",
+        DISTANT_LIGHTS_BLACKOUT => "Distant Lights Blackout",
+        UNLOCK_NEARBY_DOORS => "Unlock Nearby Doors",
+        HEADPHONES_MODE => "Headphones Mode",
+        SPOTIFY_ALT_TAB_PAUSE => "Spotify Alt-Tab Pause",
+        EQ_PRESET => "EQ Preset",
+        EQ_RESET => "Reset Equalizer",
+        _ => return None,
+    })
+}
 
 pub fn pad_pin() {
     if !CAPTURING.load(Ordering::Relaxed)
@@ -2084,7 +2143,7 @@ pub fn pad_dismiss_welcome() {
 // Stable slot identifiers, never translated labels or visible row offsets.
 fn pin_id(row: &Row) -> Option<usize> {
     match *row {
-        Row::Action(i) if i != FAVOURITES && i != ACTIVE_EFFECTS && i != 235 && i != UPDATE => Some(i),
+        Row::Action(i) if !matches!(i, FAVOURITES | ACTIVE_EFFECTS | 235 | UPDATE | COPY_VEH_CODE | IMPORT_VEH_CODE | COPY_OUTFIT_CODE | IMPORT_OUTFIT_CODE) => Some(i),
         Row::Section(i) => Some(SUB + i),
         Row::Slot(k) => Some(1000 + k),
         Row::Build(CARS, k) => Some(1010 + k),
@@ -2167,8 +2226,10 @@ fn rebuild(m: &mut Menu) {
     }
     if m.slots {
         m.rows = match m.book {
-            CARS | OUTFITS => (0..collection::COUNT).map(|k| Row::Build(m.book, k))
-                .chain((m.book == OUTFITS).then_some(Row::Action(235))).collect(),
+            CARS => (0..collection::COUNT).map(|k| Row::Build(CARS, k))
+                .chain([Row::Action(COPY_VEH_CODE), Row::Action(IMPORT_VEH_CODE)]).collect(),
+            OUTFITS => (0..collection::COUNT).map(|k| Row::Build(OUTFITS, k))
+                .chain([Row::Action(235), Row::Action(COPY_OUTFIT_CODE), Row::Action(IMPORT_OUTFIT_CODE)]).collect(),
             HISTORY => (0..crate::positions::history_len()).map(Row::History).collect(),
             FAVOURITES => collection::pins().into_iter().map(pinned_row).collect(),
             ACTIVE_EFFECTS => {
@@ -2466,6 +2527,31 @@ fn row_label(m: &Menu, r: &Row) -> String {
             181 => format!("{}: {}%", tr(ROOT[181]), menu_scale_pct()),
             182 => format!("{}: {}%", tr(ROOT[182]), menu_opacity_pct()),
             187 => format!("{}: {}", tr(ROOT[187]), tr(theme().name)),
+            ROW_DESCRIPTIONS_ACT => format!("{}: {}", tr("Row Descriptions"), if row_descriptions_on() { tr("on") } else { tr("off") }),
+            COPY_VEH_CODE | COPY_OUTFIT_CODE => tr("Copy Code").into(),
+            IMPORT_VEH_CODE | IMPORT_OUTFIT_CODE => tr("Import Code").into(),
+            COPY_SCENE_CODE => tr("Copy Scene Code").into(),
+            IMPORT_SCENE_CODE => tr("Import Scene Code").into(),
+            COPY_THEME_CODE => tr("Copy Theme Code").into(),
+            IMPORT_THEME_CODE => tr("Import Theme Code").into(),
+            LIVE_PREVIEW => crate::workshop::live_preview_label(),
+            RESTORE_ORIGINAL_PAINT => tr("Restore Original Paint").into(),
+            UNDO_LAST_LOADOUT => tr("Undo Last Loadout").into(),
+            PAUSE_SAFE_TELEPORT => format!("{}: {}", tr("Pause-Safe Teleport"), if crate::positions::pause_safe_teleport() { tr("on") } else { tr("off") }),
+            SAVE_GUARD_MORPHED => format!("{}: {}", tr("Save Guard While Morphed"), if crate::swap::hold_saves_while_morphed() { tr("on") } else { tr("off") }),
+            CLOCK_HOUR => format!("{}: {}", tr("Hour"), crate::worldtime::hour_line()),
+            CLOCK_MINUTE => format!("{}: {}", tr("Minute"), crate::worldtime::minute_line()),
+            SYNC_PC_CLOCK => format!("{}: {}", tr("Sync to PC Clock"), if crate::worldtime::sync_pc_clock() { tr("on") } else { tr("off") }),
+            MISSION_SAFE_WEATHER => format!("{}: {}", tr("Mission-Safe Weather"), crate::worldtime::mission_safe_weather_line()),
+            VISUAL_MOOD => format!("{}: {}", tr("Visual Mood"), crate::worldtime::mood_line()),
+            MOOD_STRENGTH => format!("{}: {}", tr("Mood Strength"), crate::worldtime::mood_strength_line()),
+            DISTANT_LIGHTS_BLACKOUT => format!("{}: {}", tr("Distant Lights Blackout"), if crate::worldtime::blackout() { tr("on") } else { tr("off") }),
+            UNLOCK_NEARBY_DOORS => tr("Unlock Nearby Doors").into(),
+            HEADPHONES_MODE => crate::custom_radio::headphones_line(),
+            SPOTIFY_ALT_TAB_PAUSE => crate::custom_radio::spotify_alt_tab_pause_line(),
+            EQ_PRESET => crate::custom_radio::eq_preset_line(),
+            EQ_BAND_0..=EQ_BAND_LAST => crate::custom_radio::eq_band_line(*i - EQ_BAND_0),
+            EQ_RESET => tr("Reset Equalizer").into(),
             98 => format!("{}: {}", tr(ROOT[98]), crate::lang::name()),
             213 => format!("{}: {}", tr(ROOT[213]), about_version()),
             214 => format!("{}: mikakod", tr(ROOT[214])),
@@ -2578,6 +2664,12 @@ pub(crate) fn spawn_saved(
     let entry = MENU.lock().unwrap_or_else(|p| p.into_inner()).cats[Kind::Vehicle as usize]
         .iter().find(|e| e.hash == hash).map(|e| (e.name.clone(), e.size));
     let Some((name, size)) = entry else { return tr("Vehicle unavailable in current catalog").into() };
+    if !crate::spawn::appearance_ready() {
+        start_variants(g, &mut MENU.lock().unwrap_or_else(|p| p.into_inner()));
+        return tr("Scanning parts, try again shortly").into();
+    }
+    let catalog = crate::spawn::appearance(g).get(&hash).map_or(&[][..], Vec::as_slice);
+    let approved = crate::spawn::saved_vehicle_parts(parts, catalog);
     let car = match spawn_target(g, Kind::Vehicle, &name, hash, size, None) {
         SpawnOutcome::Drivable(car) => car,
         SpawnOutcome::Message(msg) => return msg,
@@ -2585,7 +2677,9 @@ pub(crate) fn spawn_saved(
     if !car.live(g) || crate::spawn::vehicle_model_hash(car.ptr) != Some(hash) {
         return tr("Vehicle unavailable").into();
     }
-    crate::spawn::install_items_checked(g, car, parts);
+    if !approved.is_empty() {
+        crate::spawn::install_items_checked(g, car, &approved);
+    }
     let paint_wanted = colour.is_some() || finish.is_some();
     if paint_wanted {
         if !crate::nap(std::time::Duration::from_millis(300))
@@ -2602,7 +2696,7 @@ pub(crate) fn spawn_saved(
     }
     if !car.live(g) { return tr("Vehicle unavailable").into(); }
     let actual = crate::garage::look_of(g, car.ptr);
-    let matched = parts.iter().filter(|h| actual.contains(h)).count();
+    let matched = approved.iter().filter(|h| actual.contains(h)).count();
     // Applying a finish can rebuild the colour panels. Compare the final
     // fitted values after both edits, including mixed or unreadable panels.
     let paint_matches = saved_paint_matches(colour, finish, |stride| {
@@ -2612,13 +2706,15 @@ pub(crate) fn spawn_saved(
         return tr("Vehicle unavailable").into();
     }
     crate::car::allow_spawned_start(g, car);
-    if !paint_wanted {
-        format!("{name}: {matched}/{} {}", parts.len(), tr("saved parts matched"))
-    } else if paint_matches {
-        format!("{name}: {matched}/{} {}, {}", parts.len(), tr("saved parts matched"), tr("paint matched"))
-    } else {
-        format!("{name}: {matched}/{} {}, {}", parts.len(), tr("saved parts matched"), tr("paint differed"))
+    let mut summary = format!("{name}: {matched}/{} {}", approved.len(), tr("saved parts matched"));
+    if approved.len() < parts.len() {
+        summary.push_str(&format!(", {} {}", parts.len() - approved.len(), tr("parts skipped")));
     }
+    if paint_wanted {
+        summary.push_str(", ");
+        summary.push_str(if paint_matches { tr("paint matched") } else { tr("paint differed") });
+    }
+    summary
 }
 
 pub(crate) fn spawn_entry(g: &Game, kind: Kind, name: &str, hash: u64, size: f32) -> String {
@@ -2939,6 +3035,83 @@ fn run_action_inner(g: &Game, i: usize, defer: bool, section: Option<usize>) -> 
     if i == 182 {
         return step_menu_opacity(true);
     }
+    if i == ROW_DESCRIPTIONS_ACT {
+        let on = !row_descriptions_on();
+        set_row_descriptions(on);
+        return format!("{} {}", tr("Row Descriptions"), if on { tr("on") } else { tr("off") });
+    }
+    if i == COPY_VEH_CODE {
+        return collection::copy_code(g, CARS);
+    }
+    if i == IMPORT_VEH_CODE {
+        return collection::import_code(CARS);
+    }
+    if i == COPY_OUTFIT_CODE {
+        return collection::copy_code(g, OUTFITS);
+    }
+    if i == IMPORT_OUTFIT_CODE {
+        return collection::import_code(OUTFITS);
+    }
+    if i == COPY_THEME_CODE {
+        return copy_theme_code();
+    }
+    if i == IMPORT_THEME_CODE {
+        return import_theme_code();
+    }
+    if i == LIVE_PREVIEW {
+        return crate::workshop::toggle_live_preview();
+    }
+    if i == RESTORE_ORIGINAL_PAINT {
+        return crate::workshop::restore_original_paint();
+    }
+    if i == UNDO_LAST_LOADOUT {
+        return crate::loadouts::undo_last_loadout(g);
+    }
+    if i == PAUSE_SAFE_TELEPORT {
+        return crate::positions::toggle_pause_safe_teleport();
+    }
+    if i == SAVE_GUARD_MORPHED {
+        return crate::swap::toggle_hold_saves_while_morphed();
+    }
+    if i == CLOCK_HOUR {
+        return crate::worldtime::step_hour(g, true);
+    }
+    if i == CLOCK_MINUTE {
+        return crate::worldtime::step_minute(g, true);
+    }
+    if i == SYNC_PC_CLOCK {
+        return crate::worldtime::toggle_sync_pc_clock();
+    }
+    if i == MISSION_SAFE_WEATHER {
+        return crate::worldtime::toggle_mission_safe_weather();
+    }
+    if i == VISUAL_MOOD {
+        return crate::worldtime::step_mood(true);
+    }
+    if i == MOOD_STRENGTH {
+        return crate::worldtime::step_mood_strength(true);
+    }
+    if i == DISTANT_LIGHTS_BLACKOUT {
+        return crate::worldtime::toggle_blackout();
+    }
+    if i == UNLOCK_NEARBY_DOORS {
+        return crate::worldtime::unlock_nearby_doors(g);
+    }
+    if i == HEADPHONES_MODE {
+        return crate::custom_radio::toggle_headphones();
+    }
+    if i == SPOTIFY_ALT_TAB_PAUSE {
+        return crate::custom_radio::toggle_spotify_alt_tab_pause();
+    }
+    if i == EQ_PRESET {
+        return crate::custom_radio::step_eq_preset(true);
+    }
+    if (EQ_BAND_0..=EQ_BAND_LAST).contains(&i) {
+        return crate::custom_radio::step_eq_band(i - EQ_BAND_0, 1);
+    }
+    if i == EQ_RESET {
+        return crate::custom_radio::reset_eq();
+    }
     if i == 222 {
         return crate::custom_radio::step_volume(true);
     }
@@ -3146,9 +3319,14 @@ fn run_action_inner(g: &Game, i: usize, defer: bool, section: Option<usize>) -> 
         49 => crate::people::give_weapons(g),
         51 => crate::character::armour(g),
         52 => crate::wanted::next_crime_tier(),
-        53 => match crate::spawn::route_end(&crate::spawn::MISSION_GPS_SLOTS) {
-            Some([x, y, z]) => teleport_xy(g, x, y, z, "the mission objective"),
-            None => "no mission route on the GPS".into(),
+        53 => match crate::positions::to_objective(g) {
+            Ok(car) => if car { tr("Teleported with your vehicle").into() } else { tr("Teleported").into() },
+            Err(msg) => {
+                if !is_open() {
+                    *TOAST_CLOSED.lock().unwrap_or_else(|p| p.into_inner()) = Some((msg.into(), std::time::Instant::now()));
+                }
+                msg.into()
+            }
         },
         54 => crate::people::act_on_nearby(g),
         55 => crate::esp::cycle(),
@@ -3211,14 +3389,26 @@ fn run_action_inner(g: &Game, i: usize, defer: bool, section: Option<usize>) -> 
         5 | 6 => {
             let metres = forward_metres() as f32;
             let forward = (i == 5).then_some([f[0] * metres, f[1] * metres]);
-            let Some(car) = crate::positions::relative(forward) else { return tr("teleport failed").into() };
-            format!("{}{}", if i == 5 { format!("{}: {metres} m", tr(ROOT[i])) } else { tr(ROOT[i]).to_string() }, if car { ", with your car" } else { "" })
+            match crate::positions::relative_checked(forward) {
+                Ok(car) => format!("{}{}", if i == 5 { format!("{}: {metres} m", tr(ROOT[i])) } else { tr(ROOT[i]).to_string() }, if car { ", with your car" } else { "" }),
+                Err(msg) => {
+                    if !is_open() {
+                        *TOAST_CLOSED.lock().unwrap_or_else(|p| p.into_inner()) = Some((msg.into(), std::time::Instant::now()));
+                    }
+                    msg.into()
+                }
+            }
         }
         ACTIVE_EFFECTS => String::new(),
         7 => (0..crate::positions::COUNT).map(crate::positions::label).collect::<Vec<_>>().join(" | "),
-        9 => match crate::spawn::waypoint(g) {
-            Some([x, y]) => teleport_xy(g, x, y, 40.0, "the waypoint"),
-            None => "no waypoint set on the map".into(),
+        9 => match crate::positions::to_waypoint(g) {
+            Ok(car) => if car { tr("Teleported with your vehicle").into() } else { tr("Teleported").into() },
+            Err(msg) => {
+                if !is_open() {
+                    *TOAST_CLOSED.lock().unwrap_or_else(|p| p.into_inner()) = Some((msg.into(), std::time::Instant::now()));
+                }
+                msg.into()
+            }
         },
         10 => match crate::spawn::last_vehicle(g) {
             None => "no vehicle spawned yet".into(),
@@ -3350,6 +3540,7 @@ fn time_of_day(g: &Game, fwd: bool) -> String {
             format!("{}: {}", tr(ROOT[31]), tr(name))
         }
         (Some(h), name) => {
+            crate::worldtime::set_sync_pc_clock(false);
             crate::player::set_time(g, h);
             format!("time: {name} ({h}:00)")
         }
@@ -3418,6 +3609,11 @@ fn slider(i: usize) -> Option<(Option<usize>, usize)> {
         179 => at(crate::clothes::GENDER.load(Ordering::Relaxed), crate::clothes::GENDERS.len()),
         222 => at(crate::custom_radio::VOLUME.load(Ordering::Relaxed) as usize, 101),
         228 => at(crate::custom_radio::JAM_STYLE.load(Ordering::Relaxed) as usize, crate::custom_radio::headbang::JamStyle::COUNT),
+        EQ_PRESET => at(crate::custom_radio::eq_preset_idx(), crate::custom_radio::EqPreset::COUNT),
+        EQ_BAND_0..=EQ_BAND_LAST => {
+            let (pos, total) = crate::custom_radio::eq_band_slider(i - EQ_BAND_0);
+            at(pos, total)
+        }
         t if t == TOGGLE + 5 || t == TOGGLE + 6 => at(toggles::LEVEL[t - TOGGLE - 5].load(Ordering::Relaxed) as usize, toggles::LEVELS.len()),
         t if t == TOGGLE + 43 => at(toggles::VIGNETTE.load(Ordering::Relaxed) as usize, toggles::VIGNETTES.len()),
         41 => at(toggles::WEATHER.load(Ordering::Relaxed) as usize, toggles::WEATHERS.len()),
@@ -3449,7 +3645,11 @@ fn slider(i: usize) -> Option<(Option<usize>, usize)> {
         135 => at(crate::law::DIFFICULTY.load(Ordering::Relaxed), crate::law::DIFFS.len()),
         138 => Some((None, 0)),
         139 => at(crate::worldtime::FLOW.load(Ordering::Relaxed), crate::worldtime::FLOWS.len()),
+        CLOCK_HOUR => at(crate::worldtime::hour_index(), 24),
+        CLOCK_MINUTE => at(crate::worldtime::minute_index(), 12),
         141 => at(crate::worldtime::rain_index(), crate::worldtime::RAINS.len()),
+        VISUAL_MOOD => at(crate::worldtime::mood_index(), crate::worldtime::MOODS.len()),
+        MOOD_STRENGTH => at(crate::worldtime::mood_strength_index(), crate::worldtime::MOOD_STRENGTHS.len()),
         143 => at(crate::worldtime::SEA.load(Ordering::Relaxed), crate::worldtime::SEAS.len()),
         145 => at(crate::condition::SWEAT.load(Ordering::Relaxed), crate::condition::SWEATS.len()),
         146 => at(crate::condition::SOAK.load(Ordering::Relaxed), crate::condition::SOAKS.len()),
@@ -3501,6 +3701,8 @@ fn slide_back(g: &Game, i: usize) -> String {
         179 => crate::clothes::step_gender(false),
         222 => crate::custom_radio::step_volume(false),
         228 => crate::custom_radio::step_jam(false),
+        EQ_PRESET => crate::custom_radio::step_eq_preset(false),
+        EQ_BAND_0..=EQ_BAND_LAST => crate::custom_radio::step_eq_band(i - EQ_BAND_0, -1),
         t if t == TOGGLE + 5 || t == TOGGLE + 6 => toggles::prev_level(t - TOGGLE - 5),
         t if t == TOGGLE + 43 => toggles::step_vignette(false),
         41 => toggles::prev_weather(),
@@ -3533,7 +3735,11 @@ fn slide_back(g: &Game, i: usize) -> String {
         135 => crate::law::step_difficulty(false),
         138 => crate::worldtime::step_date(false),
         139 => crate::worldtime::step_flow(false),
+        CLOCK_HOUR => crate::worldtime::step_hour(g, false),
+        CLOCK_MINUTE => crate::worldtime::step_minute(g, false),
         141 => crate::worldtime::step_rain(false),
+        VISUAL_MOOD => crate::worldtime::step_mood(false),
+        MOOD_STRENGTH => crate::worldtime::step_mood_strength(false),
         143 => crate::worldtime::step_sea(false),
         145 => crate::condition::step_sweat(false),
         146 => crate::condition::step_soak(false),
@@ -3630,6 +3836,8 @@ fn applies(i: usize, _h: &Here) -> bool {
 fn dim_reason(i: usize, h: &Here) -> Option<&'static str> {
     match i {
         268..=275 => crate::workshop::unavailable(i),
+        RESTORE_ORIGINAL_PAINT => crate::workshop::restore_original_paint_unavailable(),
+        UNDO_LAST_LOADOUT if !crate::loadouts::can_undo() => Some("none"),
         32 if !TRACKED.load(Ordering::Relaxed) => Some("none"),
         30 if !h.car => Some("no car"),
         30 if !h.damaged => Some("fine"),
@@ -3829,6 +4037,49 @@ pub(crate) fn streamer_on() -> bool {
     STREAMER.load(Ordering::Relaxed)
 }
 
+static ROW_DESCRIPTIONS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub(crate) fn row_descriptions_on() -> bool {
+    ROW_DESCRIPTIONS.load(Ordering::Relaxed)
+}
+
+pub(crate) fn set_row_descriptions(on: bool) {
+    ROW_DESCRIPTIONS.store(on, Ordering::Relaxed);
+}
+
+fn copy_theme_code() -> String {
+    let shared = crate::share::SharedTheme {
+        theme: (THEME.load(Ordering::Relaxed) % THEMES.len()) as u8,
+        corner: (CORNER.load(Ordering::Relaxed) % CORNERS.len()) as u8,
+        scale_pct: menu_scale_pct() as u8,
+        opacity_pct: menu_opacity_pct() as u8,
+        button_icons: crate::share::button_icons_from_name(prompt_style()),
+    };
+    match crate::share::encode_theme(&shared).and_then(|c| crate::share::copy_to_clipboard(&c)) {
+        Ok(()) => tr("Share code copied to clipboard").into(),
+        Err(e) => e.message().into(),
+    }
+}
+
+fn import_theme_code() -> String {
+    let raw = match crate::share::read_from_clipboard() {
+        Ok(s) => s,
+        Err(e) => return e.message().into(),
+    };
+    match crate::share::decode_theme(&raw) {
+        Ok(t) => {
+            THEME.store((t.theme as usize) % THEMES.len(), Ordering::Relaxed);
+            CORNER.store((t.corner as usize) % CORNERS.len(), Ordering::Relaxed);
+            set_menu_scale_pct(u32::from(t.scale_pct));
+            set_menu_opacity_pct(u32::from(t.opacity_pct));
+            set_prompt_style(crate::share::button_icons_name(t.button_icons));
+            crate::settings::save();
+            tr("Theme code applied").into()
+        }
+        Err(e) => e.message().into(),
+    }
+}
+
 pub(crate) fn set_streamer(on: bool) {
     STREAMER.store(on, Ordering::Relaxed);
     hide_overlay(HWND_.load(Ordering::Relaxed) as HWND, on);
@@ -3938,6 +4189,18 @@ pub fn tick(g: &Game) {
     if let Some(msg) = crate::training::warning() {
         publish_status(msg.into());
         *TOAST_CLOSED.lock().unwrap_or_else(|p| p.into_inner()) = Some((msg.into(), std::time::Instant::now()));
+    }
+    if let Some(msg) = crate::workshop::take_warning() {
+        publish_status(msg.into());
+        *TOAST_CLOSED.lock().unwrap_or_else(|p| p.into_inner()) = Some((msg.into(), std::time::Instant::now()));
+    }
+    if let Some(msg) = crate::positions::tick_deferred() {
+        publish_status(msg.clone());
+        *TOAST_CLOSED.lock().unwrap_or_else(|p| p.into_inner()) = Some((msg, std::time::Instant::now()));
+    }
+    if let Some(msg) = crate::swap::tick() {
+        publish_status(msg.clone());
+        *TOAST_CLOSED.lock().unwrap_or_else(|p| p.into_inner()) = Some((msg, std::time::Instant::now()));
     }
     if is_open() {
         let visible = matches!(MENU.lock().unwrap_or_else(|p| p.into_inner()).section, Some(44..=46));
@@ -4256,7 +4519,9 @@ pub fn tick(g: &Game) {
 static WORKSHOP_LAST_PAGE: AtomicUsize = AtomicUsize::new(0);
 
 fn reset_workshop_sync() {
-    WORKSHOP_LAST_PAGE.store(0, Ordering::Relaxed);
+    if WORKSHOP_LAST_PAGE.swap(0, Ordering::Relaxed) != 0 || crate::workshop::has_pending_preview() {
+        crate::workshop::revert_preview_if_pending();
+    }
 }
 
 fn workshop_page(m: &Menu) -> Option<bool> {
@@ -4269,7 +4534,7 @@ fn workshop_page(m: &Menu) -> Option<bool> {
     if m.section == Some(47) {
         return Some(false);
     }
-    if m.rows.iter().any(|r| matches!(r, Row::Action(267..=275))) {
+    if m.rows.iter().any(|r| matches!(r, Row::Action(267..=275 | RESTORE_ORIGINAL_PAINT))) {
         return Some(!m.rows.iter().any(|r| matches!(r, Row::Action(268..=271))));
     }
     None
@@ -5082,6 +5347,14 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
             let g = *g;
             job = Some(Box::new(move || crate::scene::submit(&g, crate::scene::Command::Action(i, true))));
         }
+        Row::Action(COPY_SCENE_CODE) => {
+            let g = *g;
+            job = Some(Box::new(move || crate::scene::submit(&g, crate::scene::Command::CopyCode)));
+        }
+        Row::Action(IMPORT_SCENE_CODE) => {
+            let g = *g;
+            job = Some(Box::new(move || crate::scene::submit(&g, crate::scene::Command::ImportCode)));
+        }
         Row::Action(i) if i < 3 || matches!(i, 45 | 125 | 212 | 236 | 237 | WEAPON_LIST) => {
             let i = match i { 45 => 3, 236 | 237 => i - 236, _ => i };
             if i == 125 {
@@ -5353,7 +5626,7 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
                 rebuild(m);
             }
         }
-        Row::Action(267 | 270 | 271 | 273 | 275 | 277 | 278 | 283 | 293..=295) if right => {}
+        Row::Action(267 | 270 | 271 | 273 | 275 | 277 | 278 | 283 | 293..=295 | RESTORE_ORIGINAL_PAINT | UNDO_LAST_LOADOUT | UNLOCK_NEARBY_DOORS | EQ_RESET) if right => {}
         Row::Action(i @ (269 | 272 | 274)) if right => {
             job = Some(Box::new(move || crate::workshop::step(i, true)));
         }
@@ -5701,6 +5974,33 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             181 => "Menu size from 80% to 140%: Left / Right (saved)",
             182 => "Menu background opacity from 60% to 100%: Left / Right (saved)",
             187 => "Menu colour theme: Left / Right (saved)",
+            ROW_DESCRIPTIONS_ACT => "Show the bottom-bar description for the selected row (saved)",
+            COPY_VEH_CODE => "Copy your current vehicle (or first saved slot) as a share code to the clipboard",
+            IMPORT_VEH_CODE => "Import a vehicle share code from the clipboard into the first empty slot",
+            COPY_OUTFIT_CODE => "Copy your current outfit (or first saved slot) as a share code to the clipboard",
+            IMPORT_OUTFIT_CODE => "Import an outfit share code from the clipboard into the first empty slot",
+            COPY_SCENE_CODE => "Copy the selected saved scene slot as a share code to the clipboard",
+            IMPORT_SCENE_CODE => "Import a scene share code from the clipboard into the selected scene slot",
+            COPY_THEME_CODE => "Copy your current theme, position, scale, opacity and button icons as a share code",
+            IMPORT_THEME_CODE => "Apply a theme share code from the clipboard",
+            LIVE_PREVIEW => "Preview parts, colours and finishes on your vehicle as you scroll; press Enter to keep or Back to revert",
+            RESTORE_ORIGINAL_PAINT => "Return this vehicle's paint colour and finish to the state captured when loaded",
+            UNDO_LAST_LOADOUT => "Restore weapons and ammo on the character who changed loadouts. Retry if the game cannot confirm the restore",
+            PAUSE_SAFE_TELEPORT => "Delay teleports triggered while paused or on the map until gameplay resumes",
+            SAVE_GUARD_MORPHED => "Block morphing during saves and try to return on foot before a queued autosave starts. Return manually before saving",
+            CLOCK_HOUR => "Adjust the in-game clock hour (00 to 23) with Left / Right",
+            CLOCK_MINUTE => "Adjust the in-game clock minutes in 5-minute steps with Left / Right",
+            SYNC_PC_CLOCK => "Match the in-game clock to your PC's local time (turns off Freeze Time of Day)",
+            MISSION_SAFE_WEATHER => "Temporarily hand forced weather, rain, visual mood and sea state back to the game during missions and cutscenes, then restore in free roam",
+            VISUAL_MOOD => "Apply a verified atmospheric timecycle or vision overlay; cleared automatically on mission yield and unload",
+            MOOD_STRENGTH => "Intensity for Timecycle and Focus Tint visual moods (25% to 100%)",
+            DISTANT_LIGHTS_BLACKOUT => "Turn off distant skyline LOD lights and distant vehicle lights (nearby street and interior lights stay on)",
+            UNLOCK_NEARBY_DOORS => "Try to unlock and open doors within 20 m for this session. Scripted locks may stay in place",
+            HEADPHONES_MODE => "Listen to Custom Radio in direct stereo on foot and seamlessly across vehicles without tuning WKTT",
+            SPOTIFY_ALT_TAB_PAUSE => "Pause Spotify when leaving the game and resume on return. If playback status is unknown, mute while checking again",
+            EQ_PRESET => "Choose a curated equalizer curve or customize individual frequency bands (-12 to +12 dB)",
+            EQ_BAND_0..=EQ_BAND_LAST => "Adjust this frequency band between -12 dB and +12 dB (switches preset to Custom)",
+            EQ_RESET => "Reset all 10 equalizer bands back to Flat (0 dB)",
             132 => "The closest car's radio on or off (start its engine if it stays quiet)",
             133 => "Ends the chase timer so law stands down (not Clear Wanted). If they can still see you, they often come right back",
             134 => "Report the nearest eligible person to the police. This does not clear your own wanted level.",
@@ -6242,6 +6542,7 @@ struct MenuFrame {
     total: usize,
     first: usize,
     win: usize,
+    show_descriptions: bool,
     hint: &'static str,
     foot_keys: FooterKeys,
     prompts: Option<pad_footer::Prompts>,
@@ -6454,6 +6755,8 @@ fn prepare_menu_frame(client_h: i32) -> MenuFrame {
                 &Row::Action(i) if let Some(why) = dim_reason(i, &here_now) => {
                     let name = if i == 40 {
                         if here_now.locked { tr("Unlock Car") } else { tr("Lock Car") }
+                    } else if let Some(s) = extra_name(i) {
+                        tr(s)
                     } else {
                         ROOT.get(i).map_or("", |&s| tr(s))
                     };
@@ -6522,6 +6825,12 @@ fn prepare_menu_frame(client_h: i32) -> MenuFrame {
                 }
                 &Row::Action(137) => (is_sel, tr(ROOT[137]).to_string(), Tail::Aside(crate::law::heat_label()), false, false),
                 &Row::Action(151) => (is_sel, tr(ROOT[151]).to_string(), Tail::Aside(crate::radio::duration_line()), false, false),
+                &Row::Action(SAVE_GUARD_MORPHED) if crate::swap::hold_saves_while_morphed() && !crate::swap::save_detection_available() => {
+                    (is_sel, tr("Save Guard While Morphed").into(), Tail::Aside(tr("Save status unavailable").into()), false, false)
+                }
+                &Row::Action(MISSION_SAFE_WEATHER) if crate::worldtime::weather_yielded() => {
+                    (is_sel, tr("Mission-Safe Weather").to_string(), Tail::Aside(crate::worldtime::mission_safe_weather_line()), false, false)
+                }
                 &Row::Action(297) => (is_sel, tr(ROOT[297]).to_string(), Tail::Aside(crate::custom_radio::status_detail()), false, false),
                 &Row::Action(213) => (is_sel, tr(ROOT[213]).to_string(), Tail::Aside(about_version().to_string()), false, false),
                 &Row::Active(e) => {
@@ -6694,6 +7003,8 @@ fn prepare_menu_frame(client_h: i32) -> MenuFrame {
             .filter(|(s, at)| !s.is_empty() && at.elapsed().as_secs() < if *s == "working..." { 12 } else { 4 })
             .map(|(s, _)| s.clone())
     };
+    let show_descriptions = row_descriptions_on();
+    let hint = if show_descriptions || strip.is_some() { hint } else { "" };
     MenuFrame {
         client_h,
         scale_pct: menu_scale_pct(),
@@ -6710,6 +7021,7 @@ fn prepare_menu_frame(client_h: i32) -> MenuFrame {
         total,
         first,
         win,
+        show_descriptions,
         hint,
         foot_keys,
         prompts,
@@ -6720,8 +7032,8 @@ fn prepare_menu_frame(client_h: i32) -> MenuFrame {
 
 unsafe fn paint_menu_into(screen: HDC, frame: &MenuFrame, client_w: i32, corner: usize) -> Option<(HDC, *const u32, i32, i32, MarqueeTrack)> {
     unsafe {
-        let MenuFrame { client_h, scale_pct, opacity_pct, theme_idx, close_key, pointer, title, lines, dividers, sel, total, first, win, hint, foot_keys, prompts, strip, toast, preview, lang_code } = frame;
-        let (client_h, scale_pct, opacity_pct, sel, total, first, win, foot_keys) = (*client_h, *scale_pct, *opacity_pct, *sel, *total, *first, *win, *foot_keys);
+        let MenuFrame { client_h, scale_pct, opacity_pct, theme_idx, close_key, pointer, title, lines, dividers, sel, total, first, win, show_descriptions, hint, foot_keys, prompts, strip, toast, preview, lang_code } = frame;
+        let (client_h, scale_pct, opacity_pct, sel, total, first, win, show_descriptions, foot_keys) = (*client_h, *scale_pct, *opacity_pct, *sel, *total, *first, *win, *show_descriptions, *foot_keys);
         let s = menu_scale_at(client_h, scale_pct);
         let alpha = menu_alphas(opacity_pct);
         let sh = s(12);
@@ -6731,7 +7043,7 @@ unsafe fn paint_menu_into(screen: HDC, frame: &MenuFrame, client_w: i32, corner:
         let rtl = crate::lang::rtl();
         let face = crate::lang::font("Segoe UI");
         let fonts = menu_fonts_for(screen, client_h, scale_pct, cw, &s, face, rtl);
-        let hint_h = fonts.hint_h;
+        let hint_h = if show_descriptions || strip.is_some() { fonts.hint_h } else { 0 };
         let list_h = rh * (lines.len().max(1) as i32);
         let strip_h = if strip.is_some() { s(38) } else { 0 };
         let card_y = sh + head + gap;
@@ -6745,7 +7057,7 @@ unsafe fn paint_menu_into(screen: HDC, frame: &MenuFrame, client_w: i32, corner:
         let len = (w * hh) as usize;
         let origin = if corner & 1 == 0 { 0 } else { w - menu_w };
         let cursor_key = (card.is_some() && pointer.is_some()).then(|| hash_val(&(
-            (client_h, scale_pct, opacity_pct, theme_idx, lang_code, close_key, title, lines, sel, total),
+            (client_h, scale_pct, opacity_pct, theme_idx, lang_code, close_key, title, lines, sel, total, show_descriptions),
             (first, win, dividers, hint, foot_keys, prompts, strip, toast, preview, w, hh, corner),
         )));
         let mut patch = CURSOR_PATCH.take();
@@ -6922,6 +7234,17 @@ unsafe fn paint_menu_into(screen: HDC, frame: &MenuFrame, client_w: i32, corner:
                 }
 
                 paint_rrect(px, &mut a_map, w, hh, rect(sh + s(16), div_y, sh + cw - s(16), div_y + 1), 0.0, pal.border, 0.65);
+                if hint_h > 0 && !hint.is_empty() {
+                    let desc_r = rect(sh + s(12), div_y + s(4), sh + cw - s(12), div_y + hint_h - s(2));
+                    paint_rrect(px, &mut a_map, w, hh, desc_r, s(7) as f32, pal.surface, 0.55 * alpha.card);
+                    let bar_w = s(2).max(2);
+                    let bar_r = if rtl {
+                        rect(desc_r.right - s(5) - bar_w, desc_r.top + s(6), desc_r.right - s(5), desc_r.bottom - s(6))
+                    } else {
+                        rect(desc_r.left + s(5), desc_r.top + s(6), desc_r.left + s(5) + bar_w, desc_r.bottom - s(6))
+                    };
+                    paint_rrect(px, &mut a_map, w, hh, bar_r, 1.5, pal.accent, 0.72);
+                }
                 if prompts.is_none() {
                     paint_rrect(px, &mut a_map, w, hh, back_r, s(6) as f32, pal.surface, alpha.field);
                 }
@@ -7148,9 +7471,30 @@ unsafe fn paint_menu_into(screen: HDC, frame: &MenuFrame, client_w: i32, corner:
                     }
                 }
             }
-            if hint_h > 0 {
+            if hint_h > 0 && !hint.is_empty() {
+                let text_l = if rtl { sh + pad } else { sh + s(24) };
+                let text_r = if rtl { sh + cw - s(24) } else { sh + cw - pad };
+                let box_t = div_y + s(5);
+                let box_b = div_y + hint_h - s(3);
+                let box_h = (box_b - box_t).max(1);
                 let hint_align = if rtl { DT_RIGHT } else { DT_LEFT };
-                paint_text(hint, rect(sh + pad, div_y + s(4), sh + cw - pad, div_y + hint_h - s(4)), pal.text_mid, f_foot, hint_align | DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS);
+                let calc_flags = hint_align | rtl_flag | DT_WORDBREAK | DT_NOPREFIX | DT_EDITCONTROL;
+                let wide_hint = wide(hint);
+                SelectObject(dc, f_foot);
+                let mut bounds = rect(text_l, box_t, text_r, box_b);
+                DrawTextW(dc, wide_hint.as_ptr(), (wide_hint.len() - 1) as i32, &mut bounds, calc_flags | DT_CALCRECT);
+                let measured_h = (bounds.bottom - bounds.top).min(box_h);
+                let top = box_t + ((box_h - measured_h) / 2).max(0);
+                let saved = SaveDC(dc);
+                IntersectClipRect(dc, text_l, box_t, text_r, box_b);
+                paint_text(
+                    hint,
+                    rect(text_l, top, text_r, box_b),
+                    pal.text_mid,
+                    f_foot,
+                    hint_align | DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS | DT_EDITCONTROL,
+                );
+                RestoreDC(dc, saved);
             }
             let ver = concat!("v", env!("CARGO_PKG_VERSION"));
             let ver_w = {
@@ -8474,7 +8818,7 @@ mod tests {
         use crate::padmenu::Family::*;
         let _guard = STATE.lock().unwrap_or_else(|p| p.into_inner());
         let original = prompt_style();
-        assert_eq!(SECTIONS[54].2, [187, 42, 181, 182, 287]);
+        assert_eq!(SECTIONS[54].2, [187, 42, 181, 182, 287, ROW_DESCRIPTIONS_ACT, COPY_THEME_CODE, IMPORT_THEME_CODE]);
         assert_eq!(SECTIONS[55].2, [114, 211, 183, 115, FIRST_TIME_HELP]);
         set_prompt_style("unknown");
         for (index, (name, expected)) in [
@@ -9795,6 +10139,9 @@ mod tests {
         v.extend(PROMPT_STYLES);
         v.extend(toggles::NAMES);
         v.extend(crate::scene::ERRORS);
+        v.extend(crate::share::ERRORS);
+        v.extend(["Switch back to the character who changed loadouts", "door controls are unavailable on this build",
+            "Save in progress. Wait before switching characters."]);
         v.extend(VAR_GROUPS.iter().chain(&CORNERS).chain(&jiggle::NAMES).chain(&jiggle::PART).chain(&people::NEAR_ACTIONS));
         v.extend(THEMES.iter().map(|t| t.name));
         v.extend(inspector::ACTIONS.iter().copied());
@@ -9826,6 +10173,8 @@ mod tests {
                 .chain(crate::law::DIFFS.iter().map(|d| d.0))
                 .chain(crate::worldtime::FLOWS.iter().map(|f| f.0))
                 .chain(crate::worldtime::RAINS.iter().map(|r| r.0))
+                .chain(crate::worldtime::MOODS.iter().map(|m| m.0))
+                .chain(crate::worldtime::MOOD_STRENGTHS.iter().map(|s| s.0))
                 .chain(crate::worldtime::SEAS.iter().map(|s| s.0))
                 .chain(crate::worldtime::MONTHS.iter().copied())
                 .chain(crate::condition::SWEATS.iter().map(|s| s.0))
@@ -9836,6 +10185,7 @@ mod tests {
             let m = MENU.lock().unwrap();
             let rows = (0..SECTIONS.len()).map(Row::Section).chain((0..TOGGLE + toggles::NAMES.len()).map(Row::Action));
             let rows = rows.chain((CHAMS..=CHAMS_EMISSION_STRENGTH).map(Row::Action));
+            let rows = rows.chain((ROW_DESCRIPTIONS_ACT..=EQ_RESET).map(Row::Action));
             v.extend(profile_menu::ROWS.map(ProfileItem::help));
             for r in rows.chain([Row::Search, Row::Slot(0), Row::Saved(0), Row::Track(0), Row::TrackPage, Row::Bond(0), Row::Bond(1), Row::Action(ACTIVE_EFFECTS), Row::Action(TURN_OFF_ALL_CHEATS), Row::Action(UPDATE), Row::Action(FIRST_TIME_HELP), Row::Action(COMPLETE_MISSION), Row::Active(crate::active_effects::Effect::GodMode)]) {
                 v.push(help_en(&m, &r));
@@ -9849,6 +10199,9 @@ mod tests {
         // Style labels are passed to tr dynamically. Radio literals live one level below src.
         for id in 0..crate::custom_radio::headbang::JamStyle::COUNT {
             keys.insert(crate::custom_radio::headbang::JamStyle::from_u8(id as u8).label().into());
+        }
+        for preset in crate::custom_radio::EqPreset::ALL {
+            keys.insert(preset.label().into());
         }
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let files = std::fs::read_dir(&root).unwrap().chain(std::fs::read_dir(root.join("custom_radio")).unwrap());
@@ -9948,7 +10301,7 @@ mod tests {
     #[test]
     fn workshop_pages_start_on_browse_rows_and_guard_repeat_apply() {
         assert_eq!(SECTIONS[47].2, &[268, 269, 270, 271, 267]);
-        assert_eq!(SECTIONS[48].2, &[272, 273, 274, 275, 267]);
+        assert_eq!(SECTIONS[48].2, &[272, 273, 274, 275, RESTORE_ORIGINAL_PAINT, 267]);
         let mut m = Menu::default();
         m.sel = vec![0];
         for i in [269, 272, 274] {
@@ -9956,7 +10309,7 @@ mod tests {
             assert_eq!(activation_key(&m, Some(Key::RunRepeat(4))), Some(Key::Move(4)));
             assert_eq!(activation_key(&m, Some(Key::RunRepeat(5))), None);
         }
-        for i in [267, 270, 271, 273, 275] {
+        for i in [267, 270, 271, 273, 275, RESTORE_ORIGINAL_PAINT] {
             m.rows = vec![Row::Action(i)];
             assert_eq!(activation_key(&m, Some(Key::RunRepeat(4))), None);
             assert_eq!(activation_key(&m, Some(Key::RunRepeat(5))), None);
@@ -10126,5 +10479,54 @@ mod tests {
         crate::custom_radio::MODE.store(prev_mode, Ordering::Relaxed);
         let status_line = frame.lines.iter().find(|(_, label, ..)| label == tr(ROOT[297])).expect("status row");
         assert!(matches!(status_line.2, Tail::Aside(_)), "Status must render as Tail::Aside, not Tail::Toggle");
+    }
+
+    #[test]
+    fn row_descriptions_toggle_collapses_bar_invalidates_hash_and_preserves_hits() {
+        let _guard = STATE.lock().unwrap_or_else(|p| p.into_inner());
+        let g = Game { base: 0, build: &crate::build::BUILDS[0] };
+        let prev_desc = row_descriptions_on();
+        let prev_lang = crate::lang::code();
+        let saved = {
+            let mut m = MENU.lock().unwrap_or_else(|p| p.into_inner());
+            let prev = std::mem::take(&mut *m);
+            go_to(&mut m, Some(54), Row::Action(ROW_DESCRIPTIONS_ACT));
+            m.open = true;
+            prev
+        };
+
+        set_row_descriptions(true);
+        let f_on = prepare_menu_frame(1080);
+        assert!(f_on.show_descriptions && !f_on.hint.is_empty());
+        let (w_on, h_on, _) = render_frame(&f_on).unwrap();
+        let back_on = SPOTS.lock().unwrap().iter().find(|s| s.back).unwrap().t;
+
+        // Toggling via action turns off descriptions, changes MenuFrame hash, and collapses height cleanly.
+        run_action(&g, ROW_DESCRIPTIONS_ACT);
+        assert!(!row_descriptions_on());
+        let f_off = prepare_menu_frame(1080);
+        assert!(!f_off.show_descriptions && f_off.hint.is_empty());
+        assert_ne!(hash_val(&f_on), hash_val(&f_off));
+        let (w_off, h_off, _) = render_frame(&f_off).unwrap();
+        let back_off = SPOTS.lock().unwrap().iter().find(|s| s.back).unwrap().t;
+        assert_eq!(w_on, w_off);
+        assert!(h_off < h_on, "collapsing row descriptions should reduce card height");
+        assert!(back_off < back_on, "back button hit target must move up when bar collapses");
+
+        // RTL layout (Arabic) renders cleanly with descriptions on and off.
+        crate::lang::set_code("ar");
+        set_row_descriptions(true);
+        let (_, h_ar_on, _) = render_frame(&prepare_menu_frame(1080)).unwrap();
+        set_row_descriptions(false);
+        let (_, h_ar_off, _) = render_frame(&prepare_menu_frame(1080)).unwrap();
+        assert!(h_ar_off < h_ar_on);
+
+        crate::lang::set_code(prev_lang);
+        set_row_descriptions(prev_desc);
+        {
+            let mut m = MENU.lock().unwrap_or_else(|p| p.into_inner());
+            *m = saved;
+        }
+        ui_cache_release();
     }
 }

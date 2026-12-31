@@ -220,6 +220,12 @@ pub fn call_in<R: Send + 'static>(thread: u64, want: fn() -> bool, wait: Duratio
     r
 }
 
+/// Time since gameplay scripts last ran, independent of optional features.
+pub(crate) fn last_tick_age() -> Option<Duration> {
+    let seen = *ELECTED_SEEN.try_lock().ok()?;
+    seen.map(|tick| tick.elapsed())
+}
+
 fn elected() -> bool {
     let Some(id) = current_thread_id() else { return false };
     let Ok(mut seen) = ELECTED_SEEN.try_lock() else { return false };

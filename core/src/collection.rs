@@ -260,6 +260,113 @@ pub fn activate(g: &Game, page: usize, k: usize, replace: bool) -> String {
     tr("Slot saved").into()
 }
 
+fn encode_build(car: bool, b: &Build) -> Result<String, crate::share::ShareError> {
+    if car {
+        crate::share::encode_vehicle(&crate::share::SharedVehicle {
+            name: b.name.clone(),
+            model: b.model,
+            parts: b.parts.iter().map(|p| p.0).collect(),
+            colour: b.colour,
+            finish: b.finish,
+        })
+    } else {
+        crate::share::encode_outfit(&crate::share::SharedOutfit {
+            name: b.name.clone(),
+            model: b.model,
+            items: b.parts.clone(),
+        })
+    }
+}
+
+fn decode_build(car: bool, code: &str) -> Result<Build, crate::share::ShareError> {
+    if car {
+        let sv = crate::share::decode_vehicle(code)?;
+        let name = if sv.name.is_empty() {
+            crate::vehicles::name_by_hash(sv.model)
+                .unwrap_or_else(|| format!("{:016x}", sv.model))
+                .replace(['\r', '\n'], " ")
+        } else {
+            sv.name
+        };
+        Ok(Build {
+            name,
+            model: sv.model,
+            parts: sv.parts.into_iter().map(|h| (h, 0)).collect(),
+            colour: sv.colour,
+            finish: sv.finish,
+        })
+    } else {
+        let so = crate::share::decode_outfit(code)?;
+        let name = if so.name.is_empty() {
+            format!("{} ({})", tr("Outfit"), so.items.len())
+        } else {
+            so.name
+        };
+        Ok(Build {
+            name,
+            model: so.model,
+            parts: so.items,
+            colour: None,
+            finish: None,
+        })
+    }
+}
+
+pub fn copy_code(g: &Game, page: usize) -> String {
+    let car = page == CARS;
+    let build = snapshot(g, car).or_else(|| {
+        data().slots[page - CARS].iter().find_map(|s| s.clone())
+    });
+    let Some(b) = build else {
+        return if car {
+            tr("Enter a vehicle with readable parts first")
+        } else {
+            tr("Outfit unavailable")
+        }
+        .into();
+    };
+    let code = match encode_build(car, &b) {
+        Ok(c) => c,
+        Err(e) => return e.message().into(),
+    };
+    match crate::share::copy_to_clipboard(&code) {
+        Ok(()) => tr("Share code copied to clipboard").into(),
+        Err(e) => e.message().into(),
+    }
+}
+
+pub fn import_code(page: usize) -> String {
+    let raw = match crate::share::read_from_clipboard() {
+        Ok(s) => s,
+        Err(e) => return e.message().into(),
+    };
+    import_from_str(page, &raw)
+}
+
+fn import_from_str(page: usize, raw: &str) -> String {
+    let car = page == CARS;
+    let build = match decode_build(car, raw) {
+        Ok(b) => b,
+        Err(e) => return e.message().into(),
+    };
+    let slot = {
+        let mut d = data();
+        let Some(k) = d.slots[page - CARS].iter().position(Option::is_none) else {
+            return tr("All saved slots are full").into();
+        };
+        d.slots[page - CARS][k] = Some(build);
+        d.cached = None;
+        k
+    };
+    crate::settings::save();
+    let msg = if car {
+        tr("Vehicle code imported")
+    } else {
+        tr("Outfit code imported")
+    };
+    format!("{msg} ({} {})", tr("Slot"), slot + 1)
+}
+
 #[test]
 fn build_round_trip_and_limits() {
     let mut d = Library::default();
@@ -321,4 +428,29 @@ fn vehicle_paint_round_trips_and_ignores_invalid_or_outfit_paint() {
     assert_eq!((car(4).colour, car(4).finish), (None, None));
     let outfit = restored.slots[1][0].as_ref().unwrap();
     assert_eq!((outfit.colour, outfit.finish), (None, None));
+}
+
+#[test]
+fn share_code_round_trip_for_vehicle_and_outfit_builds() {
+    let veh = Build {
+        name: "Night Cruiser".into(),
+        model: 0x1234_5678_9abc_def0,
+        parts: vec![(0xaaaa, 0), (0xbbbb, 0)],
+        colour: Some(0x1122_3344),
+        finish: Some(0x5566_7788),
+    };
+    let code = encode_build(true, &veh).unwrap();
+    assert!(code.starts_with(crate::share::PREFIX_VEHICLE));
+    assert_eq!(decode_build(true, &code).unwrap(), veh);
+
+    let outfit = Build {
+        name: "Street Look".into(),
+        model: 0xfeed_face_cafe_babe,
+        parts: vec![(0x101, 2), (0x202, 5)],
+        colour: None,
+        finish: None,
+    };
+    let code = encode_build(false, &outfit).unwrap();
+    assert!(code.starts_with(crate::share::PREFIX_OUTFIT));
+    assert_eq!(decode_build(false, &code).unwrap(), outfit);
 }

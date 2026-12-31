@@ -36,7 +36,9 @@ screen.
 MKTrainerVI also builds on Kerosene by **ACDevkit** and the Kerosene
 contributors, using their research, native information and catalog data.
 The Public controls use item and preset IDs, action IDs, groupings and a
-small set of police vehicle selections. The Public clothing, scenario,
+small set of police vehicle selections. Kerosene also documents the unarmed
+selection and weather controls used for loadouts and visual moods.
+The Public clothing, scenario,
 police vehicle and weapon labels are trainer descriptions. The MIT license below applies to
 Kerosene's contributions. It does not license the underlying game assets.
 
@@ -70,8 +72,10 @@ SOFTWARE.
 
 ## openrage
 
-Native names, hashes, and the semantics behind the law, character-condition,
-and world-clock calls in `core/` come from openrage's merged script table. No openrage code is included.
+The trainer uses openrage's merged script table for native names, identifiers
+and calling conventions for law, character condition, save status, ammunition,
+world time, graphics, doors and streaming. Teleport checks use `_IS_FOCUS_SET`
+and `IS_LOAD_SCENE_ACTIVE`. No openrage code is included.
 
 - Source: <https://github.com/ragetools/openrage>
 - License: MIT

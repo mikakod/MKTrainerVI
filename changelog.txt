@@ -1,5 +1,16 @@
 MKTrainerVI
 
+0.3.1
+- Vehicle customization — Live Preview is on by default. Scroll through parts, liveries, colours and finishes to see them on your vehicle. Press Enter to keep a change or Back to cancel. Paint Studio also adds Restore Original Paint.
+- Share codes — Copy a saved vehicle, outfit, scene or appearance theme to the clipboard. Import the code from the matching menu. Check saved names before sharing.
+- Custom Radio — Headphones Mode plays in stereo on foot and across vehicles without tuning WKTT. The 10-band Equalizer offers six presets and a Custom curve. Spotify Alt-Tab Pause can pause playback when you switch away from the game.
+- Time and weather — Set the hour and adjust minutes in five-minute steps, or sync to your PC clock. Mission-Safe Weather lets missions and cutscenes control the weather, rain, mood and sea state, then restores your choices in free roam.
+- World tools — Choose a Visual Mood and adjust its strength. Distant Lights Blackout darkens the skyline and distant vehicles while leaving nearby street and interior lights on. Unlock Nearby Doors reaches doors within 20 m.
+- Teleport and save guards — Trips requested on the map or while paused wait until play resumes. Save Guard While Morphed blocks new morphs during saves and tries to return you to your character on foot when an autosave queues. Return manually before saving.
+- Loadouts and menus — Undo Last Loadout restores the same character's carried weapons. You can retry if the restore is unconfirmed. Toggle the description below the menu under Settings > Appearance > Row Descriptions.
+- Fixes: Distant waypoints and Known Locations now have more time to load while the trainer checks for stable ground. Undo Last Loadout skips empty hands. Switching equalizer presets keeps your Custom curve.
+- Awaiting in-game confirmation — Please report mission passenger warnings after teleporting (#4), stalled Skip Checkpoint or Complete Mission (#20) and in-car jitter (#21). Crashes while driving spawned cars (#22) are still under investigation.
+
 0.3.0
 - Vehicle previews - Highlight a model in Spawn Vehicle to see an original drawing in your menu colours. Each model keeps the same illustration. Bodywork, paint and parts can differ when you spawn it.
 - Police search - Search for police or cop to see the full selection. You can also search by the base vehicle name when the trainer knows it.

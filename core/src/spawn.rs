@@ -1160,6 +1160,16 @@ fn ground_z_with(g: &Game, x: f32, y: f32, from_z: f32, coarse: bool) -> Option<
 // Remote terrain may still be unloaded. The engine probe returns a miss in
 // that case, without needing to call the script ground native over empty space.
 pub(crate) fn engine_ground_z(g: &Game, x: f32, y: f32, from_z: f32, coarse: bool) -> Option<f32> {
+    engine_ground_probes(g, x, y, from_z, None, coarse)
+}
+
+/// Near and high probes share one game-thread dispatch. Neither can fall
+/// back to the coarse heightmap when resolving a teleport landing.
+pub(crate) fn exact_landing_z(g: &Game, x: f32, y: f32, low: f32, high: f32) -> Option<f32> {
+    engine_ground_probes(g, x, y, low, Some(high), false)
+}
+
+fn engine_ground_probes(g: &Game, x: f32, y: f32, from_z: f32, high: Option<f32>, coarse: bool) -> Option<f32> {
     if !x.is_finite() || !y.is_finite() || !from_z.is_finite() {
         return None;
     }
@@ -1167,11 +1177,13 @@ pub(crate) fn engine_ground_z(g: &Game, x: f32, y: f32, from_z: f32, coarse: boo
     crate::gamethread::call(move || unsafe {
         #[repr(C, align(16))]
         struct F4([f32; 4]);
-        let pos = F4([x, y, from_z, 0.0]);
-        let (mut z, mut n) = (0.0f32, F4([0.0; 4]));
         let probe: unsafe extern "system" fn(*const F4, *mut f32, *mut F4) -> bool = std::mem::transmute(g.base + 0x019a_fe80);
-        if probe(&pos, &mut z, &mut n) && z.is_finite() {
-            return Some(z);
+        for height in std::iter::once(from_z).chain(high.filter(|z| z.is_finite() && *z != from_z)) {
+            let pos = F4([x, y, height, 0.0]);
+            let (mut z, mut n) = (0.0f32, F4([0.0; 4]));
+            if probe(&pos, &mut z, &mut n) && z.is_finite() {
+                return Some(z);
+            }
         }
         if !coarse {
             return None;
@@ -1507,6 +1519,17 @@ pub(crate) fn is_blocked_part_slot(slot: u32) -> bool {
         return true;
     }
     GATED_WHEEL_SLOTS.contains(&slot)
+}
+
+/// Saved slots can come from another channel or an older settings file.
+/// Resolve every part against this model before handing it to the installer.
+pub(crate) fn saved_vehicle_parts(requested: &[u32], catalog: &[(u32, u32)]) -> Vec<u32> {
+    let slots: std::collections::HashMap<_, _> = catalog.iter().copied().collect();
+    let mut used = std::collections::HashSet::new();
+    requested.iter().copied().filter(|&item| {
+        item != 0 && item != ADVANCED_TRACKER
+            && slots.get(&item).is_some_and(|&slot| !is_blocked_part_slot(slot) && used.insert(slot))
+    }).collect()
 }
 
 static APPEARANCE: std::sync::OnceLock<std::collections::HashMap<u64, Vec<(u32, u32)>>> = std::sync::OnceLock::new();
@@ -2386,6 +2409,26 @@ pub fn nearest_vehicle(g: &Game, r: f32) -> Option<u64> {
 #[cfg(test)]
 mod stability_tests {
     use super::*;
+
+    #[test]
+    fn shared_vehicle_parts_require_local_model_and_channel_approval() {
+        let mut catalog = vec![(1, 123), (2, 123), (3, TRACKER_SLOT), (4, 0), (ADVANCED_TRACKER, 124)];
+        let mut parts = vec![1, 1, 2, 3, 4, ADVANCED_TRACKER, 999];
+        for (i, slot) in GATED_WHEEL_SLOTS.into_iter().enumerate() {
+            let item = 50 + i as u32;
+            catalog.push((item, slot));
+            parts.push(item);
+        }
+        let vehicle = crate::share::SharedVehicle {
+            name: "Test".into(), model: 123, parts, colour: None, finish: None,
+        };
+        let code = crate::share::encode_vehicle(&vehicle).unwrap();
+        let imported = crate::share::decode_vehicle(&code).unwrap();
+        assert!(saved_vehicle_parts(&imported.parts, &[]).is_empty());
+        let allowed = saved_vehicle_parts(&imported.parts, &catalog);
+        let expected = vec![1];
+        assert_eq!(allowed, expected);
+    }
 
     #[test]
     fn paint_palette_keeps_only_shared_options_in_vehicle_order() {

@@ -94,7 +94,19 @@ fn current() -> String {
     ) + &reputation()
         + &chams_settings()
         + &format!("controller_prompts={}\n", crate::menu::prompt_style())
-        + &format!("menu_scale={}\nmenu_opacity={}\n", crate::menu::menu_scale_pct(), crate::menu::menu_opacity_pct())
+        + &format!(
+            "menu_scale={}\nmenu_opacity={}\nrow_descriptions={}\nworkshop_live_preview={}\nhold_saves_while_morphed={}\nworld_sync_pc={}\nworld_mission_safe_weather={}\nworld_mood={}\nworld_mood_strength={}\nworld_blackout={}\n",
+            crate::menu::menu_scale_pct(),
+            crate::menu::menu_opacity_pct(),
+            u8::from(crate::menu::row_descriptions_on()),
+            u8::from(crate::workshop::live_preview()),
+            u8::from(crate::swap::hold_saves_while_morphed()),
+            u8::from(crate::worldtime::sync_pc_clock()),
+            u8::from(crate::worldtime::mission_safe_weather()),
+            crate::worldtime::mood_index(),
+            crate::worldtime::mood_strength_index(),
+            u8::from(crate::worldtime::blackout()),
+        )
         + &ignite_settings(crate::menu::ignite_metres(), crate::hotkey::KEY_IGNITE.load(Ordering::Relaxed))
         + &format!("forward_metres={}\n", crate::menu::forward_metres())
         + &crate::positions::to_settings()
@@ -215,6 +227,7 @@ fn menu_scale_and_opacity_appear_in_serialized_settings() {
     let text = current();
     assert!(text.lines().any(|l| l.starts_with("menu_scale=")));
     assert!(text.lines().any(|l| l.starts_with("menu_opacity=")));
+    assert!(text.lines().any(|l| l.starts_with("row_descriptions=")));
 }
 
 fn reputation() -> String {
@@ -366,6 +379,13 @@ pub fn load(g: &Game) {
         get("world_rain").and_then(|v| v.parse::<usize>().ok()).or(old_no_rain.then_some(crate::worldtime::RAIN_NONE)),
         get("world_sea").and_then(|v| v.parse::<usize>().ok()),
     );
+    crate::worldtime::restore_extra(
+        get("world_sync_pc").map(|v| v == "1"),
+        get("world_mission_safe_weather").map(|v| v != "0"),
+        get("world_mood").and_then(|v| v.parse::<usize>().ok()),
+        get("world_mood_strength").and_then(|v| v.parse::<usize>().ok()),
+        get("world_blackout").map(|v| v == "1"),
+    );
     crate::condition::restore(
         get("condition_sweat").and_then(|v| v.parse::<usize>().ok()),
         get("condition_soak").and_then(|v| v.parse::<usize>().ok()),
@@ -416,6 +436,9 @@ pub fn load(g: &Game) {
     crate::menu::set_prompt_style(get("controller_prompts").unwrap_or("Auto"));
     crate::menu::set_menu_scale_pct(get("menu_scale").and_then(|v| v.parse().ok()).unwrap_or(100));
     crate::menu::set_menu_opacity_pct(get("menu_opacity").and_then(|v| v.parse().ok()).unwrap_or(90));
+    crate::menu::set_row_descriptions(get("row_descriptions").map(|v| v == "1").unwrap_or(true));
+    crate::workshop::set_live_preview(get("workshop_live_preview").map(|v| v == "1").unwrap_or(true));
+    crate::swap::set_hold_saves_while_morphed(get("hold_saves_while_morphed").is_none_or(|v| v != "0"));
     crate::menu::set_prompts(get("prompts").map(|v| v == "1").unwrap_or(true));
     crate::menu::set_alt_mouse(get("alt_mouse").map(|v| v == "1").unwrap_or(true));
     crate::menu::set_streamer(get("streamer") == Some("1"));
@@ -560,10 +583,20 @@ pub fn reset_all(g: &Game) -> String {
     esp::LABELS.store(0, Ordering::Relaxed);
     chams::reset();
     crate::menu::reset_time(g);
+    crate::worldtime::shutdown();
+    crate::worldtime::reset_preferences();
+    crate::positions::set_pause_safe_teleport(true);
+    crate::swap::set_hold_saves_while_morphed(true);
+    crate::custom_radio::set_headphones_mode(false);
+    crate::custom_radio::set_spotify_alt_tab_pause(false);
+    let _ = crate::custom_radio::reset_eq();
     crate::padmenu::set_enabled(true);
     crate::menu::set_prompt_style("Auto");
     crate::menu::set_menu_scale_pct(100);
     crate::menu::set_menu_opacity_pct(90);
+    crate::menu::set_row_descriptions(true);
+    crate::workshop::set_live_preview(true);
+    crate::loadouts::clear_undo();
     crate::menu::set_prompts(true);
     crate::menu::set_alt_mouse(true);
     crate::menu::set_streamer(false);

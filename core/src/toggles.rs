@@ -214,6 +214,8 @@ pub const WEATHERS: [(&str, &str); 13] = [
 ];
 pub static WEATHER: AtomicU32 = AtomicU32::new(0);
 static GAME_WEATHER: AtomicU32 = AtomicU32::new(0);
+// The menu can remember an override while a mission owns the actual weather.
+static APPLIED_WEATHER: AtomicU32 = AtomicU32::new(0);
 pub const LEVELS: [f32; 4] = [1.0, 0.5, 0.25, 0.0];
 pub static LEVEL: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 const SET_RAGDOLL_BLOCKING_FLAGS: u64 = 0x988D_727B_D996_A138;
@@ -269,7 +271,11 @@ pub fn toggle(i: usize) -> bool {
     if i >= NAMES.len() || SHUTTING_DOWN.load(Ordering::Relaxed) {
         return false;
     }
-    ON.fetch_xor(1 << i, Ordering::Relaxed) >> i & 1 == 0
+    let now_on = ON.fetch_xor(1 << i, Ordering::Relaxed) >> i & 1 == 0;
+    if i == 15 && now_on {
+        crate::worldtime::on_freeze_time_enabled();
+    }
+    now_on
 }
 
 fn f(x: f32) -> u64 {
@@ -343,11 +349,20 @@ fn forced_persist() -> u32 {
 /// Hands weather back to the game's cycle (Kerosene `releaseWeather`).
 /// A forced weather outside the cycle (`am_*`) stays persistent after clear
 /// until a cycle weather is set non-persistently (`now=1, persist=0`).
-fn release_weather_on_script_thread() {
+pub(crate) fn release_weather_on_script_thread() {
+    let ours = APPLIED_WEATHER.swap(0, Ordering::Relaxed);
+    if ours == 0 {
+        return;
+    }
+    let saved = GAME_WEATHER.swap(0, Ordering::Relaxed);
+    let current = forced_persist();
+    if current != 0 && current != ours {
+        // A mission already replaced our override. Leave its choice untouched.
+        return;
+    }
     native(SET_WEATHER_TYPE_FROZEN, &[0]);
     native(CLEAR_OVERRIDE_WEATHER, &[]);
     native(CLEAR_WEATHER_TYPE_PERSIST, &[]);
-    let saved = GAME_WEATHER.swap(0, Ordering::Relaxed);
     let next = native(GET_NEXT_WEATHER_TYPE_HASH_NAME, &[]).map_or(0, |r| r[0] as u32);
     for h in [saved, next] {
         if forced_persist() == 0 {
@@ -363,6 +378,32 @@ fn release_weather_on_script_thread() {
         if h != 0 {
             native(SET_WEATHER_TYPE, &[u64::from(h), 1, 0, 0, f(0.0), 0, 0]);
         }
+    }
+}
+
+pub(crate) fn weather_applied() -> bool {
+    APPLIED_WEATHER.load(Ordering::Relaxed) != 0
+}
+
+pub(crate) fn apply_weather_on_script_thread(ty: &str, instant: bool) {
+    if crate::worldtime::weather_writes_paused_on_script_thread() {
+        return;
+    }
+    if ty.is_empty() {
+        release_weather_on_script_thread();
+        return;
+    }
+    if !weather_applied() {
+        let cur = native(GET_NEXT_WEATHER_TYPE_HASH_NAME, &[]).map_or(0, |r| r[0] as u32);
+        GAME_WEATHER.store(cur, Ordering::Relaxed);
+    }
+    let hash = crate::garage::joaat(ty);
+    // Keep weather updates unfrozen so atmosphere overlays still apply.
+    // flags=2 switches clouds immediately, flags=0 blends them after a mission.
+    native(SET_WEATHER_TYPE_FROZEN, &[0]);
+    let flags = if instant { 2 } else { 0 };
+    if native(SET_WEATHER_TYPE, &[u64::from(hash), 1, 1, 0, f(0.0), flags, 0]).is_some() {
+        APPLIED_WEATHER.store(hash, Ordering::Relaxed);
     }
 }
 
@@ -382,20 +423,12 @@ pub fn prev_weather() -> String {
 pub fn set_weather(i: usize) -> String {
     let (name, ty) = WEATHERS[i % WEATHERS.len()];
     crate::scriptthread::call(move || {
-        if ty.is_empty() {
-            release_weather_on_script_thread();
-        } else {
-            if GAME_WEATHER.load(Ordering::Relaxed) == 0 {
-                let cur = native(GET_NEXT_WEATHER_TYPE_HASH_NAME, &[]).map_or(0, |r| r[0] as u32);
-                GAME_WEATHER.store(cur, Ordering::Relaxed);
-            }
-            // Keep weather updates unfrozen so atmosphere overlays still apply;
-            // `now=1, persist=1` already stops the cycle, and `flags=2` switches clouds immediately.
-            native(SET_WEATHER_TYPE_FROZEN, &[0]);
-            native(SET_WEATHER_TYPE, &[u64::from(crate::garage::joaat(ty)), 1, 1, 0, f(0.0), 2, 0]);
-        }
+        apply_weather_on_script_thread(ty, true);
         // Reset any Rain overlay back to Game so the newly chosen weather comes in clean.
         crate::worldtime::clear_rain_on_script_thread();
+        if crate::worldtime::weather_yielded() {
+            return format!("{}: {} ({})", tr("Weather"), tr(name), tr("paused for mission"));
+        }
         let now = native(GET_NEXT_WEATHER_TYPE_HASH_NAME, &[]).map_or(0, |r| r[0] as u32);
         if ty.is_empty() || now == crate::garage::joaat(ty) { format!("weather: {name}") } else { format!("weather: {name} did not take ({now:#x})") }
     })
@@ -995,6 +1028,7 @@ pub fn tick() {
     if SHUTTING_DOWN.load(Ordering::SeqCst) {
         return;
     }
+    crate::swap::script_tick();
     let (on, done) = (ON.load(Ordering::Relaxed), DONE.load(Ordering::Relaxed));
     if on == 0 && done == 0 && ONCE.load(Ordering::Relaxed) == 0 && !crate::jetpack::needs_tick() {
         return;
@@ -1370,6 +1404,7 @@ pub fn shutdown() {
     let active = ON.swap(0, Ordering::SeqCst) | DONE.swap(0, Ordering::SeqCst);
     let clear_weather = WEATHER.swap(0, Ordering::Relaxed) != 0;
     crate::scriptthread::call(move || {
+        crate::positions::release_ground_focus_on_shutdown();
         if CAM.load(Ordering::Relaxed) != 0 {
             cam_off();
         }
@@ -1531,8 +1566,8 @@ const RENDER_SCRIPT_CAMS: u64 = 0x1B6B_D1B0_CCD7_EE98;
 const SET_CAM_COORD: u64 = 0x611B_6219_0611_82BE;
 const SET_CAM_ROT: u64 = 0xF528_78E6_9C20_597E;
 const DESTROY_CAM: u64 = 0x2802_AEBA_B198_1F49;
-const SET_FOCUS_POS_AND_VEL: u64 = 0x99BA_BF1D_DA09_1077;
-const CLEAR_FOCUS: u64 = 0x1B6C_1041_7933_5083;
+pub(crate) const SET_FOCUS_POS_AND_VEL: u64 = 0x99BA_BF1D_DA09_1077;
+pub(crate) const CLEAR_FOCUS: u64 = 0x1B6C_1041_7933_5083;
 const GET_GAMEPLAY_CAM_COORD: u64 = 0xF467_A691_A6AC_DFDF;
 static CAM: AtomicU64 = AtomicU64::new(0);
 static CAM_AT: std::sync::Mutex<([f32; 3], Option<[u64; 2]>)> = std::sync::Mutex::new(([0.0; 3], None));
@@ -1588,7 +1623,9 @@ fn free_cam(c: &Ctx, first: bool) {
     }
     let v = crate::scriptthread::v3(at.0);
     native(SET_CAM_COORD, &[cam, v[0], v[1], 0]);
-    native(SET_FOCUS_POS_AND_VEL, &[v[0], v[1], 0, 0]);
+    if native(SET_FOCUS_POS_AND_VEL, &[v[0], v[1], 0, 0]).is_some() {
+        crate::positions::camera_took_focus();
+    }
 }
 
 const CAM_SPEED: f32 = 0.33;
@@ -1608,6 +1645,40 @@ fn cam_off() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn guarded_weather_changes_and_resets_never_touch_the_missions_weather() {
+        use super::{APPLIED_WEATHER, GAME_WEATHER, WEATHER, WEATHERS, apply_weather_on_script_thread, release_weather_on_script_thread};
+        use crate::worldtime;
+        use std::sync::atomic::Ordering::Relaxed;
+        let _lock = crate::active_effects::TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let old_guard = worldtime::mission_safe_weather();
+        let old_selection = WEATHER.swap(1, Relaxed);
+        let old_applied = APPLIED_WEATHER.swap(crate::garage::joaat(WEATHERS[1].1), Relaxed);
+        let old_saved = GAME_WEATHER.swap(123, Relaxed);
+        worldtime::set_mission_safe_weather(true);
+        worldtime::tick_with_mission_state(true);
+        assert!(worldtime::weather_yielded());
+        assert_eq!(APPLIED_WEATHER.load(Relaxed), 0);
+        assert_eq!(GAME_WEATHER.load(Relaxed), 0);
+
+        // A new selection cannot take ownership or replace the saved baseline.
+        GAME_WEATHER.store(456, Relaxed);
+        WEATHER.store(2, Relaxed);
+        apply_weather_on_script_thread(WEATHERS[2].1, true);
+        assert_eq!(GAME_WEATHER.load(Relaxed), 456);
+        assert_eq!(APPLIED_WEATHER.load(Relaxed), 0);
+        WEATHER.store(0, Relaxed);
+        apply_weather_on_script_thread("", true);
+        release_weather_on_script_thread();
+        assert_eq!(GAME_WEATHER.load(Relaxed), 456);
+        worldtime::set_mission_safe_weather(false);
+        assert!(!worldtime::weather_yielded());
+        worldtime::set_mission_safe_weather(old_guard);
+        WEATHER.store(old_selection, Relaxed);
+        APPLIED_WEATHER.store(old_applied, Relaxed);
+        GAME_WEATHER.store(old_saved, Relaxed);
+    }
+
     #[test]
     fn letterbox_scan_finds_only_stores_of_zero() {
         let flag = 0x1400_8012_a29u64;

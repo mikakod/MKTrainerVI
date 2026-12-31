@@ -28,10 +28,12 @@ use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HWND, INVALID_HANDLE_V
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
-use windows_sys::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject};
+use windows_sys::Win32::System::Threading::{
+    CreateEventW, GetCurrentProcessId, SetEvent, WaitForSingleObject,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
-    PostMessageW, WM_APPCOMMAND,
+    EnumWindows, GetForegroundWindow, GetWindowTextLengthW, GetWindowTextW,
+    GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW, WM_APPCOMMAND,
 };
 
 const APPCOMMAND_MEDIA_NEXTTRACK: isize = 11 << 16;
@@ -71,10 +73,196 @@ impl SpotifyTrack {
 
 static LAST_TRACK: Mutex<Option<SpotifyTrack>> = Mutex::new(None);
 static DETECTED: AtomicBool = AtomicBool::new(false);
-static MOD_PAUSED: AtomicBool = AtomicBool::new(false);
+/// Optional toggle: auto-pause Spotify when the game window loses foreground focus (Alt-Tab).
+pub static ALT_TAB_PAUSE: AtomicBool = AtomicBool::new(false);
+static PAUSED_BY_ALT_TAB: AtomicBool = AtomicBool::new(false);
 static LAST_ROUTE: Mutex<Option<AudioRoute>> = Mutex::new(None);
 static LOOPBACK: Mutex<Option<SpotifyLoopback>> = Mutex::new(None);
 static PID_CACHE: Mutex<Option<(Instant, Vec<u32>, u32)>> = Mutex::new(None);
+
+pub fn spotify_alt_tab_pause() -> bool {
+    ALT_TAB_PAUSE.load(Ordering::Relaxed)
+}
+
+pub fn set_spotify_alt_tab_pause(on: bool) {
+    ALT_TAB_PAUSE.store(on, Ordering::Relaxed);
+    if !on {
+        PAUSED_BY_ALT_TAB.store(false, Ordering::Relaxed);
+    }
+    notify_wake();
+}
+
+pub fn is_paused_by_alt_tab() -> bool {
+    PAUSED_BY_ALT_TAB.load(Ordering::Relaxed)
+}
+
+fn is_game_window_focused() -> bool {
+    if crate::custom_radio::picking_folder() {
+        return true;
+    }
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.is_null() || IsIconic(fg) != 0 {
+            return false;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(fg, &mut pid);
+        pid == GetCurrentProcessId()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AltTabAction {
+    None,
+    Pause,
+    Resume,
+}
+
+/// Tracks foreground focus transitions so Spotify auto-pauses only when MKTrainerVI
+/// was actively playing it and resumes only what Alt-Tab itself paused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct AltTabState {
+    focus_lost_handled: bool,
+    paused_by_alt_tab: bool,
+    resume_attempts: u8,
+    missing_since: Option<Instant>,
+}
+
+impl AltTabState {
+    pub(crate) fn new(initially_focused: bool) -> Self {
+        Self {
+            focus_lost_handled: !initially_focused,
+            paused_by_alt_tab: false,
+            resume_attempts: 0,
+            missing_since: None,
+        }
+    }
+
+    pub(crate) fn is_paused_by_alt_tab(&self) -> bool {
+        self.paused_by_alt_tab
+    }
+
+    pub(crate) fn is_silencing(&self, game_focused: bool) -> bool {
+        // While waiting for reliable playback metadata, silence only the
+        // Spotify session/loopback. This does not confer permission to resume.
+        !game_focused && (self.paused_by_alt_tab || !self.focus_lost_handled)
+    }
+
+    pub(crate) fn reset(&mut self, game_focused: bool) {
+        *self = Self::new(game_focused);
+    }
+
+    pub(crate) fn mark_paused(&mut self) {
+        self.paused_by_alt_tab = true;
+        self.focus_lost_handled = true;
+        self.resume_attempts = 0;
+        self.missing_since = None;
+    }
+
+    pub(crate) fn mark_resume_attempted(&mut self) {
+        self.resume_attempts = self.resume_attempts.saturating_add(1);
+    }
+
+    pub(crate) fn update(
+        &mut self,
+        enabled: bool,
+        game_focused: bool,
+        want_play: bool,
+        gameplay_paused: bool,
+        spotify_playing: Option<bool>,
+        cmd_settled: bool,
+        mod_paused_already: bool,
+    ) -> AltTabAction {
+        if !enabled {
+            self.reset(game_focused);
+            return AltTabAction::None;
+        }
+
+        if !game_focused || spotify_playing.is_some() {
+            self.missing_since = None;
+        }
+        if !game_focused {
+            self.resume_attempts = 0;
+
+            if self.paused_by_alt_tab {
+                // If the user manually hit Play in Spotify while Alt-Tabbed, yield cleanly.
+                if cmd_settled && spotify_playing == Some(true) {
+                    self.paused_by_alt_tab = false;
+                }
+                return AltTabAction::None;
+            }
+
+            if self.focus_lost_handled {
+                return AltTabAction::None;
+            }
+
+            let mk_actively_playing = want_play && !gameplay_paused && !mod_paused_already;
+            if !mk_actively_playing {
+                self.focus_lost_handled = true;
+                return AltTabAction::None;
+            }
+
+            match spotify_playing {
+                Some(true) => {
+                    if cmd_settled {
+                        AltTabAction::Pause
+                    } else {
+                        AltTabAction::None
+                    }
+                }
+                Some(false) => {
+                    self.focus_lost_handled = true;
+                    AltTabAction::None
+                }
+                // A tray window can disappear or lose its title temporarily.
+                // Retry on a later tick without sending a blind toggle.
+                None => AltTabAction::None,
+            }
+        } else {
+            self.focus_lost_handled = false;
+
+            if !self.paused_by_alt_tab {
+                self.resume_attempts = 0;
+                return AltTabAction::None;
+            }
+
+            if !want_play {
+                self.paused_by_alt_tab = false;
+                self.resume_attempts = 0;
+                return AltTabAction::None;
+            }
+
+            if gameplay_paused || !cmd_settled {
+                return AltTabAction::None;
+            }
+
+            match spotify_playing {
+                Some(true) => {
+                    self.paused_by_alt_tab = false;
+                    self.resume_attempts = 0;
+                    AltTabAction::None
+                }
+                Some(false) => {
+                    if self.resume_attempts < MAX_RESUME_ATTEMPTS {
+                        AltTabAction::Resume
+                    } else {
+                        self.paused_by_alt_tab = false;
+                        self.resume_attempts = 0;
+                        AltTabAction::None
+                    }
+                }
+                None => {
+                    // A live audio session can briefly lose its tray title on
+                    // focus return. Never toggle without a fresh window match.
+                    if self.missing_since.get_or_insert_with(Instant::now).elapsed() >= APPCOMMAND_SETTLE {
+                        self.reset(true);
+                    }
+                    AltTabAction::None
+                }
+            }
+        }
+    }
+}
 
 fn invalidate_pid_cache() {
     if let Ok(mut g) = PID_CACHE.lock() {
@@ -138,14 +326,55 @@ fn spotify_pids() -> Vec<u32> {
     spotify_processes().0
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SpotifyWindow {
+    hwnd: HWND,
+    pid: u32,
+}
+
+impl SpotifyWindow {
+    fn toggle_if_playing_is(self, expected: bool) -> bool {
+        let Some(title) = window_title(self.hwnd) else { return false };
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(self.hwnd, &mut pid) };
+        if pid != self.pid || known_playback(&title) != Some(expected) {
+            return false;
+        }
+        unsafe { PostMessageW(self.hwnd, WM_APPCOMMAND, 0, APPCOMMAND_MEDIA_PLAY_PAUSE) != 0 }
+    }
+}
+
 struct EnumCtx {
     pids: Vec<u32>,
-    found: Option<(HWND, String)>,
+    include_tray: bool,
+    found: Option<(SpotifyWindow, String)>,
+    ambiguous_tray: bool,
+}
+
+impl EnumCtx {
+    fn consider(&mut self, window: SpotifyWindow, visible: bool, title: String) -> bool {
+        if visible {
+            self.found = Some((window, title));
+            return true;
+        }
+        // Spotify also owns invisible helper windows. Only a single matching
+        // playback title is usable, and a visible window always takes priority.
+        if self.include_tray && known_playback(&title).is_some() {
+            if self.found.is_some() || self.ambiguous_tray {
+                self.ambiguous_tray = true;
+                self.found = None;
+            } else {
+                self.found = Some((window, title));
+            }
+        }
+        false
+    }
 }
 
 unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> i32 {
     let ctx = unsafe { &mut *(lparam as *mut EnumCtx) };
-    if unsafe { IsWindowVisible(hwnd) } == 0 {
+    let visible = unsafe { IsWindowVisible(hwnd) } != 0;
+    if !visible && !ctx.include_tray {
         return 1;
     }
     let mut pid = 0u32;
@@ -153,28 +382,36 @@ unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> i32 {
     if !ctx.pids.contains(&pid) {
         return 1;
     }
+    if let Some(title) = window_title(hwnd)
+        && ctx.consider(SpotifyWindow { hwnd, pid }, visible, title)
+    {
+        return 0;
+    }
+    1
+}
+
+fn window_title(hwnd: HWND) -> Option<String> {
     let len = unsafe { GetWindowTextLengthW(hwnd) };
     if len <= 0 {
-        return 1;
+        return None;
     }
     let mut buf = vec![0u16; (len as usize) + 1];
     let got = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
     if got > 0 {
         let title = String::from_utf16_lossy(&buf[..got as usize]);
         if !title.trim().is_empty() {
-            ctx.found = Some((hwnd, title));
-            return 0; // stop enumeration
+            return Some(title);
         }
     }
-    1
+    None
 }
 
-fn find_spotify_window() -> Option<(HWND, String)> {
+fn find_spotify_window(include_tray: bool) -> Option<(SpotifyWindow, String)> {
     let pids = spotify_pids();
     if pids.is_empty() {
         return None;
     }
-    let mut ctx = EnumCtx { pids, found: None };
+    let mut ctx = EnumCtx { pids, include_tray, found: None, ambiguous_tray: false };
     unsafe {
         EnumWindows(Some(enum_cb), &mut ctx as *mut EnumCtx as LPARAM);
     }
@@ -183,14 +420,24 @@ fn find_spotify_window() -> Option<(HWND, String)> {
     ctx.found
 }
 
-/// Parses Spotify's window title (`"Artist - Track"` when playing, `"Spotify*"` when paused).
-pub fn parse_window_title(raw: &str) -> SpotifyTrack {
+/// Metadata without an artist may be useful for display but is too ambiguous
+/// to justify a play/pause toggle.
+fn known_playback(raw: &str) -> Option<bool> {
     let t = raw.trim();
-    if t.is_empty()
-        || t.eq_ignore_ascii_case("Spotify")
+    if t.eq_ignore_ascii_case("Spotify")
         || t.eq_ignore_ascii_case("Spotify Free")
         || t.eq_ignore_ascii_case("Spotify Premium")
     {
+        return Some(false);
+    }
+    let (artist, title) = t.split_once(" - ")?;
+    (!artist.trim().is_empty() && !title.trim().is_empty()).then_some(true)
+}
+
+/// Parses Spotify's window title (`"Artist - Track"` when playing, `"Spotify*"` when paused).
+pub fn parse_window_title(raw: &str) -> SpotifyTrack {
+    let t = raw.trim();
+    if t.is_empty() || known_playback(t) == Some(false) {
         return SpotifyTrack {
             title: String::new(),
             artist: String::new(),
@@ -214,19 +461,23 @@ pub fn parse_window_title(raw: &str) -> SpotifyTrack {
 
 /// Polls Spotify's current track and playback state.
 pub fn poll() -> Option<SpotifyTrack> {
-    let Some((_, raw)) = find_spotify_window() else {
+    poll_window(false).0
+}
+
+fn poll_window(include_tray: bool) -> (Option<SpotifyTrack>, Option<(SpotifyWindow, bool)>) {
+    let Some((window, raw)) = find_spotify_window(include_tray) else {
         DETECTED.store(false, Ordering::Relaxed);
         if let Ok(mut g) = LAST_TRACK.lock() {
             *g = None;
         }
-        return None;
+        return (None, None);
     };
     DETECTED.store(true, Ordering::Relaxed);
     let track = parse_window_title(&raw);
     if let Ok(mut g) = LAST_TRACK.lock() {
         *g = Some(track.clone());
     }
-    Some(track)
+    (Some(track), known_playback(&raw).map(|playing| (window, playing)))
 }
 
 pub fn is_detected() -> bool {
@@ -238,10 +489,10 @@ pub fn cached_track() -> Option<SpotifyTrack> {
 }
 
 fn send_appcommand(cmd: isize) -> bool {
-    let Some((hwnd, _)) = find_spotify_window() else {
+    let Some((window, _)) = find_spotify_window(false) else {
         return false;
     };
-    unsafe { PostMessageW(hwnd, WM_APPCOMMAND, 0, cmd) != 0 }
+    unsafe { PostMessageW(window.hwnd, WM_APPCOMMAND, 0, cmd) != 0 }
 }
 
 pub fn next_track() -> bool {
@@ -254,28 +505,6 @@ pub fn prev_track() -> bool {
 
 pub fn toggle_play_pause() -> bool {
     send_appcommand(APPCOMMAND_MEDIA_PLAY_PAUSE)
-}
-
-/// Pauses Spotify if it is currently playing (remembers that we paused it).
-pub fn pause_if_playing() -> bool {
-    if let Some(t) = poll() {
-        if t.playing && send_appcommand(APPCOMMAND_MEDIA_PLAY_PAUSE) {
-            MOD_PAUSED.store(true, Ordering::Relaxed);
-            return true;
-        }
-    }
-    false
-}
-
-/// Resumes Spotify only if we previously paused it.
-pub fn resume_if_mod_paused() {
-    if MOD_PAUSED.swap(false, Ordering::Relaxed) {
-        if let Some(t) = poll() {
-            if !t.playing {
-                let _ = send_appcommand(APPCOMMAND_MEDIA_PLAY_PAUSE);
-            }
-        }
-    }
 }
 
 /// Sets Spotify's Windows audio session volume (`0.0..=1.0`) and mute state across
@@ -340,7 +569,7 @@ pub fn shutdown() {
     stop_controller();
     exit_restore::drain_callbacks();
     stop_loopback();
-    MOD_PAUSED.store(false, Ordering::Relaxed);
+    PAUSED_BY_ALT_TAB.store(false, Ordering::Relaxed);
     DETECTED.store(false, Ordering::Relaxed);
     invalidate_pid_cache();
 }
@@ -426,6 +655,26 @@ pub fn notify_wake() {
     }
 }
 
+/// Stops playback on an already-running controller/loopback without spawning a new thread.
+pub(crate) fn stop_playback_if_running(volume: f32) {
+    if let Ok(lb_guard) = LOOPBACK.try_lock() {
+        if let Some(lb) = lb_guard.as_ref() {
+            lb.update_spatial(SpatialParams::SILENT, volume);
+            lb.set_playing(false);
+        }
+    }
+    if let Ok(guard) = CONTROLLER.try_lock() {
+        if let Some(ctrl) = guard.as_ref() {
+            let mut st = ctrl.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+            st.want_play = false;
+            st.direct_stereo = false;
+            st.params = SpatialParams::SILENT;
+            st.volume = volume;
+            ctrl.shared.cv.notify_all();
+        }
+    }
+}
+
 /// Non-blocking state update called from the game script thread (<1 us, zero OS/COM calls).
 pub fn push_state(want_play: bool, direct_stereo: bool, params: SpatialParams, volume: f32) {
     ensure_controller();
@@ -456,7 +705,8 @@ pub fn push_state(want_play: bool, direct_stereo: bool, params: SpatialParams, v
 
 fn controller_thread(shared: Arc<ControllerShared>) {
     let _com = ComApartment::init();
-    while let Some(closed) = control_until_close(&shared) {
+    let mut game_pause_owner = None;
+    while let Some(closed) = control_until_close(&shared, &mut game_pause_owner) {
         // Ignore trailing ticks during suspend. If a close was cancelled,
         // resume only when gameplay is still advancing after the grace period.
         let since_close = Instant::now();
@@ -474,19 +724,25 @@ fn controller_thread(shared: Arc<ControllerShared>) {
     }
 }
 
-fn control_until_close(shared: &ControllerShared) -> Option<exit_restore::ClosingWindow> {
+fn control_until_close(
+    shared: &ControllerShared,
+    game_pause_owner: &mut Option<SpotifyWindow>,
+) -> Option<exit_restore::ClosingWindow> {
     // Keep ownership across pauses, station changes and temporary loss of the session.
     let mut restore = exit_restore::ExitRestore::default();
     let mut was_tuned = false;
     let mut untuned_since: Option<Instant> = None;
     let mut last_appcommand: Option<Instant> = None;
     let mut resume_attempts: u8 = 0;
+    let mut alt_tab = AltTabState::new(is_game_window_focused());
+    let mut paused_window = None;
     let mut last_sync = Instant::now() - Duration::from_secs(10);
     let mut last_applied: Option<(bool, i32, i32, i32)> = None;
     let mut known_route = AudioRoute::None;
 
     while !shared.stop.load(Ordering::Relaxed) {
         if let Some(window) = restore.closing_window() {
+            PAUSED_BY_ALT_TAB.store(false, Ordering::Relaxed);
             return Some(window);
         }
         let st = {
@@ -494,40 +750,90 @@ fn control_until_close(shared: &ControllerShared) -> Option<exit_restore::Closin
             *guard
         };
 
-        let track = poll();
+        let alt_tab_enabled = spotify_alt_tab_pause();
+        let (_, playback) = poll_window(alt_tab_enabled);
+        let target = playback.map(|(window, _)| window);
         let gameplay_paused = crate::custom_radio::is_gameplay_paused();
-        let effective_play = st.want_play && !gameplay_paused;
-        let cmd_settled = last_appcommand.is_none_or(|t| t.elapsed() >= APPCOMMAND_SETTLE);
+        let focused = if alt_tab_enabled || alt_tab.is_paused_by_alt_tab() {
+            is_game_window_focused()
+        } else {
+            true
+        };
+        let mut cmd_settled = last_appcommand.is_none_or(|t| t.elapsed() >= APPCOMMAND_SETTLE);
 
-        if effective_play {
+        // A newly launched Spotify instance never inherits an earlier pause.
+        if alt_tab.is_paused_by_alt_tab() && target.is_some() && target != paused_window {
+            alt_tab.reset(focused);
+        }
+        if target.is_some() && target != *game_pause_owner {
+            *game_pause_owner = None;
+        }
+        match alt_tab.update(
+            alt_tab_enabled,
+            focused,
+            st.want_play && (target.is_some() || known_route != AudioRoute::None),
+            gameplay_paused,
+            playback.map(|(_, playing)| playing),
+            cmd_settled,
+            game_pause_owner.is_some(),
+        ) {
+            AltTabAction::Pause => {
+                if target.is_some_and(|window| window.toggle_if_playing_is(true)) {
+                    log!("custom_radio: game lost focus, pausing Spotify (Alt-Tab Auto-Pause)");
+                    last_appcommand = Some(Instant::now());
+                    cmd_settled = false;
+                    paused_window = target;
+                    alt_tab.mark_paused();
+                }
+            }
+            AltTabAction::Resume => {
+                if target == paused_window && target.is_some_and(|window| window.toggle_if_playing_is(false)) {
+                    last_appcommand = Some(Instant::now());
+                    cmd_settled = false;
+                    alt_tab.mark_resume_attempted();
+                    log!("custom_radio: game regained focus, resuming Spotify");
+                }
+            }
+            AltTabAction::None => {}
+        }
+        PAUSED_BY_ALT_TAB.store(alt_tab.is_paused_by_alt_tab(), Ordering::Relaxed);
+
+        let radio_active = st.want_play && !gameplay_paused;
+        let effective_play = radio_active && !alt_tab.is_silencing(focused);
+
+        if radio_active {
             untuned_since = None;
             if !was_tuned {
                 log!("custom_radio: tuned/resumed WKTT (Spotify, direct_stereo={})", st.direct_stereo);
                 was_tuned = true;
                 resume_attempts = 0;
             }
-            if MOD_PAUSED.load(Ordering::Relaxed) && cmd_settled {
-                if track.as_ref().is_some_and(|t| t.playing) {
-                    MOD_PAUSED.store(false, Ordering::Relaxed);
+            let allow_mod_resume = !alt_tab.is_paused_by_alt_tab() && (!alt_tab_enabled || focused);
+            if cmd_settled && allow_mod_resume
+                && let Some((window, playing)) = playback
+                && *game_pause_owner == Some(window)
+            {
+                if playing || resume_attempts >= MAX_RESUME_ATTEMPTS {
+                    *game_pause_owner = None;
                     resume_attempts = 0;
-                } else if track.is_some() {
-                    if resume_attempts < MAX_RESUME_ATTEMPTS {
-                        if send_appcommand(APPCOMMAND_MEDIA_PLAY_PAUSE) {
-                            last_appcommand = Some(Instant::now());
-                            resume_attempts += 1;
-                            log!("custom_radio: resuming Spotify (attempt {})", resume_attempts);
-                        }
-                    } else {
-                        MOD_PAUSED.store(false, Ordering::Relaxed);
-                    }
+                } else if window.toggle_if_playing_is(false) {
+                    last_appcommand = Some(Instant::now());
+                    resume_attempts += 1;
+                    log!("custom_radio: resuming Spotify (attempt {})", resume_attempts);
                 }
             }
         } else {
             let since = *untuned_since.get_or_insert_with(Instant::now);
             let grace = if gameplay_paused { PAUSE_GRACE_MENU } else { PAUSE_GRACE_UNPAUSED };
             if was_tuned && since.elapsed() >= grace && cmd_settled {
-                log!("custom_radio: paused/tuned away WKTT (Spotify)");
-                if pause_if_playing() {
+                // Some games open their pause menu as soon as focus changes.
+                // Use the same verified tray window for either cause of pause.
+                if !alt_tab.is_paused_by_alt_tab()
+                    && let Some((window, true)) = playback
+                    && window.toggle_if_playing_is(true)
+                {
+                    log!("custom_radio: paused/tuned away WKTT (Spotify)");
+                    *game_pause_owner = Some(window);
                     last_appcommand = Some(Instant::now());
                 }
                 was_tuned = false;
@@ -573,6 +879,7 @@ fn control_until_close(shared: &ControllerShared) -> Option<exit_restore::Closin
         // Close may have arrived during a session scan. Don't start loopback
         // or sleep through a notification sent while we were busy.
         if let Some(window) = restore.closing_window() {
+            PAUSED_BY_ALT_TAB.store(false, Ordering::Relaxed);
             return Some(window);
         }
         if effective_play && known_route == AudioRoute::AlternateEndpoint {
@@ -592,6 +899,7 @@ fn control_until_close(shared: &ControllerShared) -> Option<exit_restore::Closin
             100
         };
         if let Some(window) = restore.closing_window() {
+            PAUSED_BY_ALT_TAB.store(false, Ordering::Relaxed);
             return Some(window);
         }
         let guard = shared.state.lock().unwrap_or_else(|p| p.into_inner());
@@ -600,6 +908,7 @@ fn control_until_close(shared: &ControllerShared) -> Option<exit_restore::Closin
         }
         let _ = shared.cv.wait_timeout(guard, Duration::from_millis(wait_ms));
     }
+    PAUSED_BY_ALT_TAB.store(false, Ordering::Relaxed);
     None
 }
 
@@ -1256,7 +1565,10 @@ fn loopback_thread(shared: Arc<LoopbackShared>) {
         let next_pkt: unsafe extern "system" fn(*mut c_void, *mut u32) -> i32 =
             std::mem::transmute(*cap_vtbl.add(5));
 
-        let mut dsp = SpatialProcessor::new(SpatialSettings::default());
+        let mut dsp = SpatialProcessor::with_global_eq(
+            SpatialSettings::default(),
+            fmt.n_samples_per_sec as f32,
+        );
         let mut wave = WaveOut::open();
         if wave.is_none() {
             log!("custom_radio: WaveOut::open failed for Spotify loopback");
@@ -1376,5 +1688,179 @@ mod tests {
         let paused = parse_window_title("Spotify Premium");
         assert!(!paused.playing);
         assert!(paused.title.is_empty());
+    }
+
+    #[test]
+    fn tray_detection_requires_one_recognizable_spotify_title_and_prefers_visible_windows() {
+        let hidden = SpotifyWindow { hwnd: std::ptr::null_mut(), pid: 10 };
+        let visible = SpotifyWindow { pid: 20, ..hidden };
+        let mut ctx = EnumCtx {
+            pids: vec![10, 20],
+            include_tray: false,
+            found: None,
+            ambiguous_tray: false,
+        };
+        assert!(!ctx.consider(hidden, false, "Artist - Track".into()));
+        assert!(ctx.found.is_none());
+        ctx.include_tray = true;
+        for title in ["", "Helper", "Artist - ", " - Track"] {
+            assert_eq!(known_playback(title), None);
+            assert!(!ctx.consider(hidden, false, title.into()));
+            assert!(ctx.found.is_none());
+        }
+        assert!(!ctx.consider(hidden, false, "Artist - Track".into()));
+        assert_eq!(ctx.found.as_ref().map(|(window, _)| *window), Some(hidden));
+        assert_eq!(known_playback("Artist - Track"), Some(true));
+        assert_eq!(known_playback("Spotify Free"), Some(false));
+        assert!(!ctx.consider(visible, false, "Spotify Free".into()));
+        assert!(ctx.found.is_none());
+        assert!(ctx.consider(visible, true, "Spotify".into()));
+        assert_eq!(ctx.found.map(|(window, _)| window), Some(visible));
+    }
+
+    #[test]
+    fn alt_tab_waits_for_metadata_and_never_resumes_a_mute_only_fallback() {
+        let mut st = AltTabState::new(true);
+        for _ in 0..3 {
+            assert_eq!(st.update(true, false, true, false, None, true, false), AltTabAction::None);
+            assert!(st.is_silencing(false));
+            assert!(!st.is_paused_by_alt_tab());
+        }
+        assert_eq!(st.update(true, true, true, false, Some(false), true, false), AltTabAction::None);
+        assert!(!st.is_silencing(true));
+
+        assert_eq!(st.update(true, false, true, false, None, true, false), AltTabAction::None);
+        assert_eq!(st.update(true, false, true, false, Some(true), true, false), AltTabAction::Pause);
+        st.mark_paused();
+        assert_eq!(st.update(true, true, true, false, Some(false), true, false), AltTabAction::Resume);
+
+        st.reset(true);
+        assert_eq!(st.update(true, false, true, false, None, true, false), AltTabAction::None);
+        assert_eq!(st.update(true, false, true, false, Some(false), true, false), AltTabAction::None);
+        assert!(!st.is_silencing(false));
+        assert_eq!(st.update(true, false, true, false, Some(true), true, false), AltTabAction::None);
+    }
+
+    #[test]
+    fn alt_tab_disabled_never_pauses_or_resumes_and_clears_state() {
+        let mut st = AltTabState::new(true);
+        assert_eq!(
+            st.update(false, false, true, false, Some(true), true, false),
+            AltTabAction::None
+        );
+        assert!(!st.is_paused_by_alt_tab());
+
+        // Enable, pause on Alt-Tab, then disable -> resets cleanly.
+        assert_eq!(st.update(true, true, true, false, Some(true), true, false), AltTabAction::None);
+        assert_eq!(st.update(true, false, true, false, Some(true), true, false), AltTabAction::Pause);
+        st.mark_paused();
+        assert!(st.is_paused_by_alt_tab());
+        assert!(st.is_silencing(false));
+        assert_eq!(st.update(false, false, true, false, Some(false), true, false), AltTabAction::None);
+        assert!(!st.is_paused_by_alt_tab());
+        assert!(!st.is_silencing(false));
+    }
+
+    #[test]
+    fn alt_tab_pauses_active_playback_and_resumes_on_focus_return() {
+        let mut st = AltTabState::new(true);
+        // Active in-game playback.
+        assert_eq!(st.update(true, true, true, false, Some(true), true, false), AltTabAction::None);
+
+        // Alt-Tab away while settled -> requests Pause.
+        assert_eq!(st.update(true, false, true, false, Some(true), true, false), AltTabAction::Pause);
+        st.mark_paused();
+        assert!(st.is_paused_by_alt_tab());
+        assert!(st.is_silencing(false));
+
+        // While unfocused and paused, stays silent without double-pausing.
+        assert_eq!(st.update(true, false, true, false, Some(false), true, false), AltTabAction::None);
+        assert!(st.is_paused_by_alt_tab());
+
+        // Focus returns -> stops silencing immediately and requests Resume.
+        assert!(!st.is_silencing(true));
+        assert_eq!(st.update(true, true, true, false, Some(false), true, false), AltTabAction::Resume);
+        st.mark_resume_attempted();
+
+        // Once Spotify reports playing, paused_by_alt_tab clears cleanly.
+        assert_eq!(st.update(true, true, true, false, Some(true), true, false), AltTabAction::None);
+        assert!(!st.is_paused_by_alt_tab());
+    }
+
+    #[test]
+    fn alt_tab_respects_manual_pause_and_manual_resume() {
+        let mut st = AltTabState::new(true);
+        // User manually paused Spotify before Alt-Tabbing.
+        assert_eq!(st.update(true, false, true, false, Some(false), true, false), AltTabAction::None);
+        assert!(!st.is_paused_by_alt_tab());
+        // Even if user hits Play in Spotify while unfocused, do not fight them.
+        assert_eq!(st.update(true, false, true, false, Some(true), true, false), AltTabAction::None);
+        assert!(!st.is_paused_by_alt_tab());
+        // Returning to game does not send any stray Play/Pause command.
+        assert_eq!(st.update(true, true, true, false, Some(false), true, false), AltTabAction::None);
+
+        // Now test manual resume while Alt-Tabbed after auto-pause.
+        assert_eq!(st.update(true, true, true, false, Some(true), true, false), AltTabAction::None);
+        assert_eq!(st.update(true, false, true, false, Some(true), true, false), AltTabAction::Pause);
+        st.mark_paused();
+        // During settle window, Spotify's old playing title does not prematurely clear state.
+        assert_eq!(st.update(true, false, true, false, Some(true), false, false), AltTabAction::None);
+        assert!(st.is_paused_by_alt_tab());
+        // After settle, user manually pressed Play in Spotify -> yield cleanly.
+        assert_eq!(st.update(true, false, true, false, Some(true), true, false), AltTabAction::None);
+        assert!(!st.is_paused_by_alt_tab());
+        // Still unfocused -> do not re-pause.
+        assert_eq!(st.update(true, false, true, false, Some(true), true, false), AltTabAction::None);
+    }
+
+    #[test]
+    fn alt_tab_handles_untuned_gameplay_pause_and_retry_cap() {
+        let mut st = AltTabState::new(true);
+        // Untuned on focus loss -> never pauses.
+        assert_eq!(st.update(true, false, false, false, Some(true), true, false), AltTabAction::None);
+        assert!(!st.is_paused_by_alt_tab());
+
+        // Gameplay already paused or already mod-paused on focus loss -> never double-pauses.
+        assert_eq!(st.update(true, true, true, false, Some(true), true, false), AltTabAction::None);
+        assert_eq!(st.update(true, false, true, true, Some(true), true, false), AltTabAction::None);
+        assert!(!st.is_paused_by_alt_tab());
+        assert_eq!(st.update(true, true, true, false, Some(true), true, false), AltTabAction::None);
+        assert_eq!(st.update(true, false, true, false, Some(true), true, true), AltTabAction::None);
+        assert!(!st.is_paused_by_alt_tab());
+
+        // Focus returns while pause menu is open -> defers resume until gameplay unpauses.
+        assert_eq!(st.update(true, true, true, false, Some(true), true, false), AltTabAction::None);
+        assert_eq!(st.update(true, false, true, false, Some(true), true, false), AltTabAction::Pause);
+        st.mark_paused();
+        assert_eq!(st.update(true, true, true, true, Some(false), true, false), AltTabAction::None);
+        assert!(st.is_paused_by_alt_tab());
+        assert_eq!(st.update(true, true, true, false, Some(false), true, false), AltTabAction::Resume);
+
+        // Retry cap prevents infinite toggling if Spotify refuses to resume.
+        for _ in 0..MAX_RESUME_ATTEMPTS {
+            st.mark_resume_attempted();
+        }
+        assert_eq!(st.update(true, true, true, false, Some(false), true, false), AltTabAction::None);
+        assert!(!st.is_paused_by_alt_tab());
+
+        // Becoming untuned before focus return clears state without resuming.
+        assert_eq!(st.update(true, false, true, false, Some(true), true, false), AltTabAction::Pause);
+        st.mark_paused();
+        assert_eq!(st.update(true, true, false, false, Some(false), true, false), AltTabAction::None);
+        assert!(!st.is_paused_by_alt_tab());
+
+        // A live session may temporarily lack a title on focus return.
+        assert_eq!(st.update(true, true, true, false, Some(true), true, false), AltTabAction::None);
+        assert_eq!(st.update(true, false, true, false, Some(true), true, false), AltTabAction::Pause);
+        st.mark_paused();
+        assert_eq!(st.update(true, true, true, false, None, true, false), AltTabAction::None);
+        assert!(st.is_paused_by_alt_tab());
+        assert_eq!(st.update(true, true, true, false, Some(false), true, false), AltTabAction::Resume);
+        assert!(st.missing_since.is_none());
+        // Missing metadata cannot cause a late resume after the grace period.
+        st.missing_since = Some(Instant::now() - APPCOMMAND_SETTLE);
+        assert_eq!(st.update(true, true, true, false, None, true, false), AltTabAction::None);
+        assert!(!st.is_paused_by_alt_tab());
+        assert_eq!(st.update(true, true, true, false, Some(false), true, false), AltTabAction::None);
     }
 }

@@ -257,7 +257,14 @@ CUSTOM RADIO SETUP (EXPERIMENTAL)
     3. If you hear music from the monitor, mute the monitor or set its
        volume to 0%. Keep Spotify unmuted and set its in-app volume to
        roughly 80-100%.
-    4. Set Source to Spotify and tune the in-game radio to WKTT.
+    4. Set Source to Spotify and tune the in-game radio to WKTT (or enable
+       Headphones Mode to listen on foot and across vehicles in direct stereo).
+       Optional Spotify Alt-Tab Pause pauses Spotify when you switch away from
+       the game and resumes when you return. If playback status is unknown,
+       including in the tray, the trainer mutes Spotify while checking again.
+       The track may keep advancing.
+    5. Open Radio > Custom Radio > Equalizer for a 10-band stereo equalizer
+       with presets (Flat, Bass Boost, Club, Vocal, Night Drive, Treble, Custom).
 
     When you switch away from Spotify or close the game normally, the
     trainer tries to unmute Spotify and reset its Windows volume mixer
@@ -293,7 +300,11 @@ FAVOURITES, ACTIVE EFFECTS AND 11 MENU SECTIONS
                  No Ragdoll, Protections, Movement (Run Speed, Noclip, Jetpack),
                  Camera & HUD (First Person, Free Camera, Hide HUD, Ghost)
   - Character    Switch Jason/Lucia, Play as Nearest NPC, Restore Original
-                 Character, Character Models, Wardrobe (Saved Outfits and
+                 Character, Save Guard While Morphed (blocks morphing during
+                 saves and tries to return on foot before a queued autosave
+                 starts. It cannot delay saves. Return manually before saving),
+                 Character Models,
+                 Wardrobe (Saved Outfits with clipboard share codes and
                  Character Look), Body, Fitness & Stats, Condition,
                  Identity & Profiles. Back up first. Fitness & Stats and Body
                  edits are experimental and can persist in saves.
@@ -314,9 +325,11 @@ FAVOURITES, ACTIVE EFFECTS AND 11 MENU SECTIONS
                  Natural stops controls and keeps current values. Back up
                  first and check a separate save with the trainer disabled.
   - Vehicles     Repair Vehicle, Flip Upright, Spawn Vehicle with Police looks and previews,
-                 Saved Vehicles, Bring, Warp, Lock, No Key Needed, Garage, Customization
-                 (experimental Parts & Liveries and Paint Studio; auto-loads the
-                 current vehicle, Enter applies), Performance & Repair, Speed
+                 Saved Vehicles (clipboard codes, skips unsupported parts),
+                 Bring, Warp, Lock, No Key Needed,
+                 Garage, Customization (experimental Parts & Liveries and Paint Studio with
+                 Live Preview on scroll and Restore Original Paint; auto-loads the
+                 current vehicle, Enter keeps or Back reverts), Performance & Repair, Speed
                  Controls, Vehicle Controls (Autopilot, Engine, Lights, Doors,
                  Hazards, Speedometer), Spawned Vehicles (delete)
                  Call Vehicle from Garage delivers a temporary copy. Your active
@@ -325,25 +338,34 @@ FAVOURITES, ACTIVE EFFECTS AND 11 MENU SECTIONS
                  car and row number before confirming. Removal is permanent
                  and can stop partway through.
   - Teleport     Waypoint, Objective, Known Locations, 10 Saved Positions,
-                 Teleport History, Undo Last Teleport, Teleport Forward,
-                 Forward Distance, Teleport Up 20m, Nuke Waypoint
+                 Teleport History, Undo Last Teleport, Pause-Safe Teleport
+                 (defers teleports triggered while paused until gameplay resumes),
+                 Teleport Forward, Forward Distance, Teleport Up 20m, Nuke Waypoint
                  Waypoint, Objective and Known Locations wait for stable ground.
-                 Stay in the same vehicle or on foot while the destination loads.
+                 Distant trips can take a few seconds. Stay in the same vehicle
+                 or on foot while the destination loads. If no stable ground is
+                 found, you stay where you are.
   - Weapons      Weapon List (130 experimental unique variants; Enter keeps
                  other weapons, Right twice replaces if full), Give Weapons,
-                 Loadouts (presets + save carried base weapons), Infinite Ammo,
-                 No Reload, Incendiary & Explosive Ammo, Weapons Anywhere
+                 Loadouts (presets + save carried base weapons + Undo Last Loadout
+                 on the same character. Retry if the restore is unconfirmed),
+                 Infinite Ammo, No Reload, Incendiary & Explosive Ammo, Weapons Anywhere
   - Police       Clear / +1 / Max / Never Wanted, Instant Escape, Heat,
                  Police Behaviour, Suspect Settings
   - Money        Wallet & Bank, Fill Wallet, No Wallet Limit, Add to Bank,
                  Add Exact Amount to Bank, Fill Bank, Empty Bank.
                  Experimental deposits may fail or disappear after reloading.
-  - World        Weather & Time, Population, Chaos (Riot, Killable Story NPCs,
-                 Ignite Nearby NPCs with 5-100 m range), ESP with Chams
-                 (Experimental), Scene Editor,
-                 Props, Buildings, Story & Missions (Complete Mission is
-                 experimental: save first, confirm twice), Reveal Map
-                 (permanent, confirm twice). Some object and part names
+  - World        Weather & Time (Mission-Safe Weather defers changes during
+                 detected missions and cutscenes, Time of Day,
+                 Hour, Minute, Sync to PC Clock, Date, Time Flow, Freeze Time,
+                 Slow Motion, Rain, Visual Mood & Mood Strength, Distant Lights
+                 Blackout, Sea State, Lightning), Population, Chaos (Riot,
+                 Killable Story NPCs, Ignite Nearby NPCs with 5-100 m range),
+                 ESP with Chams (Experimental), Unlock Nearby Doors
+                 (scripted locks may remain), Scene Editor
+                 (with clipboard share codes), Props, Buildings, Story & Missions
+                 (Complete Mission is experimental: save first, confirm twice),
+                 Reveal Map (permanent, confirm twice). Some object and part names
                  are incomplete. Use Skip Checkpoint once the objective settles.
                  If it changes or the input expires, press again. Auto-Skip
                  Checkpoint on Fail stops sending input when play resumes.
@@ -353,15 +375,23 @@ FAVOURITES, ACTIVE EFFECTS AND 11 MENU SECTIONS
                  Bodyguards, Scenarios, Delete Spawned NPCs
   - Radio        Station, Now Playing, Duration, Find Song, Playback, Stations,
                  Music Library (Saved Tracks, Save Current Track), Custom Radio
-                 (Experimental), Radio On / Off, Radio with Engine Off (on by
-                 default), Jam Style and supported WKTT world stereos
-                 Jam Style pauses the animation while you use the in-game phone.
+                 (Experimental: Local Folder, Spotify Desktop, Headphones Mode,
+                 10-Band Equalizer, Spotify Alt-Tab Pause), Radio On / Off,
+                 Radio with Engine Off (on by default), Jam Style and supported
+                 WKTT world stereos. Jam Style pauses the animation while you use
+                 the in-game phone.
   - Settings     Language (17 built-in), Appearance (Theme, Menu Position,
-                 Menu Scale, Menu Opacity, Button Icons), Input & Controls (Controller, Use Controller
+                 Menu Scale, Menu Opacity, Button Icons, Row Descriptions,
+                 Copy/Import Theme Code), Input & Controls (Controller, Use Controller
                  Now, Alt + Mouse, Gameplay Prompts, First-Time Help), Hotkeys (42 total),
                  Recording & Privacy (Streamer Mode, Clean Recording Mode),
                  About, Turn Off All Cheats, Reset Everything, Unload MKTrainerVI
                  (plus an Update row when a newer GitHub release is detected)
+
+Share codes
+  Vehicle, outfit and scene codes include saved names. Scene codes also include
+  in-game object positions. Check names before sharing. Copying a code puts it
+  on your clipboard. The trainer does not post it for you.
 
 FAQ
   Which potential fixes still need in-game confirmation?

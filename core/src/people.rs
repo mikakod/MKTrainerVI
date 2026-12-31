@@ -1177,17 +1177,31 @@ fn bury_dead() {
 }
 
 pub fn give_one(g: &Game, w: u32, preset: u32, last: u64) -> Option<u64> {
+    give_one_for(g, None, w, preset, last)
+}
+
+pub(crate) fn give_one_for(g: &Game, expected: Option<[u64; 2]>, w: u32, preset: u32, last: u64) -> Option<u64> {
     let r = crate::scriptspawn::run_task(g, has_int_task, INT_TASK, GIVE_WEAPON, move |token| {
-        let me = native(PLAYER_PED_ID, &[]).map_or([0, 0], |r| [r[0], r[1]]);
-        vec![me[0], me[1], 0, 0, u64::from(w) | u64::from(preset) << 32, 0xffff_ffff_0000_0002, h("default") << 32, last, 0, u64::from(token)]
+        let me = native(PLAYER_PED_ID, &[]).map(|r| [r[0], r[1]])?;
+        if expected.is_some_and(|p| p != me || !ped_exists(p)) {
+            return None;
+        }
+        Some(vec![me[0], me[1], 0, 0, u64::from(w) | u64::from(preset) << 32, 0xffff_ffff_0000_0002, h("default") << 32, last, 0, u64::from(token)])
     });
     log!("people: give {w:08x} preset {preset:08x} -> {:x?}", r.map(|x| x.0));
     r.map(|x| x.0[0])
 }
 
 pub fn equip(w: u32) -> Option<()> {
+    equip_for(None, w)
+}
+
+pub(crate) fn equip_for(expected: Option<[u64; 2]>, w: u32) -> Option<()> {
     crate::scriptthread::call_if_pending(move || {
         let me = native(PLAYER_PED_ID, &[]).filter(|r| ped_exists([r[0], r[1]]))?;
+        if expected.is_some_and(|p| p != [me[0], me[1]]) {
+            return None;
+        }
         native(SET_CURRENT_PED_WEAPON, &[me[0], me[1], u64::from(w), 1, 0, 0, 0, 4]).map(|_| ())
     })
     .flatten()

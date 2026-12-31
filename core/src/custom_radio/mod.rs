@@ -5,11 +5,21 @@
 //! through our 3D spatial DSP) or controls Spotify Desktop (via `WM_APPCOMMAND`
 //! + Windows Core Audio session volume).
 
+pub mod eq;
 pub mod headbang;
 pub mod local_player;
 pub mod spatial;
 pub mod spotify;
 pub mod station_hook;
+
+#[allow(unused_imports)]
+pub use eq::{
+    BAND_FREQS_HZ, BAND_LABELS, EqPreset, Equalizer, MAX_GAIN_DB, MIN_GAIN_DB, NUM_BANDS,
+    eq_band_db, eq_band_line, eq_band_slider, eq_bands, eq_bands_csv, eq_is_active, eq_is_flat,
+    eq_preset, eq_preset_idx, eq_preset_line, eq_summary, format_bands_csv, parse_bands_csv,
+    reset_eq, set_eq_band_db, set_eq_bands_custom, set_eq_preset, set_eq_preset_idx,
+    step_eq_band, step_eq_preset,
+};
 
 use crate::custom_radio::local_player::LocalPlayer;
 use crate::custom_radio::spatial::SpatialParams;
@@ -44,10 +54,13 @@ pub static VOLUME: AtomicU8 = AtomicU8::new(100); // 0..=100
 pub static SHUFFLE: AtomicBool = AtomicBool::new(true);
 pub static SUBFOLDERS: AtomicBool = AtomicBool::new(false);
 pub static SPATIAL_ON: AtomicBool = AtomicBool::new(true);
+/// Portable on-foot headphones mode: plays Custom Radio directly in stereo regardless of vehicle/WKTT.
+pub static HEADPHONES: AtomicBool = AtomicBool::new(false);
 /// In-car jam animation style (`headbang::JamStyle`), default Generic.
 pub static JAM_STYLE: AtomicU8 = AtomicU8::new(headbang::JamStyle::Generic as u8);
 
 static TUNED: AtomicBool = AtomicBool::new(false);
+static HEADPHONES_DRIVING: AtomicBool = AtomicBool::new(false);
 static REPEAT: AtomicBool = AtomicBool::new(false);
 static FOLDER: Mutex<String> = Mutex::new(String::new());
 static LOCAL: Mutex<Option<LocalPlayer>> = Mutex::new(None);
@@ -158,6 +171,7 @@ pub fn step_mode(fwd: bool) -> String {
 
 pub fn set_mode(m: SourceMode) {
     MODE.store(m as u8, Ordering::Relaxed);
+    HEADPHONES_DRIVING.store(false, Ordering::Relaxed);
     match m {
         SourceMode::Off => {
             TUNED.store(false, Ordering::Relaxed);
@@ -214,6 +228,55 @@ pub fn toggle_spatial() -> String {
     SPATIAL_ON.store(v, Ordering::Relaxed);
     crate::settings::save();
     spatial_line()
+}
+
+pub fn headphones_mode() -> bool {
+    HEADPHONES.load(Ordering::Relaxed)
+}
+
+/// Enables or disables Portable / On-Foot Headphones Mode.
+/// Turning it OFF immediately stops playback if it was only driven by Headphones Mode.
+pub fn set_headphones_mode(on: bool) {
+    let prev = HEADPHONES.swap(on, Ordering::Relaxed);
+    if prev && !on && HEADPHONES_DRIVING.swap(false, Ordering::Relaxed) {
+        TUNED.store(false, Ordering::Relaxed);
+        headbang::stop();
+        let vol = VOLUME.load(Ordering::Relaxed) as f32 / 100.0;
+        match mode() {
+            SourceMode::Local => {
+                if let Some(p) = LOCAL.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+                    p.update_spatial(SpatialParams::SILENT);
+                    p.set_playing(false);
+                }
+            }
+            SourceMode::Spotify => {
+                spotify::stop_playback_if_running(vol);
+            }
+            SourceMode::Off => {}
+        }
+    }
+}
+
+pub fn toggle_headphones() -> String {
+    let next = !headphones_mode();
+    set_headphones_mode(next);
+    crate::settings::save();
+    headphones_line()
+}
+
+pub fn spotify_alt_tab_pause() -> bool {
+    spotify::spotify_alt_tab_pause()
+}
+
+pub fn set_spotify_alt_tab_pause(on: bool) {
+    spotify::set_spotify_alt_tab_pause(on);
+}
+
+pub fn toggle_spotify_alt_tab_pause() -> String {
+    let next = !spotify_alt_tab_pause();
+    set_spotify_alt_tab_pause(next);
+    crate::settings::save();
+    spotify_alt_tab_pause_line()
 }
 
 
@@ -513,6 +576,73 @@ fn is_audio_playing(want_play: bool) -> bool {
     }
 }
 
+fn radio_power_on() -> bool {
+    crate::lang::english(|| crate::radio::on_line() == "on")
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PlaybackResolution {
+    pub want_play: bool,
+    pub direct_stereo: bool,
+    pub spatial_params: SpatialParams,
+    pub driven_by_headphones: bool,
+}
+
+/// Resolves effective playback and spatial DSP parameters combining native WKTT / world
+/// emitter state with Portable Headphones Mode and global Radio On/Off power state.
+pub(crate) fn resolve_playback(
+    mode: SourceMode,
+    headphones: bool,
+    radio_power: bool,
+    spatial_on: bool,
+    native_want_play: bool,
+    native_direct_stereo: bool,
+    native_spatial: SpatialParams,
+) -> PlaybackResolution {
+    if mode == SourceMode::Off {
+        return PlaybackResolution {
+            want_play: false,
+            direct_stereo: false,
+            spatial_params: SpatialParams::SILENT,
+            driven_by_headphones: false,
+        };
+    }
+    if headphones {
+        if !radio_power {
+            return PlaybackResolution {
+                want_play: false,
+                direct_stereo: false,
+                spatial_params: SpatialParams::SILENT,
+                driven_by_headphones: false,
+            };
+        }
+        let mut direct = SpatialParams::DIRECT;
+        if native_want_play {
+            direct.mode |=
+                native_spatial.mode & (spatial::MODE_DIALOGUE | spatial::MODE_CINEMATIC);
+        }
+        return PlaybackResolution {
+            want_play: true,
+            direct_stereo: true,
+            spatial_params: direct,
+            driven_by_headphones: !native_want_play,
+        };
+    }
+    let eff_params = if !native_want_play {
+        SpatialParams::SILENT
+    } else if !spatial_on || native_direct_stereo {
+        SpatialParams::DIRECT
+    } else {
+        native_spatial
+    };
+    PlaybackResolution {
+        want_play: native_want_play,
+        direct_stereo: native_direct_stereo,
+        spatial_params: eff_params,
+        driven_by_headphones: false,
+    }
+}
+
 /// Called periodically from `radio::tick()` (~16 Hz) with live playback/spatial state.
 /// Must remain non-blocking (zero OS/COM calls) because it runs on the game script thread.
 pub fn tick(
@@ -526,38 +656,43 @@ pub fn tick(
     LAST_TICK_MS.store(now_ms(), Ordering::Relaxed);
     let m = mode();
     if m == SourceMode::Off {
+        HEADPHONES_DRIVING.store(false, Ordering::Relaxed);
         headbang::tick(false, ped, None);
         return;
     }
 
-    let unpaused = WAS_PAUSED.swap(false, Ordering::Relaxed) && !is_gameplay_paused();
+    let paused = is_gameplay_paused();
+    let unpaused = WAS_PAUSED.swap(false, Ordering::Relaxed) && !paused;
     station_hook::ensure_installed();
-    TUNED.store(want_play, Ordering::Relaxed);
+
+    let res = resolve_playback(
+        m,
+        headphones_mode(),
+        radio_power_on(),
+        SPATIAL_ON.load(Ordering::Relaxed),
+        want_play,
+        direct_stereo,
+        spatial_params,
+    );
+    HEADPHONES_DRIVING.store(res.driven_by_headphones, Ordering::Relaxed);
+    TUNED.store(res.want_play, Ordering::Relaxed);
 
     let vol = VOLUME.load(Ordering::Relaxed) as f32 / 100.0;
-    let spatial = SPATIAL_ON.load(Ordering::Relaxed);
-    let eff_params = if !want_play {
-        SpatialParams::SILENT
-    } else if !spatial || direct_stereo {
-        SpatialParams::DIRECT
-    } else {
-        spatial_params
-    };
 
     match m {
         SourceMode::Local => {
             ensure_local_player();
             if let Some(p) = LOCAL.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
-                p.update_spatial(eff_params);
+                p.update_spatial(res.spatial_params);
                 p.set_volume(vol);
-                p.set_playing(want_play);
+                p.set_playing(res.want_play);
                 if unpaused {
                     p.notify_wake();
                 }
             }
         }
         SourceMode::Spotify => {
-            spotify::push_state(want_play, direct_stereo, eff_params, vol);
+            spotify::push_state(res.want_play, res.direct_stereo, res.spatial_params, vol);
             if unpaused {
                 spotify::notify_wake();
             }
@@ -566,11 +701,12 @@ pub fn tick(
     }
 
 
-    headbang::tick(in_vehicle && is_audio_playing(want_play), ped, veh);
+    headbang::tick(in_vehicle && !paused && is_audio_playing(res.want_play), ped, veh);
 }
 
 pub fn shutdown() {
     TUNED.store(false, Ordering::Relaxed);
+    HEADPHONES_DRIVING.store(false, Ordering::Relaxed);
     let hwnd = PICKER_HWND.swap(0, Ordering::AcqRel);
     if hwnd != 0 {
         unsafe {
@@ -604,7 +740,7 @@ pub fn mode_line() -> String {
         SourceMode::Spotify => "Spotify",
     };
     let mut line = format!("{}: {val}", tr("Source"));
-    if source != SourceMode::Off && !TUNED.load(Ordering::Relaxed) {
+    if source != SourceMode::Off && !TUNED.load(Ordering::Relaxed) && !headphones_mode() {
         line.push_str(" - ");
         line.push_str(tr("WKTT inactive"));
     }
@@ -652,6 +788,16 @@ pub fn spatial_line() -> String {
     format!("{}: {val}", tr("Spatial Audio"))
 }
 
+pub fn headphones_line() -> String {
+    let val = if headphones_mode() { tr("On") } else { tr("Off") };
+    format!("{}: {val}", tr("Headphones Mode"))
+}
+
+pub fn spotify_alt_tab_pause_line() -> String {
+    let val = if spotify_alt_tab_pause() { tr("On") } else { tr("Off") };
+    format!("{}: {val}", tr("Spotify Alt-Tab Pause"))
+}
+
 
 pub fn jam_style() -> headbang::JamStyle {
     headbang::JamStyle::from_u8(JAM_STYLE.load(Ordering::Relaxed))
@@ -674,7 +820,7 @@ pub fn jam_line() -> String {
 
 pub fn to_settings() -> String {
     format!(
-        "custom_radio_mode={}\ncustom_radio_volume={}\ncustom_radio_shuffle={}\ncustom_radio_subfolders={}\ncustom_radio_spatial={}\ncustom_radio_jam={}\ncustom_radio_folder={}\n",
+        "custom_radio_mode={}\ncustom_radio_volume={}\ncustom_radio_shuffle={}\ncustom_radio_subfolders={}\ncustom_radio_spatial={}\ncustom_radio_jam={}\ncustom_radio_folder={}\ncustom_radio_headphones={}\ncustom_radio_eq_preset={}\ncustom_radio_eq_bands={}\ncustom_radio_spotify_alt_tab_pause={}\n",
         MODE.load(Ordering::Relaxed),
         VOLUME.load(Ordering::Relaxed),
         u8::from(SHUFFLE.load(Ordering::Relaxed)),
@@ -682,6 +828,10 @@ pub fn to_settings() -> String {
         u8::from(SPATIAL_ON.load(Ordering::Relaxed)),
         JAM_STYLE.load(Ordering::Relaxed),
         folder_setting(),
+        u8::from(HEADPHONES.load(Ordering::Relaxed)),
+        eq::eq_preset_idx(),
+        eq::eq_bands_csv(),
+        u8::from(spotify::spotify_alt_tab_pause()),
     )
 }
 
@@ -706,5 +856,163 @@ pub fn from_settings(get: &dyn Fn(&str) -> Option<String>) {
     }
     if let Some(v) = get("custom_radio_folder") {
         set_folder(v);
+    }
+    HEADPHONES.store(
+        get("custom_radio_headphones").and_then(|s| s.parse::<u8>().ok()).is_some_and(|v| v != 0),
+        Ordering::Relaxed,
+    );
+    let preset_raw = get("custom_radio_eq_preset").or_else(|| get("eq_preset"));
+    let bands_raw = get("custom_radio_eq_bands").or_else(|| get("eq_bands"));
+    eq::apply_eq_settings(preset_raw.as_deref(), bands_raw.as_deref());
+    spotify::ALT_TAB_PAUSE.store(
+        get("custom_radio_spotify_alt_tab_pause")
+            .and_then(|s| s.parse::<u8>().ok())
+            .is_some_and(|v| v != 0),
+        Ordering::Relaxed,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::custom_radio::spatial::{MODE_DIALOGUE, StereoGain};
+
+    #[test]
+    fn headphones_mode_plays_direct_stereo_on_foot_and_across_vehicle_transitions() {
+        let exterior = SpatialParams {
+            gain: StereoGain { left: 0.35, right: 0.2 },
+            mode: 0,
+            cutoff_hz: 3200.0,
+            stereo_width: 0.1,
+            bass_cut: StereoGain::UNITY,
+        };
+
+        // Headphones OFF: follows native WKTT / 3D exterior rules unchanged.
+        let off_idle = resolve_playback(SourceMode::Local, false, true, true, false, false, SpatialParams::SILENT);
+        assert!(!off_idle.want_play);
+        assert_eq!(off_idle.spatial_params, SpatialParams::SILENT);
+        assert!(!off_idle.driven_by_headphones);
+
+        let off_ext = resolve_playback(SourceMode::Local, false, true, true, true, false, exterior);
+        assert!(off_ext.want_play);
+        assert!(!off_ext.direct_stereo);
+        assert_eq!(off_ext.spatial_params, exterior);
+
+        // Headphones ON + on foot (not tuned to WKTT): plays DIRECT stereo for both Local and Spotify.
+        for src in [SourceMode::Local, SourceMode::Spotify] {
+            let on_foot = resolve_playback(src, true, true, true, false, false, SpatialParams::SILENT);
+            assert!(on_foot.want_play);
+            assert!(on_foot.direct_stereo);
+            assert_eq!(on_foot.spatial_params, SpatialParams::DIRECT);
+            assert!(on_foot.driven_by_headphones);
+        }
+
+        // Headphones ON near exterior 3D boombox: keeps DIRECT stereo instead of attenuated 3D.
+        let near_boombox = resolve_playback(SourceMode::Local, true, true, true, true, false, exterior);
+        assert!(near_boombox.want_play);
+        assert!(near_boombox.direct_stereo);
+        assert_eq!(near_boombox.spatial_params, SpatialParams::DIRECT);
+        assert!(!near_boombox.driven_by_headphones);
+
+        // Headphones ON across vehicle boarding -> seated (non-WKTT) -> seated (WKTT) -> exiting -> on foot:
+        let transitions = [
+            (false, false, SpatialParams::SILENT), // on foot
+            (false, true, SpatialParams::SILENT),  // seated in car with non-WKTT station
+            (true, true, SpatialParams::DIRECT),   // seated in car with WKTT
+            (false, false, SpatialParams::SILENT), // exited car back to on foot
+        ];
+        for (nat_play, nat_dir, nat_sp) in transitions {
+            let r = resolve_playback(SourceMode::Local, true, true, true, nat_play, nat_dir, nat_sp);
+            assert!(r.want_play);
+            assert!(r.direct_stereo);
+            assert_eq!(r.spatial_params, SpatialParams::DIRECT);
+        }
+
+        // Preserves dialogue ducking flag if native WKTT is active.
+        let mut ducked = SpatialParams::DIRECT;
+        ducked.mode |= MODE_DIALOGUE;
+        let r_duck = resolve_playback(SourceMode::Local, true, true, true, true, true, ducked);
+        assert_eq!(r_duck.spatial_params.mode & MODE_DIALOGUE, MODE_DIALOGUE);
+
+        // Respects Radio On/Off power OFF and SourceMode::Off even when Headphones is ON.
+        let power_off = resolve_playback(SourceMode::Local, true, false, true, false, false, SpatialParams::SILENT);
+        assert!(!power_off.want_play);
+        assert_eq!(power_off.spatial_params, SpatialParams::SILENT);
+
+        let source_off = resolve_playback(SourceMode::Off, true, true, true, false, false, SpatialParams::SILENT);
+        assert!(!source_off.want_play);
+        assert_eq!(source_off.spatial_params, SpatialParams::SILENT);
+    }
+
+    #[test]
+    fn custom_curve_survives_restart_with_a_builtin_preset_selected() {
+        let _lock = crate::active_effects::TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let original = to_settings();
+        let restore = |settings: &str| {
+            from_settings(&|k| {
+                settings.lines().find_map(|l| l.strip_prefix(k)?.strip_prefix('=').map(str::to_string))
+            });
+        };
+        let custom = [2, -3, 5, 0, 0, 1, -2, 4, 0, 6];
+        for preset in [EqPreset::Flat, EqPreset::BassBoost] {
+            eq::set_eq_bands_custom(custom);
+            eq::set_eq_preset(preset);
+            let saved = to_settings();
+            eq::apply_eq_settings(None, None);
+            restore(&saved);
+            assert_eq!(eq::eq_preset(), preset);
+            assert_eq!(eq::eq_bands(), preset.gains().unwrap());
+            eq::set_eq_preset(EqPreset::Custom);
+            assert_eq!(eq::eq_bands(), custom);
+        }
+        restore(&original);
+    }
+
+    #[test]
+    fn headphones_toggle_off_clears_driven_state_and_settings_roundtrip() {
+        let _lock = crate::active_effects::TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let prev_hp = HEADPHONES.load(Ordering::Relaxed);
+        let prev_at = spotify::ALT_TAB_PAUSE.load(Ordering::Relaxed);
+        let prev_preset = eq::eq_preset();
+        let prev_custom = eq::eq_bands_csv();
+
+        // Turning headphones OFF clears TUNED and HEADPHONES_DRIVING cleanly.
+        HEADPHONES.store(true, Ordering::Relaxed);
+        HEADPHONES_DRIVING.store(true, Ordering::Relaxed);
+        TUNED.store(true, Ordering::Relaxed);
+        set_headphones_mode(false);
+        assert!(!headphones_mode());
+        assert!(!HEADPHONES_DRIVING.load(Ordering::Relaxed));
+        assert!(!TUNED.load(Ordering::Relaxed));
+
+        // Round-trip settings serialization for headphones, EQ, and Alt-Tab pause.
+        HEADPHONES.store(true, Ordering::Relaxed);
+        spotify::ALT_TAB_PAUSE.store(true, Ordering::Relaxed);
+        let custom = [4, 3, 1, 0, -1, 0, 2, 3, 2, 1];
+        eq::set_eq_bands_custom(custom);
+        let saved = to_settings();
+        assert!(saved.contains("custom_radio_headphones=1\n"));
+        assert!(saved.contains("custom_radio_eq_preset=6\n"));
+        assert!(saved.contains("custom_radio_eq_bands=4,3,1,0,-1,0,2,3,2,1\n"));
+        assert!(saved.contains("custom_radio_spotify_alt_tab_pause=1\n"));
+
+        // Reset in-memory values and restore from serialized text.
+        HEADPHONES.store(false, Ordering::Relaxed);
+        spotify::ALT_TAB_PAUSE.store(false, Ordering::Relaxed);
+        let _ = eq::reset_eq();
+        from_settings(&|k| {
+            saved
+                .lines()
+                .find_map(|l| l.strip_prefix(k)?.strip_prefix('=').map(str::to_string))
+        });
+        assert!(headphones_mode());
+        assert!(spotify_alt_tab_pause());
+        assert_eq!(eq::eq_preset(), EqPreset::Custom);
+        assert_eq!(eq::eq_bands(), custom);
+
+        // Restore original test environment.
+        HEADPHONES.store(prev_hp, Ordering::Relaxed);
+        spotify::ALT_TAB_PAUSE.store(prev_at, Ordering::Relaxed);
+        eq::apply_eq_settings(Some(prev_preset.key()), Some(&prev_custom));
     }
 }

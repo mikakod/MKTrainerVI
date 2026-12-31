@@ -817,6 +817,47 @@ impl Editor {
                 self.refresh(slot);
                 return Ok(tr("Scene renamed").into());
             }
+            Command::CopyCode => {
+                self.confirm = None;
+                let (name, rows) = read_slot(self.slot)?;
+                let shared = crate::share::SharedScene {
+                    name,
+                    objects: rows
+                        .into_iter()
+                        .map(|(model, p)| crate::share::SharedSceneObject {
+                            model,
+                            pos: p.pos,
+                            rot: p.rot,
+                            frozen: p.frozen,
+                        })
+                        .collect(),
+                };
+                let code = crate::share::encode_scene(&shared).map_err(|e| e.message_key())?;
+                crate::share::copy_to_clipboard(&code).map_err(|e| e.message_key())?;
+                return Ok(tr("Share code copied to clipboard").into());
+            }
+            Command::ImportCode => {
+                const IMPORT_CONFIRM: usize = 9991;
+                let raw = crate::share::read_from_clipboard().map_err(|e| e.message_key())?;
+                let sc = crate::share::decode_scene(&raw).map_err(|e| e.message_key())?;
+                let armed = self
+                    .confirm
+                    .take()
+                    .is_some_and(|(a, k, t)| a == IMPORT_CONFIRM && k == self.slot && t.elapsed().as_secs() < 3);
+                if !armed && path(self.slot)?.try_exists().map_err(|_| FILE_ERROR)? {
+                    self.confirm = Some((IMPORT_CONFIRM, self.slot, Instant::now()));
+                    return Ok(tr("Press again to overwrite the saved scene").into());
+                }
+                let rows = sc
+                    .objects
+                    .into_iter()
+                    .map(|o| (o.model, Pose { pos: o.pos, rot: o.rot, frozen: o.frozen }));
+                let s = encode(&sc.name, rows);
+                decode(&s)?;
+                crate::settings::replace_text(&path(self.slot)?, &s).map_err(|_| FILE_ERROR)?;
+                self.refresh(self.slot);
+                return Ok(tr("Scene code imported").into());
+            }
             Command::Action(i, f) => (i, f),
         };
         if i == 266 {
@@ -1121,6 +1162,8 @@ pub enum Command {
     Action(usize, bool),
     Add(u64, String),
     Name(usize, String),
+    CopyCode,
+    ImportCode,
 }
 pub fn submit(g: &Game, cmd: Command) -> String {
     if matches!(cmd, Command::Action(263, _)) {

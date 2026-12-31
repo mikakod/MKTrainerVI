@@ -316,16 +316,48 @@ pub fn fix_car(g: &Game, veh: u64) -> bool {
     .unwrap_or(false)
 }
 
+pub(crate) fn read_time_on_script_thread() -> Option<(i32, i32, i32)> {
+    let h = native(GET_CLOCK_HOURS, &[])?[0] as i32;
+    let m = native(GET_CLOCK_MINUTES, &[])?[0] as i32;
+    let s = native(GET_CLOCK_SECONDS, &[])?[0] as i32;
+    ((0..24).contains(&h) && (0..60).contains(&m) && (0..60).contains(&s)).then_some((h, m, s))
+}
+
 pub fn read_time() -> Option<(i32, i32, i32)> {
-    crate::scriptthread::call(|| {
-        use crate::scriptthread::native;
-        let h = native(GET_CLOCK_HOURS, &[])?[0] as i32;
-        let m = native(GET_CLOCK_MINUTES, &[])?[0] as i32;
-        let s = native(GET_CLOCK_SECONDS, &[])?[0] as i32;
-        Some((h, m, s))
-    })
-    .flatten()
-    .filter(|&(h, m, s)| (0..24).contains(&h) && (0..60).contains(&m) && (0..60).contains(&s))
+    crate::scriptthread::call(read_time_on_script_thread).flatten()
+}
+
+pub fn read_hm() -> Option<(i32, i32)> {
+    read_time().map(|(h, m, _)| (h, m))
+}
+
+pub(crate) fn set_time_on_script_thread(hour: i32, minute: i32, second: i32) -> bool {
+    let hour = hour.rem_euclid(24);
+    let minute = minute.rem_euclid(60);
+    let second = second.rem_euclid(60);
+    native(SET_CLOCK_TIME, &[hour as u32 as u64, minute as u32 as u64, second as u32 as u64, 0]).is_some()
+}
+
+pub fn format_hm(hour: i32, minute: i32) -> String {
+    format!("{:02}:{:02}", hour.rem_euclid(24), minute.rem_euclid(60))
+}
+
+pub fn step_hour_value(hour: i32, fwd: bool) -> i32 {
+    (hour + if fwd { 1 } else { -1 }).rem_euclid(24)
+}
+
+/// Steps a minute value forward or back by `step` minutes (clamped to `1..=30`),
+/// snapping cleanly onto the `step`-minute grid and wrapping across `0..60`.
+pub fn step_minute_value(minute: i32, fwd: bool, step: i32) -> i32 {
+    let m = minute.rem_euclid(60);
+    let s = step.clamp(1, 30);
+    if fwd {
+        ((m / s) * s + s).rem_euclid(60)
+    } else if m % s == 0 {
+        (m - s).rem_euclid(60)
+    } else {
+        (m / s) * s
+    }
 }
 
 pub fn set_time_hms(g: &Game, hour: i32, minute: i32, second: i32) {
@@ -342,8 +374,26 @@ pub fn set_time_hms(g: &Game, hour: i32, minute: i32, second: i32) {
     });
 }
 
+pub fn set_hm(g: &Game, hour: i32, minute: i32) {
+    set_time_hms(g, hour, minute, 0);
+}
+
 pub fn set_time(g: &Game, hour: i32) {
     set_time_hms(g, hour, 0, 0);
+}
+
+pub fn step_hour(g: &Game, fwd: bool) -> Option<(i32, i32)> {
+    let (h, m) = read_hm()?;
+    let next = step_hour_value(h, fwd);
+    set_time_hms(g, next, m, 0);
+    Some((next, m))
+}
+
+pub fn step_minute(g: &Game, fwd: bool, step: i32) -> Option<(i32, i32)> {
+    let (h, m) = read_hm()?;
+    let next = step_minute_value(m, fwd, step);
+    set_time_hms(g, h, next, 0);
+    Some((h, next))
 }
 
 pub fn tick(g: &Game) {
@@ -382,5 +432,34 @@ mod tests {
         assert!(!partner_z_ok(-100.1));
         assert!(!partner_z_ok(2000.1));
         assert!(!partner_z_ok(f32::NAN));
+    }
+
+    #[test]
+    fn clock_math_wraps_and_formats_cleanly() {
+        assert_eq!(format_hm(0, 0), "00:00");
+        assert_eq!(format_hm(7, 5), "07:05");
+        assert_eq!(format_hm(23, 59), "23:59");
+        assert_eq!(format_hm(-1, -5), "23:55");
+        assert_eq!(format_hm(24, 60), "00:00");
+
+        assert_eq!(step_hour_value(23, true), 0);
+        assert_eq!(step_hour_value(0, false), 23);
+        assert_eq!(step_hour_value(12, true), 13);
+        assert_eq!(step_hour_value(12, false), 11);
+
+        // 5-minute steps snap cleanly onto the 5-minute grid and wrap 0 <-> 55.
+        assert_eq!(step_minute_value(0, true, 5), 5);
+        assert_eq!(step_minute_value(0, false, 5), 55);
+        assert_eq!(step_minute_value(55, true, 5), 0);
+        assert_eq!(step_minute_value(59, true, 5), 0);
+        assert_eq!(step_minute_value(59, false, 5), 55);
+        assert_eq!(step_minute_value(13, true, 5), 15);
+        assert_eq!(step_minute_value(13, false, 5), 10);
+        assert_eq!(step_minute_value(15, false, 5), 10);
+
+        // 1-minute steps wrap 0 <-> 59.
+        assert_eq!(step_minute_value(0, false, 1), 59);
+        assert_eq!(step_minute_value(59, true, 1), 0);
+        assert_eq!(step_minute_value(42, true, 1), 43);
     }
 }

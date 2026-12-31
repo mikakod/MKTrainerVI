@@ -1,5 +1,6 @@
 
 use std::cell::Cell;
+#[cfg(not(test))]
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub struct Lang {
@@ -12,14 +13,33 @@ pub struct Lang {
 
 include!(concat!(env!("OUT_DIR"), "/lang_data.rs"));
 
+#[cfg(not(test))]
 static CUR: AtomicUsize = AtomicUsize::new(0);
 
 thread_local! {
     static ENGLISH: Cell<bool> = const { Cell::new(false) };
+    // Parallel UI tests can render different languages at the same time.
+    // In the game the menu, workers and renderer share the atomic selection.
+    #[cfg(test)]
+    static TEST_LANGUAGE: Cell<usize> = const { Cell::new(0) };
+}
+
+fn language_index() -> usize {
+    #[cfg(test)]
+    { TEST_LANGUAGE.get() }
+    #[cfg(not(test))]
+    { CUR.load(Ordering::Relaxed) }
+}
+
+fn select_language(index: usize) {
+    #[cfg(test)]
+    TEST_LANGUAGE.set(index);
+    #[cfg(not(test))]
+    CUR.store(index, Ordering::Relaxed);
 }
 
 fn cur() -> Option<&'static Lang> {
-    if ENGLISH.with(Cell::get) { None } else { CUR.load(Ordering::Relaxed).checked_sub(1).and_then(|k| LANGS.get(k)) }
+    if ENGLISH.with(Cell::get) { None } else { language_index().checked_sub(1).and_then(|k| LANGS.get(k)) }
 }
 
 pub fn tr(s: &'static str) -> &'static str {
@@ -56,7 +76,7 @@ pub fn code() -> &'static str {
 }
 
 pub fn set_code(code: &str) {
-    CUR.store(LANGS.iter().position(|l| l.code.eq_ignore_ascii_case(code)).map_or(0, |k| k + 1), Ordering::Relaxed);
+    select_language(LANGS.iter().position(|l| l.code.eq_ignore_ascii_case(code)).map_or(0, |k| k + 1));
 }
 
 const GET_CURRENT_LANGUAGE: u64 = 0x397C_A033_246E_825A;
@@ -174,19 +194,30 @@ fn pick(prefs: &[String], codes: &[&'static str]) -> &'static str {
 }
 
 pub fn slider() -> (usize, usize) {
-    (CUR.load(Ordering::Relaxed), LANGS.len() + 1)
+    (language_index(), LANGS.len() + 1)
 }
 
 pub fn step(fwd: bool) -> String {
     let n = LANGS.len() + 1;
-    let k = CUR.load(Ordering::Relaxed);
-    CUR.store(if fwd { (k + 1) % n } else { (k + n - 1) % n }, Ordering::Relaxed);
+    let k = language_index();
+    select_language(if fwd { (k + 1) % n } else { (k + n - 1) % n });
     format!("{}: {}", tr("Language"), name())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rtl_render_does_not_change_other_tests_language() {
+        let Some(ar) = LANGS.iter().find(|l| l.code == "ar") else { return };
+        let before = code();
+        set_code(ar.code);
+        assert!(rtl());
+        assert_eq!(std::thread::spawn(code).join().unwrap(), "en");
+        assert_eq!(code(), "ar");
+        set_code(before);
+    }
 
     #[test]
     fn baked_languages_are_searchable() {

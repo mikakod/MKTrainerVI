@@ -128,7 +128,7 @@ fn create(g: &Game, cell0: impl FnOnce() -> u64 + Send + 'static, pos: [f32; 3],
     })
 }
 
-pub fn run_task(g: &Game, want: fn() -> bool, ty: u64, id: u64, cells: impl FnOnce(u32) -> Vec<u64> + Send + 'static) -> Option<([u64; 2], u64)> {
+pub fn run_task<C: Into<Option<Vec<u64>>>>(g: &Game, want: fn() -> bool, ty: u64, id: u64, cells: impl FnOnce(u32) -> C + Send + 'static) -> Option<([u64; 2], u64)> {
     let base = g.base;
     BASE.store(base, std::sync::atomic::Ordering::Relaxed);
     let started = st::call_in(0, want, Duration::from_secs(5), move || {
@@ -136,7 +136,8 @@ pub fn run_task(g: &Game, want: fn() -> bool, ty: u64, id: u64, cells: impl FnOn
         if token == 0 {
             return Err("no such task type in this script program");
         }
-        let c = cells(token);
+        // The target may have changed while waiting for the script thread.
+        let c = cells(token).into().ok_or("task cancelled before dispatch")?;
         let task = native(id, &c).ok_or("command not bound")?[0];
         if read::<u64>(task).is_none() {
             return Err("the create command gave no task");

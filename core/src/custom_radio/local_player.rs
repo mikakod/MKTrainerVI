@@ -464,7 +464,7 @@ fn player_thread(shared: Arc<Shared>) {
         LocalQueue::new(tracks, shared.shuffle.load(Ordering::Relaxed))
     };
 
-    let mut dsp = SpatialProcessor::new(SpatialSettings::default());
+    let mut dsp = SpatialProcessor::with_global_eq(SpatialSettings::default(), SAMPLE_RATE as f32);
     let mut wave = WaveOut::open();
     if wave.is_none() {
         log!("custom_radio: WaveOut::open failed on local player startup");

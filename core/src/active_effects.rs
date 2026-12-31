@@ -19,7 +19,10 @@ pub(crate) enum Effect {
     Toggle(usize),
     Weather,
     TimeFlow,
+    SyncPcClock,
     Rain,
+    VisualMood,
+    Blackout,
     SeaState,
     WantedDifficulty,
     RandomCopsOff,
@@ -38,6 +41,8 @@ pub(crate) enum Effect {
     GuardsNoClothes,
     ProfileControl(usize),
     TrainingControl(usize, usize),
+    HeadphonesMode,
+    Equalizer,
 }
 
 const QOL_MASK: u64 = (1 << crate::toggles::SKIP)
@@ -50,7 +55,8 @@ const QOL_MASK: u64 = (1 << crate::toggles::SKIP)
 /// Pure UI / quality-of-life toggles that remain listed in Active Effects for
 /// inspection, but are kept intact by "Turn Off All Cheats" (cleared by Reset Everything).
 pub(crate) fn is_qol(effect: Effect) -> bool {
-    matches!(effect, Effect::Toggle(i) if i < 64 && QOL_MASK & (1 << i) != 0)
+    matches!(effect, Effect::HeadphonesMode | Effect::Equalizer)
+        || matches!(effect, Effect::Toggle(i) if i < 64 && QOL_MASK & (1 << i) != 0)
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -161,8 +167,17 @@ pub(crate) fn collect() -> Vec<Effect> {
     if crate::worldtime::FLOW.load(Ordering::Relaxed) != 0 {
         out.push(Effect::TimeFlow);
     }
+    if crate::worldtime::sync_pc_clock() {
+        out.push(Effect::SyncPcClock);
+    }
     if crate::worldtime::rain_index() != 0 {
         out.push(Effect::Rain);
+    }
+    if crate::worldtime::mood_index() != 0 {
+        out.push(Effect::VisualMood);
+    }
+    if crate::worldtime::blackout() {
+        out.push(Effect::Blackout);
     }
     if crate::worldtime::SEA.load(Ordering::Relaxed) != 0 {
         out.push(Effect::SeaState);
@@ -205,6 +220,14 @@ pub(crate) fn collect() -> Vec<Effect> {
                 out.push(Effect::TrainingControl(who, skill));
             }
         }
+    }
+
+    // Radio & Audio
+    if crate::custom_radio::headphones_mode() {
+        out.push(Effect::HeadphonesMode);
+    }
+    if crate::custom_radio::eq_is_active() {
+        out.push(Effect::Equalizer);
     }
 
     out
@@ -278,6 +301,7 @@ pub(crate) fn view(effect: Effect) -> (String, DisplayTail) {
                 DisplayTail::Aside(tr(crate::worldtime::FLOWS[k].0).into()),
             )
         }
+        Effect::SyncPcClock => (tr("Sync to PC Clock").into(), DisplayTail::ToggleOn),
         Effect::Rain => {
             let k = crate::worldtime::rain_index();
             (
@@ -285,6 +309,14 @@ pub(crate) fn view(effect: Effect) -> (String, DisplayTail) {
                 DisplayTail::Aside(tr(crate::worldtime::RAINS[k].0).into()),
             )
         }
+        Effect::VisualMood => {
+            let k = crate::worldtime::mood_index() % crate::worldtime::MOODS.len();
+            (
+                tr("Visual Mood").into(),
+                DisplayTail::Aside(tr(crate::worldtime::MOODS[k].0).into()),
+            )
+        }
+        Effect::Blackout => (tr("Distant Lights Blackout").into(), DisplayTail::ToggleOn),
         Effect::SeaState => {
             let k = crate::worldtime::SEA.load(Ordering::Relaxed) % crate::worldtime::SEAS.len();
             (
@@ -367,6 +399,8 @@ pub(crate) fn view(effect: Effect) -> (String, DisplayTail) {
             };
             (training_label(who, skill), DisplayTail::Aside(value))
         }
+        Effect::HeadphonesMode => (tr("Headphones Mode").into(), DisplayTail::ToggleOn),
+        Effect::Equalizer => (tr("Equalizer").into(), DisplayTail::Aside(crate::custom_radio::eq_summary())),
     }
 }
 
@@ -437,7 +471,13 @@ pub(crate) fn disable(g: &Game, effect: Effect) -> String {
             }
         }
         Effect::TimeFlow => crate::worldtime::reset_flow(),
+        Effect::SyncPcClock => {
+            crate::worldtime::set_sync_pc_clock(false);
+            format!("{} {}", tr("Sync to PC Clock"), tr("off"))
+        }
         Effect::Rain => crate::worldtime::reset_rain(),
+        Effect::VisualMood => crate::worldtime::reset_mood(),
+        Effect::Blackout => crate::worldtime::reset_blackout(),
         Effect::SeaState => crate::worldtime::reset_sea(),
         Effect::WantedDifficulty => {
             crate::law::reset_difficulty();
@@ -499,6 +539,11 @@ pub(crate) fn disable(g: &Game, effect: Effect) -> String {
             training::stop(who, Some(skill));
             format!("{}: {}", training_label(who, skill), tr("Natural"))
         }
+        Effect::HeadphonesMode => {
+            crate::custom_radio::set_headphones_mode(false);
+            crate::custom_radio::headphones_line()
+        }
+        Effect::Equalizer => crate::custom_radio::reset_eq(),
     }
 }
 
